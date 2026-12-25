@@ -460,11 +460,11 @@ local State = {
     -- farm
     mob = nil, weapon = nil, attackMethod = "All",
     farmMob = false, levelFarm = false,
-    height = 8, speed = 300,
+    height = 8, speed = 350,
     autoEquip = true, autoHaki = false, bring = false,
     -- movement / player
     goal = nil, noclip = false, smooth = true,
-    wsOn = false, ws = 300, jpOn = false, jp = 80,
+    wsOn = true, ws = 350, jpOn = false, jp = 80,
     infJump = false, fly = false, flySpeed = 80,
     fovOn = false, fov = 90, fullbright = false,
     -- esp / fruits
@@ -514,7 +514,7 @@ local State = {
     muteToasts = false, hideOnFarm = false, fpsCap = 60, fpsCapOn = false, muteAudio = false,
     logLines = 60, logSearch = "", logPause = false,
     -- v1.6 fast attack + raids
-    fastAttack = true, fastMode = "Auto", fastBurst = 4, fastHitbox = 50, fastInterval = 0.015, fastPerFrame = 15,
+    fastAttack = true, fastMulti = 4, fastMode = "Auto", fastBurst = 4, fastHitbox = 60, fastInterval = 0.015, fastPerFrame = 15,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
     -- v1.7
@@ -3585,6 +3585,28 @@ function X.replayFire(target)
     fire(f.hit)
     return true
 end
+-- extra replay hits on other enemies near the main target (list cached for 0.25 s)
+function X.replayExtra(target)
+    local f = X.fast
+    local root = target:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local now = os.clock()
+    if not f.multiT or now - f.multiT > 0.25 or f.multiFor ~= target then
+        f.multiT, f.multiFor, f.multi = now, target, {}
+        local folder = Res.Enemies()
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if m ~= target and enemyOk(m) and (m.HumanoidRootPart.Position - root.Position).Magnitude <= State.fastHitbox then
+                    f.multi[#f.multi + 1] = m
+                    if #f.multi >= State.fastMulti - 1 then break end
+                end
+            end
+        end
+    end
+    for _, m in ipairs(f.multi) do
+        if enemyOk(m) then X.replayFire(m) end
+    end
+end
 function X.getController()
     local f = X.fast
     if os.clock() - f.ctrlT < 5 then return f.ctrl end
@@ -3630,6 +3652,7 @@ function X.attackStep(target, light)
         used = "controller"
     elseif (mode == "Auto" and not f.failed.replay or mode == "Replay") and f.hit and target and X.replayFire(target) then
         used = "replay"
+        if not light and State.fastMulti > 1 then X.replayExtra(target) end
     end
     if used == "burst" then
         if light then
@@ -4514,7 +4537,14 @@ local function buildUI()
         Size = UDim2.fromOffset(W, H), Position = UDim2.fromOffset((vp.X - W) / 2, (vp.Y - H) / 2),
     })
     corner(main, 16)
-    stroke(main, Theme.Stroke, 1.35)
+    do
+        local border = new("UIStroke", { Parent = main, Thickness = 1.8, Color = Color3.new(1, 1, 1), ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+        local g = new("UIGradient", { Parent = border, Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(168, 112, 255)), ColorSequenceKeypoint.new(1, Theme.Accent) }) })
+        maid:Give(RunService.RenderStepped:Connect(function(dt)
+            if main.Visible then g.Rotation = (g.Rotation + dt * 60) % 360 end
+        end))
+    end
     new("UIGradient", { Parent = main, Rotation = 115,
         Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(48, 70, 99)), ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 31, 49)) }),
         Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.10), NumberSequenceKeypoint.new(1, 0.28) }) })
@@ -4524,9 +4554,12 @@ local function buildUI()
     local top = new("Frame", { Parent = main, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.28, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 38) })
     corner(top, 12)
     new("Frame", { Parent = top, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.28, BorderSizePixel = 0, Position = UDim2.new(0, 0, 1, -12), Size = UDim2.new(1, 0, 0, 12) })
-    new("TextLabel", {
-        Parent = top, BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0), Size = UDim2.fromOffset(90, 38),
-        Text = "brandz hub", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+    new("UIGradient", {
+        Parent = new("TextLabel", {
+            Parent = top, BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0), Size = UDim2.fromOffset(90, 38),
+            Text = "BRANDZ HUB", Font = Enum.Font.GothamBlack, TextSize = 15, TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+        }),
+        Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, Color3.fromRGB(168, 112, 255)) }),
     })
     local statusLbl = new("TextLabel", {
         Parent = top, BackgroundTransparency = 1, Position = UDim2.fromOffset(100, 0), Size = UDim2.new(1, -160, 0, 38),
@@ -4576,6 +4609,8 @@ local function buildUI()
     })
     corner(floatBtn, 22)
     stroke(floatBtn, Theme.Text, 1)
+    floatBtn.BackgroundColor3 = Color3.new(1, 1, 1)
+    new("UIGradient", { Parent = floatBtn, Rotation = 45, Color = ColorSequence.new(Theme.Accent, Color3.fromRGB(168, 112, 255)) })
 
     -- Keep the floating Brandz ball available in both states. Tapping it toggles
     -- the main window, so it can minimize as well as restore the hub.
@@ -4904,6 +4939,22 @@ local function buildUI()
             maid:Give(tapSignal(b, frame):Connect(function()
                 tween(r, 0.08, { BackgroundColor3 = Theme.Accent })
                 task.delay(0.12, function() if r.Parent then tween(r, 0.2, { BackgroundColor3 = Theme.Element }) end end)
+                safeCall(callback)
+            end))
+        end
+
+        function page.BigButton(name, sub, callback)
+            local r = makeRow(frame, 58, nextOrder())
+            r.BackgroundTransparency = 0
+            r.BackgroundColor3 = Color3.new(1, 1, 1)
+            new("UIGradient", { Parent = r, Rotation = 20, Color = ColorSequence.new(Theme.Accent, Color3.fromRGB(168, 112, 255)) })
+            label(r, name, 14, 8, UDim2.new(1, -28, 0, 24), 0, 17, Color3.new(1, 1, 1), Enum.Font.GothamBlack)
+            label(r, sub, 14, 32, UDim2.new(1, -28, 0, 18), 0, 12, Color3.fromRGB(235, 238, 255), Enum.Font.GothamMedium)
+            local sc = new("UIScale", { Parent = r })
+            local b = new("TextButton", { Parent = r, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "", AutoButtonColor = false })
+            maid:Give(tapSignal(b, frame):Connect(function()
+                tween(sc, 0.07, { Scale = 0.96 })
+                task.delay(0.08, function() if r.Parent then tween(sc, 0.18, { Scale = 1 }) end end)
                 safeCall(callback)
             end))
         end
@@ -5320,7 +5371,7 @@ local farmAnyToggle = farmTab.Toggle("Auto farm nearest (any mob)", false, funct
 end, "Ignores the mob selection; walks to spawns if none is alive")
 farmTab.Section("Settings")
 farmTab.Slider("Height above mob", 2, 30, State.height, function(v) State.height = v end, 1, " st")
-farmTab.Slider("Travel speed (uncalibrated)", 50, 400, State.speed, function(v) State.speed = v end, 10, " st/s")
+farmTab.Slider("Travel speed (uncalibrated)", 50, 350, State.speed, function(v) State.speed = v end, 10, " st/s")
 farmTab.Slider("Attack interval (uncalibrated)", 0.01, 1, State.attackInterval, function(v) State.attackInterval = v end, 0.01, " s")
 farmTab.Toggle("Auto equip weapon", true, function(v) State.autoEquip = v end)
 farmTab.Toggle("Auto Haki", false, function(v)
@@ -5374,7 +5425,11 @@ end, "Needs network ownership of mobs")
             if not farmActive() then stopLoop("aura") end
             Aura.hasTarget = false
         end
-    end, "Always on while auto farm runs; this switch keeps it on by itself")
+    end, "On by default: hits every enemy that comes in range")
+    do
+        local e = X.regFind("Farm/Kill aura")
+        if e then e.obj.Set(true) end
+    end
     farmTab.Slider("Aura range (uncalibrated)", 10, 150, State.auraRange, function(v) State.auraRange = v end, 5, " st")
     farmTab.Toggle("Face nearest enemy (when standing still)", true, function(v) State.auraFace = v end)
     farmTab.Toggle("Pull enemies in front of me", false, function(v)
@@ -5398,6 +5453,7 @@ end, "Needs network ownership of mobs")
     farmTab.Slider("Controller hitbox", 20, 120, State.fastHitbox, function(v) State.fastHitbox = v end, 5, " st")
     farmTab.Slider("Fast attack interval", 0.005, 0.2, State.fastInterval, function(v) State.fastInterval = v end, 0.005, " s")
     farmTab.Slider("Attacks per frame", 1, 15, State.fastPerFrame, function(v) State.fastPerFrame = v end, 1, "x")
+    farmTab.Slider("Multi-target hits", 1, 8, State.fastMulti, function(v) State.fastMulti = v end, 1, " mobs")
     UI.fastLbl = farmTab.Label("Fast attack: idle")
     farmTab.Button("Test fast attack on nearest enemy", function()
         local m = findNearestEnemy(nil)
@@ -5701,15 +5757,15 @@ end)()
 -- Player tab
 local playerTab = win.Tab("Player")
 playerTab.Section("Movement")
-playerTab.Toggle("Walk speed", false, function(v)
+playerTab.Toggle("Walk speed", true, function(v)
     State.wsOn = v
     local hum = getHum()
     if v then
         if hum then Orig.ws = hum.WalkSpeed end
-    elseif hum and Orig.ws then
-        hum.WalkSpeed = Orig.ws
+    elseif hum then
+        hum.WalkSpeed = Orig.ws or 16
     end
-end)
+end, "On by default at 350")
 playerTab.Slider("Walk speed value", 16, 350, State.ws, function(v) State.ws = v end, 1)
 playerTab.Toggle("Jump power", false, function(v)
     State.jpOn = v
@@ -8582,6 +8638,95 @@ local christmasTab = win.Tab("Christmas")
 end)()
 
 -- Server tab
+-- One Click tab: chains the hub's existing systems into single buttons.
+;(function()
+    local tab = win.Tab("One Click")
+    local OC = { on = false, startLevel = nil, startT = 0 }
+    local function setReg(key, v)
+        local e = X.regFind(key)
+        if e then pcall(e.obj.Set, v) return true end
+        Log.add("warn", "One Click: control not found: " .. key)
+        return false
+    end
+    tab.Section("One click")
+    local status = tab.Label("Auto farm to max: OFF")
+    local stats = tab.Label("Level: ? | Points: ?")
+    local function startMax()
+        OC.on, OC.startLevel, OC.startT = true, Res.Level(), os.clock()
+        X.enableFast(true)
+        setReg("Farm/Fast attack", true)
+        setReg("Farm/Attacks per frame", 15)
+        setReg("Farm/Fast attack interval", 0.01)
+        setReg("Farm/Multi-target hits", 5)
+        setReg("Farm/Travel speed (uncalibrated)", 350)
+        setReg("Farm/Auto equip weapon", true)
+        setReg("Farm/Auto Haki", true)
+        setReg("Farm/Bring mobs", true)
+        setReg("Farm/Auto attack while farming", true)
+        setReg("Farm/Kill aura", true)
+        setReg("Misc/Anti-AFK", true)
+        setReg("Stats/Auto add points", true)
+        local ok = setReg("Farm/Auto farm by level", true)
+        local lv = X.regFind("Farm/Auto farm by level")
+        if not (ok and lv and lv.obj.Get()) then
+            -- no quest data on this build: fall back to farming whatever is nearest
+            setReg("Farm/Auto farm nearest (any mob)", true)
+            notify("One Click", "Quest data unavailable, farming the nearest mobs instead.", "err")
+        end
+        status.Set("Auto farm to max: ON (level quests, fast hit, bring mobs, Haki, stats)")
+        notify("One Click", "Auto farm to max started. Tap again to stop.", "ok")
+    end
+    local function stopMax()
+        OC.on = false
+        setReg("Farm/Auto farm by level", false)
+        setReg("Farm/Auto farm nearest (any mob)", false)
+        setReg("Farm/Bring mobs", false)
+        setReg("Stats/Auto add points", false)
+        clearGoal()
+        status.Set("Auto farm to max: OFF (fast hit stays on)")
+        notify("One Click", "Auto farm to max stopped.", "ok")
+    end
+    tab.BigButton("AUTO FARM TO MAX", "Everything in the game • max level • super fast", function()
+        if OC.on then stopMax() else startMax() end
+    end)
+    tab.Label("Runs level quests at full speed with fast hit, multi-target hits, bring mobs, Haki, auto weapon and auto stats. The sea unlock quests at level 700 and 1500 still need you.")
+
+    tab.Section("More one-click modes")
+    tab.BigButton("CHRISTMAS CANDY RUSH", "Event mobs • chimneys • stops at the Candy cap", function()
+        setReg("Christmas/Auto chimney delivery", true)
+        setReg("Christmas/Stop farming at the Candy cap (" .. Config.ChristmasEvent.CandyCap .. ")", true)
+        X.enableFast(true)
+        setReg("Farm/Kill aura", true)
+        notify("One Click", "Candy rush on: chimneys + kill aura + Candy cap stop. Use the Christmas tab to stop.", "ok")
+    end)
+    tab.BigButton("HUNT MIRAGE + FULL MOON", "Server hops until a V4 trial server is found", function()
+        local t = X.finder and X.finder.toggles.v4
+        if not (t and UI.finderHunt) then notify("One Click", "Server Finder unavailable.", "err") return end
+        t.Set(true)
+        UI.finderHunt.Set(true)
+        notify("One Click", "Hunting. Turn on Misc > Re-execute after teleport so it continues after each hop.", "ok")
+    end)
+    tab.BigButton("FRUIT SNIPER", "Hops servers and grabs the first fruit it finds", function()
+        local t = X.finder and X.finder.toggles["fruit:any"]
+        if not (t and UI.finderHunt) then notify("One Click", "Server Finder unavailable.", "err") return end
+        t.Set(true)
+        UI.finderHunt.Set(true)
+    end)
+    tab.BigButton("STOP EVERYTHING", "Switches every toggle off", function()
+        stopMax()
+        if X.panic then X.panic() end
+    end)
+
+    startLoop("oneClickStats", 2, function()
+        local lv, pts = Res.Level(), Res.Points()
+        local rate = ""
+        if OC.on and OC.startLevel and lv and os.clock() - OC.startT > 60 then
+            rate = string.format(" | %.0f levels/hour", (lv - OC.startLevel) / ((os.clock() - OC.startT) / 3600))
+        end
+        stats.Set(string.format("Level: %s | Points: %s | Kills: %d%s", tostring(lv or "?"), tostring(pts or "?"), Farm.kills or 0, rate))
+    end)
+end)()
+
 local serverTab = win.Tab("Server")
 ;(function()
     serverTab.Section("Server browser")
@@ -8892,6 +9037,7 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
         clearGoal()
         notify("Panic", "Every toggle switched off.", "err")
     end
+    X.panic = panic
     miscTab.Button("Panic: switch everything off", panic)
     maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
         if not processed and input.KeyCode == Enum.KeyCode.End then panic() end
