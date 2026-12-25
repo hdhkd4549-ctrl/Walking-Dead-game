@@ -1,0 +1,8625 @@
+--[[
+    Brandz Hub  -  Blox Fruits hub for Delta (single-file Luau) | Update 31 diagnostics
+    Author : Gorilla
+    Run    : paste into Delta and execute, or  loadstring(readfile("BFHub.lua"))()
+
+    STATUS - read before trusting any game-specific feature
+    * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
+      use only public Roblox APIs and no Blox Fruits data.
+    * Update 31 compatibility tools report live client observations only; they do not
+      assume undocumented remotes, fruit internals, or server-side behavior.
+    * Every Blox Fruits specific value lives in the Config block below, tagged:
+        recalled = from memory of public scripts, NOT measured on a current build
+        UNSET    = deliberately empty; the dependent feature stays gated
+      Misc > "Resolver status" probes every path at runtime and prints OK / MISSING.
+    * This file was never run inside Roblox or Delta by its author.
+]]
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+while not Players.LocalPlayer do task.wait() end
+local LocalPlayer = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+
+-- Fixed access gate. Accepted keys: "brandon" and "Brandon".
+-- This is a client-side gate, not secure licensing: the key is present in the script.
+do
+    -- Owner bypass: this username skips the key gate automatically.
+    -- Username checks are client-side and can be changed/spoofed; use UserId for real security.
+    local isOwner = string.lower(LocalPlayer.Name) == "brand_fam666"
+    if isOwner then
+        local ownerGui = Instance.new("ScreenGui")
+        ownerGui.Name = "BrandzHubOwnerWelcome"
+        ownerGui.ResetOnSpawn = false
+        ownerGui.IgnoreGuiInset = true
+        local parentOk = pcall(function() ownerGui.Parent = CoreGui end)
+        if not parentOk then ownerGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+        local welcome = Instance.new("TextLabel")
+        welcome.Name = "WelcomeOwner"
+        welcome.Size = UDim2.fromOffset(300, 64)
+        welcome.Position = UDim2.new(0.5, -150, 0.18, 0)
+        welcome.BackgroundColor3 = Color3.fromRGB(25, 25, 34)
+        welcome.BorderSizePixel = 0
+        welcome.Text = "WELCOME OWNER"
+        welcome.TextColor3 = Color3.fromRGB(120, 255, 165)
+        welcome.Font = Enum.Font.GothamBold
+        welcome.TextSize = 22
+        welcome.Parent = ownerGui
+        Instance.new("UICorner", welcome).CornerRadius = UDim.new(0, 12)
+        task.delay(3, function()
+            if ownerGui and ownerGui.Parent then ownerGui:Destroy() end
+        end)
+    else
+    local acceptedKeys = { brandon = true, Brandon = true }
+    local keyReady = false
+    local gate = Instance.new("ScreenGui")
+    gate.Name = "BrandzHubKeyGate"
+    gate.ResetOnSpawn = false
+    gate.IgnoreGuiInset = true
+    local parentOk = pcall(function() gate.Parent = CoreGui end)
+    if not parentOk then gate.Parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
+
+    local frame = Instance.new("Frame")
+    frame.Name = "Gate"
+    frame.Size = UDim2.fromOffset(310, 190)
+    frame.Position = UDim2.new(0.5, -155, 0.5, -95)
+    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 27)
+    frame.BorderSizePixel = 0
+    frame.Parent = gate
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -24, 0, 38)
+    title.Position = UDim2.fromOffset(12, 10)
+    title.BackgroundTransparency = 1
+    title.Text = "brandz hub"
+    title.TextColor3 = Color3.fromRGB(235, 235, 245)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 17
+    title.Parent = frame
+
+    local input = Instance.new("TextBox")
+    input.Size = UDim2.new(1, -36, 0, 42)
+    input.Position = UDim2.fromOffset(18, 58)
+    input.BackgroundColor3 = Color3.fromRGB(36, 36, 47)
+    input.BorderSizePixel = 0
+    input.PlaceholderText = "Enter access key"
+    input.Text = ""
+    input.ClearTextOnFocus = false
+    input.TextColor3 = Color3.fromRGB(255, 255, 255)
+    input.PlaceholderColor3 = Color3.fromRGB(145, 145, 160)
+    input.Font = Enum.Font.Gotham
+    input.TextSize = 15
+    input.Parent = frame
+    Instance.new("UICorner", input).CornerRadius = UDim.new(0, 8)
+
+    local status = Instance.new("TextLabel")
+    status.Size = UDim2.new(1, -36, 0, 20)
+    status.Position = UDim2.fromOffset(18, 104)
+    status.BackgroundTransparency = 1
+    status.Text = ""
+    status.TextColor3 = Color3.fromRGB(255, 105, 105)
+    status.Font = Enum.Font.Gotham
+    status.TextSize = 12
+    status.Parent = frame
+
+    local submit = Instance.new("TextButton")
+    submit.Size = UDim2.new(1, -36, 0, 38)
+    submit.Position = UDim2.fromOffset(18, 132)
+    submit.BackgroundColor3 = Color3.fromRGB(115, 75, 220)
+    submit.BorderSizePixel = 0
+    submit.Text = "UNLOCK HUB"
+    submit.TextColor3 = Color3.new(1, 1, 1)
+    submit.Font = Enum.Font.GothamBold
+    submit.TextSize = 14
+    submit.Parent = frame
+    Instance.new("UICorner", submit).CornerRadius = UDim.new(0, 8)
+
+    local function checkKey()
+        if acceptedKeys[input.Text] then
+            keyReady = true
+            status.TextColor3 = Color3.fromRGB(105, 225, 145)
+            status.Text = "Access granted"
+            task.wait(0.25)
+            gate:Destroy()
+        else
+            status.TextColor3 = Color3.fromRGB(255, 105, 105)
+            status.Text = "Incorrect key"
+            input.Text = ""
+        end
+    end
+    submit.Activated:Connect(checkKey)
+    input.FocusLost:Connect(function(enterPressed)
+        if enterPressed then checkKey() end
+    end)
+    repeat task.wait() until keyReady
+    end -- not owner
+end
+
+local GENV = (type(getgenv) == "function" and getgenv()) or _G
+if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
+    pcall(GENV.BFHub.Unload)
+end
+
+-- Executor capabilities, each feature-detected (Delta builds differ).
+local Cap = {
+    hook = type(hookmetamethod) == "function" and type(getnamecallmethod) == "function",
+    checkcaller = type(checkcaller) == "function",
+    gethui = type(gethui) == "function",
+    files = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function",
+    hiddenprop = type(sethiddenproperty) == "function",
+    touch = type(firetouchinterest) == "function",
+    clipboard = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard) or nil,
+    http = (type(request) == "function" and request) or (type(http_request) == "function" and http_request) or nil,
+}
+Cap.queue = (type(queue_on_teleport) == "function" and queue_on_teleport)
+    or (type(syn) == "table" and type(syn.queue_on_teleport) == "function" and syn.queue_on_teleport) or nil
+
+-- Device detection: any touch-capable device uses touch-first controls.
+-- Android tablets with a hardware keyboard still need touch-friendly UI.
+local Platform = {}
+do
+    local touch, kb = UserInputService.TouchEnabled, UserInputService.KeyboardEnabled
+    Platform.mobile = touch
+    Platform.name = touch and (kb and "Touch device (keyboard)" or "Touch device") or "PC"
+    local ok, ex = pcall(function() return identifyexecutor() end)
+    Platform.executor = (ok and type(ex) == "string" and ex ~= "") and ex or "unknown executor"
+end
+
+local X = {}  -- v1.3 extras live here to stay under Luau's 200-locals limit
+local UI = {} -- handles of widgets that other code needs to update
+
+-- #region PURE (no Roblox objects except typeof; kept separate so it can be tested alone)
+local function clampNum(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
+local function roundTo(v, step)
+    if step and step > 0 then
+        return math.floor(v / step + 0.5) * step
+    end
+    return v
+end
+
+local function isFiniteNum(n)
+    return type(n) == "number" and n == n and n > -1e9 and n < 1e9
+end
+
+local function formatValue(v, depth)
+    depth = depth or 0
+    local t = typeof(v)
+    if t == "string" then
+        local s = v
+        if #s > 48 then s = string.sub(s, 1, 48) .. "..." end
+        s = (string.gsub(s, "%c", "?"))
+        return '"' .. s .. '"'
+    elseif t == "table" then
+        if depth >= 1 then return "{...}" end
+        local parts, n = {}, 0
+        for k, val in pairs(v) do
+            n = n + 1
+            if n > 6 then
+                parts[#parts + 1] = "..."
+                break
+            end
+            parts[#parts + 1] = "[" .. formatValue(k, depth + 1) .. "]=" .. formatValue(val, depth + 1)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    elseif t == "Instance" then
+        local ok, name = pcall(function() return v:GetFullName() end)
+        if ok then return "<" .. name .. ">" end
+        return "<Instance>"
+    end
+    return tostring(v)
+end
+
+local function validateQuests(list)
+    local valid, errors = {}, {}
+    if type(list) ~= "table" then
+        return valid, { "Config.Quests is not a table" }
+    end
+    for i, q in ipairs(list) do
+        local problem
+        if type(q) ~= "table" then
+            problem = "not a table"
+        elseif not isFiniteNum(q.minLevel) or not isFiniteNum(q.maxLevel) then
+            problem = "minLevel/maxLevel must be numbers"
+        elseif q.minLevel > q.maxLevel then
+            problem = "minLevel is greater than maxLevel"
+        elseif type(q.mob) ~= "string" or q.mob == "" then
+            problem = "mob must be a non-empty string"
+        elseif type(q.quest) ~= "string" or q.quest == "" then
+            problem = "quest must be a non-empty string"
+        elseif not isFiniteNum(q.index) then
+            problem = "index must be a number"
+        elseif q.giver ~= nil and typeof(q.giver) ~= "Vector3" then
+            problem = "giver must be a Vector3 or nil"
+        end
+        if problem then
+            errors[#errors + 1] = "Config.Quests[" .. i .. "]: " .. problem
+        else
+            valid[#valid + 1] = q
+        end
+    end
+    return valid, errors
+end
+
+local function pickQuest(valid, level)
+    for _, q in ipairs(valid) do
+        if level >= q.minLevel and level <= q.maxLevel then
+            return q
+        end
+    end
+    return nil
+end
+
+local function makeRateLimiter(limitPerSecond)
+    local second, counts = -1, {}
+    return function(key, now)
+        local s = math.floor(now)
+        if s ~= second then
+            second = s
+            counts = {}
+        end
+        local c = (counts[key] or 0) + 1
+        counts[key] = c
+        return c <= limitPerSecond
+    end
+end
+
+-- Reads the game's quest module table. Layout is RECALLED, not measured:
+--   Quests[questName][index] = { LevelReq = number, Task = { [mobName] = count }, ... }
+local function parseQuestModule(data)
+    local out = {}
+    if type(data) ~= "table" then return out end
+    for questName, tiers in pairs(data) do
+        if type(questName) == "string" and type(tiers) == "table" then
+            for idx, t in pairs(tiers) do
+                if isFiniteNum(idx) and type(t) == "table" and isFiniteNum(t.LevelReq) and type(t.Task) == "table" then
+                    local mob, best = nil, -1
+                    for k, v in pairs(t.Task) do
+                        if type(k) == "string" and isFiniteNum(v) and v > best then mob, best = k, v end
+                    end
+                    if mob then
+                        out[#out + 1] = { minLevel = t.LevelReq, mob = mob, quest = questName, index = idx }
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- entries must be sorted by minLevel, highest first
+local function pickFromDB(entries, level, available)
+    for _, q in ipairs(entries) do
+        if q.minLevel <= level and available(q.mob) then return q end
+    end
+    return nil
+end
+
+local function encodeArg(v)
+    local t = typeof(v)
+    if t == "string" or t == "boolean" then
+        return { t = t, v = v }
+    elseif t == "number" then
+        if isFiniteNum(v) then return { t = t, v = v } end
+        return nil
+    elseif t == "nil" then
+        return { t = "nil" }
+    elseif t == "Vector3" then
+        return { t = "v3", x = v.X, y = v.Y, z = v.Z }
+    elseif t == "CFrame" then
+        local c = { v:GetComponents() }
+        for i = 1, 12 do
+            if not isFiniteNum(c[i]) then return nil end
+        end
+        return { t = "cf", c = c }
+    elseif t == "Instance" then
+        return { t = "inst", p = v:GetFullName() }
+    end
+    return nil
+end
+
+local function decodeArg(d, resolve)
+    if type(d) ~= "table" then return nil, false end
+    local t = d.t
+    if t == "string" and type(d.v) == "string" then return d.v, true end
+    if t == "number" and isFiniteNum(d.v) then return d.v, true end
+    if t == "boolean" and type(d.v) == "boolean" then return d.v, true end
+    if t == "nil" then return nil, true end
+    if t == "v3" and isFiniteNum(d.x) and isFiniteNum(d.y) and isFiniteNum(d.z) then
+        return Vector3.new(d.x, d.y, d.z), true
+    end
+    if t == "cf" and type(d.c) == "table" and #d.c == 12 then
+        for i = 1, 12 do
+            if not isFiniteNum(d.c[i]) then return nil, false end
+        end
+        return CFrame.new(table.unpack(d.c, 1, 12)), true
+    end
+    if t == "inst" and type(d.p) == "string" then
+        local inst = resolve(d.p)
+        if inst then return inst, true end
+    end
+    return nil, false
+end
+
+local function validMacroStep(s)
+    return type(s) == "table" and type(s.path) == "string"
+        and (s.method == "FireServer" or s.method == "InvokeServer")
+        and isFiniteNum(s.n) and s.n >= 0 and s.n <= 20
+        and type(s.args) == "table" and isFiniteNum(s.dt)
+end
+-- #endregion PURE
+
+-- ============================================================================
+-- Config: every build-dependent value. Nothing here was measured on a live build.
+-- ============================================================================
+local Config = {
+    -- recalled: Blox Fruits place ids per sea
+    Places = {
+        [2753915549] = "Sea 1",
+        [4442272183] = "Sea 2",
+        [7449423635] = "Sea 3",
+    },
+    -- recalled: first argument of ReplicatedStorage.Remotes.CommF_:InvokeServer(...)
+    Commands = {
+        StartQuest = "StartQuest", -- then: questName, questIndex
+        Haki = "Buso",
+        AddPoint = "AddPoint",     -- then: statName, amount
+        SetTeam = "SetTeam",       -- then: "Pirates" or "Marines"
+        RandomFruit = { "Cousin", "Buy" },
+        -- recalled: sea travel commands
+        Travel = { ["Sea 1"] = { "TravelMain" }, ["Sea 2"] = { "TravelDressrosa" }, ["Sea 3"] = { "TravelZou" } },
+    },
+    -- recalled: stat names accepted by AddPoint
+    Stats = { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" },
+    -- recalled/guess: dropped fruits are Tools or Models directly under Workspace whose name contains this
+    FruitPattern = "Fruit",
+    -- recalled/guess: chest objects contain this in their name (Workspace.ChestModels or Workspace)
+    ChestPattern = "Chest",
+    -- recalled/guess: Workspace folders that hold sea beasts / event targets
+    SeaFolders = { "SeaBeasts" },
+    -- recalled/guess: lowercase substrings of Workspace.Enemies children that belong to sea events
+    SeaEnemyPatterns = { "terrorshark", "piranha", "fish crew", "seabeast" },
+
+    -- Optional manual overrides, checked before anything else. Empty by default: the quest list is read at runtime from the game's own Quests module (see QuestDB).
+    -- How to fill it (per quest giver):
+    --   1. Misc > Remote logger ON, talk to the quest NPC and accept the quest. The Console tab shows the
+    --      CommF_:InvokeServer("StartQuest", <quest>, <index>) call. Copy those two arguments.
+    --   2. Misc > List enemies prints the exact mob names currently spawned in workspace.Enemies.
+    --   3. Stand next to the NPC and press Misc > Copy position, then paste it as giver.
+    --   Entry: { minLevel = 1, maxLevel = 9, mob = "<exact name>", quest = "<arg1>", index = <arg2>, giver = Vector3.new(x, y, z) }
+    Quests = {},
+
+    RemoteLogRatePerSecond = 3,
+    SpotsFile = "BFHub_spots.json",
+    GiversFile = "BFHub_givers.json",
+    MacroFile = "BFHub_macros.json",
+    SettingsFile = "BFHub_settings.json",
+    LogFile = "BFHub_log.txt",
+
+    -- Special sea islands. Patterns are lowercase substrings of child names under workspace.Map,
+    -- workspace._WorldOrigin.Locations and workspace itself. Recalled from public scripts, unverified:
+    -- Mirage is usually "MysticIsland", Kitsune "KitsuneIsland", Prehistoric "PrehistoricIsland".
+    SpecialIslands = {
+        { key = "mirage", title = "Mirage Island", patterns = { "mystic", "mirage" } },
+        { key = "kitsune", title = "Kitsune Island", patterns = { "kitsune" } },
+        { key = "prehistoric", title = "Prehistoric Island", patterns = { "prehistoric" } },
+    },
+
+    -- Raid data. Recalled from public scripts, unverified on a live build.
+    Raid = {
+        Chips = { "Flame", "Ice", "Quake", "Light", "Dark", "String", "Rumble", "Magma", "Human: Buddha", "Sand", "Bird: Phoenix", "Dough" },
+        SelectCmd = { "RaidsNpc", "Select" },          -- then the chip name
+        ChipTool = "microchip",                          -- substring of the chip tool name
+        SummonPatterns = { "raidsummon" },               -- ClickDetectors whose parents contain this
+        AwakenCheck = { "Awakener", "Check" },
+        AwakenDo = { "Awakener", "Awaken" },
+    },
+
+    -- Shop data. EVERYTHING here is recalled from public scripts and unverified on a live build.
+    -- Each entry is the argument list passed to ReplicatedStorage.Remotes.CommF_:InvokeServer(...).
+    Shop = {
+        -- "Open shop" first tries the command plus the GUI under PlayerGui.Main, then walks to the dealer NPC and presses its prompt.
+        Normal = { cmd = { "GetFruits" }, gui = "FruitShop", npc = "blox fruit dealer" },
+        Advanced = { cmd = nil, gui = nil, npc = "advanced" },
+        Styles = {
+            ["Black Leg"] = { "BuyBlackLeg" }, ["Electro"] = { "BuyElectro" }, ["Fishman Karate"] = { "BuyFishmanKarate" },
+            ["Superhuman"] = { "BuySuperhuman" }, ["Death Step"] = { "BuyDeathStep" }, ["Sharkman Karate"] = { "BuySharkmanKarate" },
+            ["Electric Claw"] = { "BuyElectricClaw" }, ["Dragon Talon"] = { "BuyDragonTalon" }, ["Godhuman"] = { "BuyGodhuman" },
+            ["Sanguine Art"] = { "BuySanguineArt" },
+        },
+        Weapons = {
+            ["Cutlass"] = { "BuyItem", "Cutlass" }, ["Katana"] = { "BuyItem", "Katana" }, ["Iron Mace"] = { "BuyItem", "Iron Mace" },
+            ["Duel Katana"] = { "BuyItem", "Duel Katana" }, ["Triple Katana"] = { "BuyItem", "Triple Katana" },
+            ["Pipe"] = { "BuyItem", "Pipe" }, ["Dual-Headed Blade"] = { "BuyItem", "Dual-Headed Blade" },
+            ["Bisento"] = { "BuyItem", "Bisento" }, ["Soul Cane"] = { "BuyItem", "Soul Cane" },
+            ["Slingshot"] = { "BuyItem", "Slingshot" }, ["Musket"] = { "BuyItem", "Musket" },
+            ["Flintlock"] = { "BuyItem", "Flintlock" }, ["Cannon"] = { "BuyItem", "Cannon" },
+        },
+        Abilities = {
+            ["Geppo"] = { "BuyHaki", "Geppo" }, ["Buso Haki"] = { "BuyHaki", "Buso" }, ["Soru"] = { "BuyHaki", "Soru" },
+            ["Observation (Ken)"] = { "KenTalk", "Buy" },
+        },
+    },
+}
+
+-- ============================================================================
+-- Core: theme, log, maid, state
+-- ============================================================================
+local Theme = {
+    -- Frosted-glass palette: cool midnight blue with a soft cyan-violet accent.
+    Bg = Color3.fromRGB(19, 27, 42),
+    Panel = Color3.fromRGB(34, 48, 69),
+    Element = Color3.fromRGB(48, 65, 88),
+    ElementHover = Color3.fromRGB(66, 88, 116),
+    Accent = Color3.fromRGB(112, 190, 255),
+    Text = Color3.fromRGB(242, 248, 255),
+    SubText = Color3.fromRGB(177, 198, 220),
+    Good = Color3.fromRGB(100, 224, 170),
+    Bad = Color3.fromRGB(255, 112, 130),
+    Stroke = Color3.fromRGB(151, 190, 226),
+}
+
+local Log = { lines = {}, dirty = false }
+function Log.add(kind, msg)
+    Log.lines[#Log.lines + 1] = "[" .. kind .. "] " .. (Log.showTime and os.date("%H:%M:%S ") or "") .. tostring(msg)
+    if #Log.lines > 150 then table.remove(Log.lines, 1) end
+    Log.dirty = true
+end
+
+local Maid = {}
+Maid.__index = Maid
+function Maid.new() return setmetatable({ tasks = {} }, Maid) end
+function Maid:Give(t)
+    self.tasks[#self.tasks + 1] = t
+    return t
+end
+function Maid:Clean()
+    for i = #self.tasks, 1, -1 do
+        local t = self.tasks[i]
+        self.tasks[i] = nil
+        local ty = typeof(t)
+        if ty == "RBXScriptConnection" then
+            t:Disconnect()
+        elseif ty == "Instance" then
+            pcall(function() t:Destroy() end)
+        elseif ty == "function" then
+            pcall(t)
+        end
+    end
+end
+
+local maid = Maid.new()
+
+local State = {
+    unloaded = false,
+    -- farm
+    mob = nil, weapon = nil, attackMethod = "All",
+    farmMob = false, levelFarm = false,
+    height = 8, speed = 200,
+    autoEquip = true, autoHaki = false, bring = false,
+    -- movement / player
+    goal = nil, noclip = false, smooth = true,
+    wsOn = false, ws = 50, jpOn = false, jp = 80,
+    infJump = false, fly = false, flySpeed = 80,
+    fovOn = false, fov = 90, fullbright = false,
+    -- esp / fruits
+    playerESP = false, fruitESP = false, fruitNotify = false, fruitCollect = false,
+    -- stats
+    autoStats = false, stat = "Melee", statAmount = 1,
+    remoteLog = false,
+    -- v1.1
+    farmAny = false, attackInterval = 0.01, learnQuests = false,
+    mobESP = false, chestESP = false, chestCollect = false,
+    autoRejoin = false, lowGfx = false, no3d = false, islandHeight = 100,
+    -- v1.2 sea
+    boatBoost = false, boatMult = 2, boatMode = "Adaptive", boatBase = 80,
+    autoDrive = false, driveMode = "Hold heading", driveSpot = nil, driveSpeed = 120, turnRate = 2, driveArrive = 40,
+    seaBeast = false, seaAuto = false, seaESP = false, seaNotify = false, seaHeight = 60,
+    aura = false, auraRange = 40, auraPull = false, auraPullDist = 6,
+    -- v1.3
+    weaponType = "Melee", weaponRotate = false, rotateEvery = 20,
+    auraFace = true, farmBoss = false, maxTargetDist = 0, hoverMode = "Above", targetPriority = "Nearest",
+    safeHP = 0, pauseNearPlayers = 0, farmTimer = 0,
+    skillZ = false, skillX = false, skillC = false, skillV = false, skillF = false, skillEvery = 1.5, skillHold = 0.15,
+    gravityOn = false, gravityValue = 100, antiVoid = false, autoJump = false, zoomUnlimited = false,
+    noFog = false, clockOn = false, clockTime = 14, clickTP = false, spectate = false, followName = nil,
+    questOffset = 0, questRefire = 10, macroLoops = 1, macroSpeed = 1,
+    boatNoclip = false, driveNoclip = true, antiFlip = false, boatESP = false,
+    espMaxDist = 2000, fruitSniper = false, sniperDelay = 8, autoBuyFruit = false, buyEvery = 60,
+    statSplit = { Melee = false, Defense = false, Sword = false, Gun = false, ["Demon Fruit"] = false }, statReserve = 0,
+    npcESP = false, islandESP = false, particlesOff = false, shadowsOff = false,
+    levelNotify = true, reexec = false, autoload = false, logFilter = "All",
+    -- v1.4
+    aimLock = false, aimFov = 150, aimSmooth = 0.35, aimPart = "HumanoidRootPart", aimTeamCheck = false, aimWallCheck = true,
+    aimMaxDist = 1500, aimHoldRMB = false, aimPredict = 0.1, silentAim = false, silentChance = 100, showFov = false,
+    aimNPC = false, orbit = false, orbitRadius = 15, orbitSpeed = 2,
+    lsdESP = false, lsdNotify = false, baristaESP = false, berryESP = false, berryOnlyRipe = true, berryCollect = false,
+    farmAutoAttack = true, lastAttackTool = nil, lastAttackAt = nil,
+    -- v1.5
+    ignoreMobs = {}, stopLevel = 0, stopKills = 0, bringRadius = 250,
+    collectMax = 5000, fruitSound = false,
+    spin = false, spinSpeed = 360, antiRagdoll = false, hipOn = false, hipHeight = 4, freeze = false,
+    deathSpot = false, macroFilter = "",
+    islandTour = false, tourDelay = 20,
+    boatHold = false, seaRange = 0, patrolReverse = false,
+    statInterval = 1, statNotify = false,
+    aimSticky = false, aimPriority = "Closest to aim", aimIgnore = {}, aimHighlight = false, aimHotkey = false,
+    espTeamColor = false, playerESPMax = 2000, espShowTool = false, espOutlineOnly = false, espHideLabels = false,
+    confirmBuy = false, buyDelay = 0.7,
+    muteToasts = false, hideOnFarm = false, fpsCap = 60, fpsCapOn = false, muteAudio = false,
+    logLines = 60, logSearch = "", logPause = false,
+    -- v1.6 fast attack + raids
+    fastAttack = true, fastMode = "Auto", fastBurst = 4, fastHitbox = 50, fastInterval = 0.015, fastPerFrame = 15,
+    raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
+    raidCooldown = 10, raidNotify = true,
+    -- v1.7
+    maxMobHP = 0, queue = {}, queueKills = 10, farmHotkey = false, fruitAvoidPlayers = 0, fruitWebhookOn = false, fruitWebhookUrl = "",
+    masteryFinish = false, masteryHPPercent = 15, masteryType = "Devil Fruit",
+    leash = false, leashRadius = 150, questForce = 0,
+    driveRamp = 0, driveStopOnTarget = false, routeRecord = false, routeEvery = 5, autoResit = false,
+    statMilestone = 0, statIdleOnly = false,
+    pvpTrigger = false, triggerRange = 30, pvpKillNotify = false,
+    mobESPMinHP = 0, espRate = 0.25, espTextSize = 12, espOccluded = false,
+    shopHotkey = false, favorites = {},
+    raidMaxMin = 0, raidIslandLabels = false, raidCollect = false,
+    notifyJoins = false, autoSaveMin = 0,
+    -- v1.8 islands and raid lock
+    isleNotify = { mirage = false, kitsune = false, prehistoric = false },
+    isleESP = { mirage = false, kitsune = false, prehistoric = false },
+    isleGo = { mirage = false, kitsune = false, prehistoric = false },
+    isleHunt = false, isleHuntKeys = { mirage = true, kitsune = true, prehistoric = true }, isleHuntDelay = 12,
+    isleHuntGo = true, isleHeight = 200, isleSound = false,
+    raidLockIdx = nil,
+    -- v1.9 bosses, server, alerts, automation
+    bossMinHP = 50000, bossESP = false, bossNotify = false, bossHunt = false, bossHuntDelay = 12,
+    webhookUrl = "", alertName = true, alertPrefix = "",
+    alerts = { level = false, raid = false, island = false, boss = false, death = false, fruit = false },
+    srvMin = 1, srvMax = 20,
+    autoHopMin = 0, autoRejoinMin = 0, autoMacroMin = 0, autoEquipSec = 0, autoResetMin = 0, autoStopMin = 0,
+}
+
+local Loops = {}
+local function startLoop(name, interval, fn)
+    local token = {}
+    Loops[name] = token
+    task.spawn(function()
+        local lastErr, repeats = nil, 0
+        while Loops[name] == token and not State.unloaded do
+            local ok, err = pcall(fn)
+            if not ok then
+                err = tostring(err)
+                if err ~= lastErr or repeats % 30 == 0 then
+                    Log.add("err", name .. ": " .. err)
+                end
+                if err == lastErr then repeats = repeats + 1 else lastErr, repeats = err, 1 end
+            end
+            task.wait(interval)
+        end
+    end)
+end
+local function stopLoop(name) Loops[name] = nil end
+
+local notify = function(title, text, kind) Log.add(kind or "info", title .. ": " .. text) end
+local lastNotice = {}
+local function notifyOnce(key, title, text, kind)
+    local now = os.clock()
+    if not lastNotice[key] or now - lastNotice[key] > 10 then
+        lastNotice[key] = now
+        notify(title, text, kind)
+    end
+end
+
+local function safeCall(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then Log.add("err", err) end
+    return ok
+end
+
+local function getChar() return LocalPlayer.Character end
+local function getHRP()
+    local c = LocalPlayer.Character
+    return c and c:FindFirstChild("HumanoidRootPart")
+end
+local function getHum()
+    local c = LocalPlayer.Character
+    return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function isFiniteVec(v)
+    return isFiniteNum(v.X) and isFiniteNum(v.Y) and isFiniteNum(v.Z)
+end
+local function copyText(s)
+    if Cap.clipboard then
+        local ok = pcall(Cap.clipboard, s)
+        return ok
+    end
+    return false
+end
+
+-- ============================================================================
+-- Resolvers: every game path is probed at runtime; nil means "not found, feature gated"
+-- ============================================================================
+local Res = {}
+local function numberValue(parent, name)
+    local inst = parent and parent:FindFirstChild(name)
+    if not inst then return nil end
+    local ok, v = pcall(function() return inst.Value end)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+function Res.Enemies() return Workspace:FindFirstChild("Enemies") end
+function Res.CommF()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local rf = remotes and remotes:FindFirstChild("CommF_")
+    if rf and rf:IsA("RemoteFunction") then return rf end
+    return nil
+end
+function Res.Level() return numberValue(LocalPlayer:FindFirstChild("Data"), "Level") end
+function Res.Points() return numberValue(LocalPlayer:FindFirstChild("Data"), "Points") end
+function Res.QuestActive()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local main = pg and pg:FindFirstChild("Main")
+    local q = main and main:FindFirstChild("Quest")
+    if q and q:IsA("GuiObject") then return q.Visible end
+    return nil
+end
+function Res.HasHaki()
+    local c = LocalPlayer.Character
+    if not c then return nil end
+    return c:FindFirstChild("HasBuso") ~= nil
+end
+
+-- recalled paths, probed at runtime
+function Res.QuestModule()
+    local m = ReplicatedStorage:FindFirstChild("Quests")
+    if m and m:IsA("ModuleScript") then
+        local ok, data = pcall(require, m)
+        if ok and type(data) == "table" then return data end
+    end
+    return nil
+end
+function Res.EnemySpawns()
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    return wo and wo:FindFirstChild("EnemySpawns")
+end
+function Res.Map() return Workspace:FindFirstChild("Map") end
+function Res.NPCs() return Workspace:FindFirstChild("NPCs") end
+
+local function invokeCommF(...)
+    local rf = Res.CommF()
+    if not rf then return false, "ReplicatedStorage.Remotes.CommF_ not found" end
+    local args = table.pack(...)
+    return pcall(function() return rf:InvokeServer(table.unpack(args, 1, args.n)) end)
+end
+
+-- ============================================================================
+-- Movement: one goal driven from Heartbeat (stepping CFrame toward a target at a fixed speed)
+-- ============================================================================
+local function stepToward(hrp, goalCF, speed, dt)
+    local pos = hrp.Position
+    local delta = goalCF.Position - pos
+    local dist = delta.Magnitude
+    if dist <= speed * dt or dist < 1 then
+        hrp.CFrame = goalCF
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        return true
+    end
+    local rot = goalCF - goalCF.Position
+    hrp.CFrame = CFrame.new(pos + delta.Unit * (speed * dt)) * rot
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    return false
+end
+
+local function setGoal(key, getFn, speed, once, onArrive)
+    State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
+end
+local function clearGoal(prefix)
+    if State.goal and (not prefix or string.sub(State.goal.key, 1, #prefix) == prefix) then
+        State.goal = nil
+    end
+end
+local function travelTo(cf, onArrive)
+    setGoal("travel", function() return cf end, State.speed, true, onArrive)
+end
+local function teleportTo(cf)
+    local cur = getHRP()
+    if cur then State.lastPos = cur.CFrame end
+    if State.smooth then
+        travelTo(cf)
+    else
+        local hrp = getHRP()
+        if hrp then hrp.CFrame = cf end
+    end
+end
+
+maid:Give(RunService.Heartbeat:Connect(function(dt)
+    local g = State.goal
+    if not g then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    local ok, cf = pcall(g.get)
+    if not ok or typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then
+        State.goal = nil
+        return
+    end
+    local arrived = stepToward(hrp, cf, g.speed, dt)
+    if arrived and g.once then
+        State.goal = nil
+        if g.onArrive then task.spawn(g.onArrive) end
+    end
+end))
+
+maid:Give(RunService.Stepped:Connect(function()
+    if not (State.noclip or State.goal or State.fly) then return end
+    local c = LocalPlayer.Character
+    if not c then return end
+    for _, p in ipairs(c:GetChildren()) do
+        if p:IsA("BasePart") then p.CanCollide = false end
+    end
+end))
+
+-- ============================================================================
+-- Farm
+-- ============================================================================
+local Farm = { target = nil, serial = 0, lastQuestFire = 0, lastHaki = 0, hakiTries = 0, valid = {}, lastAttack = 0, questKey = nil,
+    blacklist = setmetatable({}, { __mode = "k" }), skip = {}, rotIdx = 1, rotT = 0, kills = 0, startedAt = nil,
+    retreating = false }
+
+local function enemyOk(m)
+    if not m or not m.Parent then return false end
+    local hum = m:FindFirstChildOfClass("Humanoid")
+    local hrp = m:FindFirstChild("HumanoidRootPart")
+    return hum ~= nil and hrp ~= nil and hum.Health > 0 and isFiniteVec(hrp.Position)
+end
+
+local function listEnemyNames()
+    local folder = Res.Enemies()
+    local seen, out = {}, {}
+    if folder then
+        for _, m in ipairs(folder:GetChildren()) do
+            if not seen[m.Name] then
+                seen[m.Name] = true
+                out[#out + 1] = m.Name
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+local WeaponTypes = { "Melee", "Sword", "Devil Fruit", "Gun" }
+-- Tool.ToolTip value per category: recalled, unverified (Misc > Resolver status prints the ToolTips you own)
+local TipOf = { ["Melee"] = "Melee", ["Sword"] = "Sword", ["Devil Fruit"] = "Blox Fruit", ["Gun"] = "Gun" }
+
+local function toolsOfType(wtype)
+    local want = TipOf[wtype]
+    local out = {}
+    local function scan(c)
+        if not c then return end
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == want then out[#out + 1] = t end
+        end
+    end
+    scan(LocalPlayer.Character)
+    scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+    return out
+end
+
+local function activeWeaponType()
+    if not State.weaponRotate then return State.weaponType end
+    local now = os.clock()
+    if now - Farm.rotT > State.rotateEvery then
+        Farm.rotT = now
+        for _ = 1, #WeaponTypes do
+            Farm.rotIdx = Farm.rotIdx % #WeaponTypes + 1
+            if #toolsOfType(WeaponTypes[Farm.rotIdx]) > 0 then break end
+        end
+    end
+    return WeaponTypes[Farm.rotIdx]
+end
+
+local function listToolTips()
+    local counts, order = {}, {}
+    local function scan(c)
+        if not c then return end
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") then
+                local tip = (t.ToolTip ~= "") and t.ToolTip or "(none)"
+                if not counts[tip] then
+                    counts[tip] = 0
+                    order[#order + 1] = tip
+                end
+                counts[tip] = counts[tip] + 1
+            end
+        end
+    end
+    scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+    scan(LocalPlayer.Character)
+    local parts = {}
+    for _, tip in ipairs(order) do parts[#parts + 1] = tip .. " x" .. counts[tip] end
+    return table.concat(parts, ", ")
+end
+
+local function findNearestEnemy(name, strongest)
+    local folder, hrp = Res.Enemies(), getHRP()
+    if not folder or not hrp then return nil end
+    local now = os.clock()
+    local raidPts = State.raidMode and { X.raidPick() } or nil -- in a raid only enemies near the focus island count
+    local best, bestScore
+    for _, m in ipairs(folder:GetChildren()) do
+        local banned = Farm.blacklist[m]
+        if (name == nil or m.Name == name) and enemyOk(m) and not (banned and banned > now) and not State.ignoreMobs[string.lower(m.Name)] and (State.maxMobHP <= 0 or m:FindFirstChildOfClass("Humanoid").MaxHealth <= State.maxMobHP) then
+            local d = (m.HumanoidRootPart.Position - hrp.Position).Magnitude
+            if (State.maxTargetDist <= 0 or d <= State.maxTargetDist) and (not raidPts or X.nearAny(m.HumanoidRootPart.Position, raidPts, 700)) then
+                local h = m:FindFirstChildOfClass("Humanoid")
+                local hp, maxhp = h.Health, h.MaxHealth
+                local score
+                if strongest then
+                    score = -maxhp
+                elseif State.targetPriority == "Lowest HP" then
+                    score = hp
+                elseif State.targetPriority == "Highest HP" then
+                    score = -hp
+                else
+                    score = d
+                end
+                if not bestScore or score < bestScore then best, bestScore = m, score end
+            end
+        end
+    end
+    return best
+end
+
+local function equipSelected()
+    local hum = getHum()
+    if not hum then return nil end
+    local wtype = activeWeaponType()
+    local list = toolsOfType(wtype)
+    if #list == 0 then
+        notifyOnce("noweapon", "Weapon", "No " .. wtype .. " tool matched (ToolTip '" .. tostring(TipOf[wtype]) .. "'), so the tool you hold or your first tool is used. You own: " .. listToolTips(), "err")
+        local held = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        if held then return held end
+        local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+        local first = bp and bp:FindFirstChildOfClass("Tool")
+        if first then
+            hum:EquipTool(first)
+            return first
+        end
+        return nil
+    end
+    local t = list[1]
+    if t.Parent ~= LocalPlayer.Character then hum:EquipTool(t) end
+    return t
+end
+
+local function attackOnce()
+    local m = State.attackMethod
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    local cam = Workspace.CurrentCamera
+    -- click away from the hub window, otherwise the click would press our own buttons
+    local point = (X.clickPoint and X.clickPoint()) or (cam and (cam.ViewportSize / 2)) or Vector2.new(0, 0)
+    State.lastAttackTool = tool and tool.Name or "(no tool held)"
+    State.lastAttackAt = os.clock()
+    if (m == "Tool:Activate" or m == "Both" or m == "All") and tool then
+        pcall(function() tool:Activate() end)
+    end
+    if m == "VirtualUser click" or m == "Both" or m == "All" then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton1(point)
+        end)
+    end
+    if m == "VirtualInput click" or m == "All" then
+        pcall(function()
+            local vim = game:GetService("VirtualInputManager")
+            vim:SendMouseButtonEvent(point.X, point.Y, 0, true, game, 0)
+            vim:SendMouseButtonEvent(point.X, point.Y, 0, false, game, 0)
+        end)
+    end
+end
+
+local function bringMobs(mobName, target)
+    local folder = Res.Enemies()
+    if not folder then return end
+    local center = target.HumanoidRootPart.CFrame
+    for _, m in ipairs(folder:GetChildren()) do
+        if m ~= target and m.Name == mobName and enemyOk(m) then
+            local r = m.HumanoidRootPart
+            if (r.Position - center.Position).Magnitude < State.bringRadius then
+                r.CFrame = center
+                r.CanCollide = false
+                local h = m:FindFirstChildOfClass("Humanoid")
+                if h then h.WalkSpeed = 0 end
+            end
+        end
+    end
+end
+
+local function ensureHaki()
+    local has = Res.HasHaki()
+    if has ~= false then return end
+    if Farm.hakiTries >= 3 then
+        notifyOnce("haki", "Auto Haki", "Haki flag (HasBuso) never appeared after 3 tries; stopped. Check Config.Commands.Haki.", "err")
+        return
+    end
+    if os.clock() - Farm.lastHaki > 5 then
+        Farm.lastHaki = os.clock()
+        Farm.hakiTries = Farm.hakiTries + 1
+        local ok, res = invokeCommF(Config.Commands.Haki)
+        Log.add("cmd", Config.Commands.Haki .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+    end
+end
+
+-- ============================================================================
+-- Quest database. Priority: Config.Quests (manual) > the game's own Quests module (recalled path, probed).
+-- Giver positions: Config.Quests.giver > learned from your own quest accepts (file) > unknown.
+-- ============================================================================
+local QuestDB = { entries = {}, givers = {}, source = "none", avail = {} }
+
+local function mobAvailable(mob)
+    local cached = QuestDB.avail[mob]
+    local now = os.clock()
+    if cached and now - cached.t < 5 then return cached.v end
+    local enemies, spawns = Res.Enemies(), Res.EnemySpawns()
+    local v = true
+    if enemies or spawns then
+        v = false
+        if enemies then
+            for _, m in ipairs(enemies:GetChildren()) do
+                if m.Name == mob then v = true break end
+            end
+        end
+        if not v and spawns then
+            for _, sp in ipairs(spawns:GetChildren()) do
+                if string.find(sp.Name, mob, 1, true) then v = true break end
+            end
+        end
+    end
+    QuestDB.avail[mob] = { t = now, v = v }
+    return v
+end
+
+function QuestDB.rebuild()
+    local list, seen = {}, {}
+    for _, q in ipairs(parseQuestModule(Res.QuestModule())) do
+        local key = q.quest .. ":" .. tostring(q.index)
+        if not seen[key] then
+            seen[key] = true
+            list[#list + 1] = q
+        end
+    end
+    table.sort(list, function(a, b) return a.minLevel > b.minLevel end)
+    QuestDB.entries = list
+    QuestDB.avail = {}
+    QuestDB.source = (#list > 0) and "game Quests module" or "none"
+end
+function QuestDB.count() return #Farm.valid + #QuestDB.entries end
+function QuestDB.giverFor(q) return q.giver or QuestDB.givers[q.quest .. ":" .. tostring(q.index)] end
+function QuestDB.usable()
+    if not next(Farm.skip) then return QuestDB.entries end
+    local out = {}
+    for _, q in ipairs(QuestDB.entries) do
+        if not Farm.skip[q.quest .. ":" .. tostring(q.index)] then out[#out + 1] = q end
+    end
+    return out
+end
+function QuestDB.pick(level)
+    level = level + State.questOffset
+    local manual = pickQuest(Farm.valid, level)
+    if manual then return manual end
+    return pickFromDB(QuestDB.usable(), level, mobAvailable)
+end
+function QuestDB.describe(level)
+    if not level then return "level unknown (Data.Level missing)" end
+    local q = QuestDB.pick(level)
+    if not q then return string.format("Lv %.0f: no quest data", level) end
+    return string.format("Lv %.0f: %s #%s -> %s%s", level, q.quest, tostring(q.index), q.mob,
+        QuestDB.giverFor(q) and "" or " (giver unknown)")
+end
+
+function QuestDB.saveGivers()
+    if not Cap.files then return end
+    local obj, n = {}, 0
+    for k, p in pairs(QuestDB.givers) do
+        n = n + 1
+        if n > 500 then break end
+        obj[k] = { x = p.X, y = p.Y, z = p.Z }
+    end
+    local ok, err = pcall(function() writefile(Config.GiversFile, HttpService:JSONEncode(obj)) end)
+    if not ok then Log.add("err", "saving givers: " .. tostring(err)) end
+end
+function QuestDB.loadGivers()
+    if not Cap.files then return end
+    local ok, raw = pcall(function()
+        if isfile(Config.GiversFile) then return readfile(Config.GiversFile) end
+        return nil
+    end)
+    if not ok or type(raw) ~= "string" then return end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok2 or type(data) ~= "table" then
+        Log.add("warn", "givers file unreadable, ignored")
+        return
+    end
+    local n = 0
+    for k, p in pairs(data) do
+        n = n + 1
+        if n > 500 then break end
+        if type(k) == "string" and type(p) == "table" and isFiniteNum(p.x) and isFiniteNum(p.y) and isFiniteNum(p.z) then
+            QuestDB.givers[k] = Vector3.new(p.x, p.y, p.z)
+        end
+    end
+end
+function QuestDB.learn(questName, index)
+    local hrp = getHRP()
+    if not hrp or type(questName) ~= "string" or not isFiniteNum(index) then return end
+    QuestDB.givers[questName .. ":" .. tostring(index)] = hrp.Position
+    QuestDB.saveGivers()
+    Log.add("learn", "giver for " .. questName .. " #" .. tostring(index) .. " at your position")
+    notify("Quest giver learned", questName .. " #" .. tostring(index), "ok")
+end
+
+-- ============================================================================
+-- Farm tick
+-- ============================================================================
+local function farmActive() return State.farmMob or State.levelFarm or State.farmAny or State.farmBoss or State.raidMode end
+
+local function spawnPositionFor(mobName)
+    local spawns, hrp = Res.EnemySpawns(), getHRP()
+    if not spawns or not hrp then return nil end
+    local best, bestD
+    for _, sp in ipairs(spawns:GetChildren()) do
+        if string.find(sp.Name, mobName, 1, true) and sp:IsA("PVInstance") then
+            local ok, cf = pcall(function() return sp:GetPivot() end)
+            if ok and isFiniteVec(cf.Position) then
+                local d = (cf.Position - hrp.Position).Magnitude
+                if not bestD or d < bestD then best, bestD = cf.Position, d end
+            end
+        end
+    end
+    return best
+end
+
+local function hoverCF(mobHRP)
+    local p = mobHRP.Position
+    if State.hoverMode == "Behind" then
+        local pos = (mobHRP.CFrame * CFrame.new(0, 3, State.height)).Position
+        return CFrame.lookAt(pos, p)
+    elseif State.hoverMode == "Below" then
+        return CFrame.new(p - Vector3.new(0, State.height, 0)) * CFrame.Angles(math.pi / 2, 0, 0)
+    end
+    return CFrame.new(p + Vector3.new(0, State.height, 0)) * CFrame.Angles(-math.pi / 2, 0, 0)
+end
+
+local function farmTick()
+    local hum, hrp = getHum(), getHRP()
+    if not (hum and hrp and hum.Health > 0) then
+        clearGoal()
+        Farm.target = nil
+        return
+    end
+
+    if State.farmTimer > 0 and Farm.startedAt and os.clock() - Farm.startedAt > State.farmTimer * 60 then
+        Farm.stopAll("Timer of " .. State.farmTimer .. " min reached.")
+        return
+    end
+    if State.stopLevel > 0 then
+        local lv = Res.Level()
+        if lv and lv >= State.stopLevel then
+            Farm.stopAll("Reached level " .. string.format("%.0f", lv))
+            return
+        end
+    end
+    if State.stopKills > 0 and Farm.kills >= State.stopKills then
+        Farm.stopAll("Kill goal of " .. State.stopKills .. " reached.")
+        return
+    end
+
+    -- low HP: climb to a safe height until HP recovers
+    if State.safeHP > 0 then
+        local hpPct = hum.Health / math.max(hum.MaxHealth, 1) * 100
+        if hpPct < State.safeHP and not Farm.retreating then
+            Farm.retreating = true
+            local up = hrp.Position + Vector3.new(0, 200, 0)
+            setGoal("retreat", function() return CFrame.new(up) end, State.speed, false)
+            notifyOnce("retreat", "Auto farm", "HP low, retreating until it recovers.", "err")
+        end
+        if Farm.retreating then
+            if hpPct >= 90 then
+                Farm.retreating = false
+                clearGoal("retreat")
+            else
+                return
+            end
+        end
+    end
+
+    if State.pauseNearPlayers > 0 then
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                if r and (r.Position - hrp.Position).Magnitude < State.pauseNearPlayers then
+                    clearGoal("hover")
+                    notifyOnce("nearplayer", "Auto farm", "Paused: " .. p.DisplayName .. " is nearby.", "err")
+                    return
+                end
+            end
+        end
+    end
+
+    local mobName = State.mob
+    if State.farmMob and #State.queue > 0 then mobName = X.queueMob() end
+    local strongest = false
+    if State.levelFarm and not State.raidMode then
+        local level = Res.Level()
+        if not level then
+            notifyOnce("level", "Auto farm by level", "Data.Level not found, paused.", "err")
+            clearGoal()
+            return
+        end
+        local quest = QuestDB.pick(level)
+        if not quest then
+            notifyOnce("noquest", "Auto farm by level", "No quest data for level " .. string.format("%.0f", level) .. ". Check Quests tab / Resolver status.", "err")
+            clearGoal()
+            return
+        end
+        mobName = quest.mob
+        local qkey = quest.quest .. ":" .. tostring(quest.index)
+        if Farm.questKey ~= qkey then
+            Farm.questKey = qkey
+            Farm.lastQuestFire = 0
+        end
+        local active = Res.QuestActive()
+        local sinceFire = os.clock() - Farm.lastQuestFire
+        if active == nil then
+            notifyOnce("questgui", "Auto farm by level", "Quest GUI (PlayerGui.Main.Quest) not found; re-requesting the quest only every 3 minutes.", "err")
+        end
+        if (active == false and sinceFire > State.questRefire) or (active == nil and sinceFire > 180) or (State.questForce > 0 and sinceFire > State.questForce * 60) then
+            local giver = QuestDB.giverFor(quest)
+            if giver and (hrp.Position - giver).Magnitude > 20 then
+                Farm.target = nil
+                local gkey = "quest" .. qkey
+                if not State.goal or State.goal.key ~= gkey then
+                    setGoal(gkey, function() return CFrame.new(giver) end, State.speed, false)
+                end
+                return
+            end
+            Farm.lastQuestFire = os.clock()
+            local ok, res = invokeCommF(Config.Commands.StartQuest, quest.quest, quest.index)
+            Log.add("cmd", "StartQuest " .. quest.quest .. " #" .. tostring(quest.index) .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+            X.questHistory[#X.questHistory + 1] = os.date("%H:%M:%S") .. " " .. quest.quest .. " #" .. tostring(quest.index) .. " -> " .. tostring(ok)
+            if not giver then
+                notifyOnce("nogiver", "Quest giver unknown", quest.quest .. ": accept it once by hand with 'Learn giver positions' on (Quests tab). Farming the mob without the quest meanwhile.", "err")
+            end
+            return
+        end
+        if State.goal and string.sub(State.goal.key, 1, 5) == "quest" then State.goal = nil end
+    elseif not State.farmMob or State.raidMode then
+        mobName = nil
+        strongest = State.farmBoss and not State.raidMode
+    end
+
+    if State.raidMode then mobName = nil end
+    if mobName == nil and not (State.farmAny or State.farmBoss or State.raidMode) then
+        notifyOnce("nomob", "Auto farm", "Pick a mob first (Farm > Mob).", "err")
+        return
+    end
+
+    local t = Farm.target
+    if t and not enemyOk(t) then
+        local h = t:FindFirstChildOfClass("Humanoid")
+        if h and h.Health <= 0 then Farm.kills = Farm.kills + 1 end
+    end
+    if not (t and enemyOk(t) and (mobName == nil or t.Name == mobName)) then
+        t = findNearestEnemy(mobName, strongest)
+        if t ~= Farm.target then
+            Farm.target = t
+            Farm.serial = Farm.serial + 1
+        end
+    end
+    if not t then
+        if State.raidMode and X.raidTarget then
+            local rp = X.raidTarget()
+            if rp then
+                -- no enemy alive: wait on the focus island; X.raidPick moves on only after it was cleared
+                if not State.goal or string.sub(State.goal.key, 1, 4) ~= "raid" then
+                    setGoal("raidisland", function()
+                        local p = X.raidTarget()
+                        if not p then return nil end
+                        return CFrame.new(p + Vector3.new(0, State.height + 20, 0))
+                    end, State.speed, false)
+                end
+                return
+            end
+        end
+        local sp = mobName and spawnPositionFor(mobName)
+        if sp then
+            local skey = "spawn" .. mobName
+            if not State.goal or State.goal.key ~= skey then
+                setGoal(skey, function() return CFrame.new(sp + Vector3.new(0, State.height, 0)) end, State.speed, false)
+            end
+        else
+            clearGoal("hover")
+        end
+        return
+    end
+
+    local key = "hover" .. Farm.serial
+    if not State.goal or State.goal.key ~= key then
+        setGoal(key, function()
+            local cur = Farm.target
+            if not enemyOk(cur) then return nil end
+            return hoverCF(cur.HumanoidRootPart)
+        end, State.speed, false)
+    end
+
+    local near = (hrp.Position - t.HumanoidRootPart.Position).Magnitude < State.height + 25
+    if near then
+        -- anti-stuck: skip a target that takes no damage for 12 seconds
+        local th = t:FindFirstChildOfClass("Humanoid")
+        if th then
+            if Farm.stuckTarget ~= t then
+                Farm.stuckTarget, Farm.stuckHP, Farm.stuckT = t, th.Health, os.clock()
+            elseif th.Health < Farm.stuckHP then
+                Farm.stuckHP, Farm.stuckT = th.Health, os.clock()
+            elseif os.clock() - Farm.stuckT > 12 then
+                Farm.blacklist[t] = os.clock() + 20
+                Farm.target = nil
+                Farm.stuckTarget = nil
+                Log.add("farm", "skipped " .. t.Name .. ": no damage for 12 s")
+                return
+            end
+        end
+    end
+
+    if State.autoEquip then equipSelected() end
+    if State.autoHaki then ensureHaki() end
+    if State.bring and mobName then bringMobs(mobName, t) end
+end
+
+local function refreshFarmLoop()
+    if farmActive() then
+        if not Loops.farm then
+            Farm.startedAt = os.clock()
+            Farm.kills = 0
+            if State.hideOnFarm and X.hideMenu then X.hideMenu() end
+        end
+        startLoop("farm", 0.02, farmTick)
+        startLoop("aura", 0.02, function() X.auraTick() end) -- kill aura is built into auto farm
+    else
+        stopLoop("farm")
+        if not State.aura then
+            stopLoop("aura")
+            if X.clearAura then X.clearAura() end
+        end
+        clearGoal("hover")
+        clearGoal("quest")
+        clearGoal("spawn")
+        clearGoal("raid")
+        clearGoal("retreat")
+        Farm.retreating = false
+        Farm.target = nil
+    end
+end
+
+function Farm.stopAll(reason)
+    State.farmMob, State.levelFarm, State.farmAny, State.farmBoss = false, false, false, false
+    refreshFarmLoop()
+    if Farm.syncToggles then Farm.syncToggles() end
+    notify("Auto farm stopped", reason or "", "err")
+end
+
+maid:Give(LocalPlayer.CharacterAdded:Connect(function()
+    Farm.hakiTries = 0
+    Farm.target = nil
+end))
+
+-- ============================================================================
+-- ESP (players + fruits). Instances are parented to a folder inside our ScreenGui.
+-- ============================================================================
+local espFolder -- assigned once the UI exists
+
+local function new(class, props, children)
+    local inst = Instance.new(class)
+    local parent
+    for k, v in pairs(props or {}) do
+        if k == "Parent" then parent = v else inst[k] = v end
+    end
+    for _, c in ipairs(children or {}) do c.Parent = inst end
+    if parent then inst.Parent = parent end
+    return inst
+end
+local function corner(inst, r)
+    new("UICorner", { CornerRadius = UDim.new(0, r), Parent = inst })
+    return inst
+end
+local function stroke(inst, color, thickness)
+    new("UIStroke", { Color = color, Thickness = thickness or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = inst })
+end
+local function tween(inst, t, props)
+    local tw = TweenService:Create(inst, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+    tw:Play()
+    return tw
+end
+
+local function newESPEntry(highlightTarget, adornee, color)
+    local hl = new("Highlight", {
+        Adornee = highlightTarget, FillColor = color, OutlineColor = color,
+        FillTransparency = 0.75, OutlineTransparency = 0.1,
+        DepthMode = State.espOccluded and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop, Parent = espFolder,
+    })
+    local bb = new("BillboardGui", {
+        Adornee = adornee, AlwaysOnTop = true, Size = UDim2.fromOffset(150, 34),
+        StudsOffset = Vector3.new(0, 3, 0), LightInfluence = 0, ResetOnSpawn = false, Parent = espFolder,
+    })
+    local lbl = new("TextLabel", {
+        Parent = bb, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "",
+        Font = Enum.Font.GothamBold, TextSize = State.espTextSize, TextColor3 = color, TextStrokeTransparency = 0.5,
+    })
+    return { hl = hl, bb = bb, lbl = lbl }
+end
+local function destroyESPEntry(e)
+    pcall(function() e.hl:Destroy() end)
+    pcall(function() e.bb:Destroy() end)
+end
+
+local PlayerESP = {}
+local function playerESPTick()
+    local myHrp = getHRP()
+    local seen = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local char = p.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hrp and hum then
+                seen[p] = true
+                local e = PlayerESP[p]
+                if not e or e.char ~= char then
+                    if e then destroyESPEntry(e) end
+                    e = newESPEntry(char, hrp, Theme.Accent)
+                    e.char = char
+                    PlayerESP[p] = e
+                end
+                local d = myHrp and (hrp.Position - myHrp.Position).Magnitude or 0
+                local far = d > State.playerESPMax
+                e.hl.Enabled = not far
+                e.bb.Enabled = not far and not State.espHideLabels
+                e.hl.FillTransparency = State.espOutlineOnly and 1 or 0.75
+                local color = Theme.Accent
+                if State.espTeamColor and p.Team then color = p.TeamColor.Color end
+                e.hl.FillColor, e.hl.OutlineColor, e.lbl.TextColor3 = color, color, color
+                local held = State.espShowTool and char:FindFirstChildOfClass("Tool")
+                e.lbl.Text = string.format("%s\nHP %.0f/%.0f  %.0fm%s", p.DisplayName, hum.Health, hum.MaxHealth, d, held and ("\n" .. held.Name) or "")
+            end
+        end
+    end
+    for p, e in pairs(PlayerESP) do
+        if not seen[p] then
+            destroyESPEntry(e)
+            PlayerESP[p] = nil
+        end
+    end
+end
+local function clearPlayerESP()
+    for p, e in pairs(PlayerESP) do
+        destroyESPEntry(e)
+        PlayerESP[p] = nil
+    end
+end
+
+local Fruits = { known = {}, esp = {}, primed = false }
+local function fruitPart(inst)
+    if inst:IsA("BasePart") then return inst end
+    local h = inst:FindFirstChild("Handle")
+    if h and h:IsA("BasePart") then return h end
+    if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
+    return inst:FindFirstChildWhichIsA("BasePart", true)
+end
+local function scanFruits()
+    local out = {}
+    local pat = string.lower(Config.FruitPattern)
+    for _, c in ipairs(Workspace:GetChildren()) do
+        if (c:IsA("Tool") or c:IsA("Model")) and string.find(string.lower(c.Name), pat, 1, true)
+            and not Players:GetPlayerFromCharacter(c) then
+            local part = fruitPart(c)
+            if part and isFiniteVec(part.Position) then out[#out + 1] = { inst = c, part = part } end
+        end
+    end
+    return out
+end
+local function clearFruitESP()
+    for inst, e in pairs(Fruits.esp) do
+        destroyESPEntry(e)
+        Fruits.esp[inst] = nil
+    end
+end
+local function nearestFruit(list)
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local best, bestD
+    for _, f in ipairs(list) do
+        local d = (f.part.Position - hrp.Position).Magnitude
+        if not bestD or d < bestD then best, bestD = f, d end
+    end
+    return best
+end
+local function goToFruit(f)
+    setGoal("fruit", function()
+        if f.inst.Parent and f.part.Parent then return CFrame.new(f.part.Position) end
+        return nil
+    end, State.speed, true, function()
+        local hrp = getHRP()
+        if Cap.touch and hrp and f.part.Parent then
+            pcall(function()
+                firetouchinterest(hrp, f.part, 0)
+                firetouchinterest(hrp, f.part, 1)
+            end)
+        end
+    end)
+end
+
+local function fruitTick()
+    local list = scanFruits()
+    local present = {}
+    local myHrp = getHRP()
+    for _, f in ipairs(list) do
+        present[f.inst] = true
+        if not Fruits.known[f.inst] then
+            Fruits.known[f.inst] = true
+            if Fruits.primed then X.fruitSeen(f.inst.Name) end
+            if Fruits.primed and State.fruitNotify then
+                notify("Fruit spawned", f.inst.Name, "ok")
+                if State.fruitSound then X.ping() end
+            end
+        end
+        if State.fruitESP then
+            local d = myHrp and (f.part.Position - myHrp.Position).Magnitude or 0
+            local e = Fruits.esp[f.inst]
+            if d <= State.espMaxDist then
+                if not e then
+                    e = newESPEntry(f.part, f.part, Theme.Good)
+                    Fruits.esp[f.inst] = e
+                end
+                e.lbl.Text = string.format("%s\n%.0fm", f.inst.Name, d)
+            elseif e then
+                destroyESPEntry(e)
+                Fruits.esp[f.inst] = nil
+            end
+        end
+    end
+    for inst, e in pairs(Fruits.esp) do
+        if not present[inst] or not State.fruitESP then
+            destroyESPEntry(e)
+            Fruits.esp[inst] = nil
+        end
+    end
+    for inst in pairs(Fruits.known) do
+        if not present[inst] then Fruits.known[inst] = nil end
+    end
+    Fruits.primed = true
+    if (State.fruitCollect or os.clock() < (X.raidCollectUntil or 0)) and not farmActive() and not State.goal then
+        local f = nearestFruit(list)
+        local me = getHRP()
+        if f and me and (f.part.Position - me.Position).Magnitude <= State.collectMax and not X.playerNear(f.part.Position, State.fruitAvoidPlayers) then goToFruit(f) end
+    end
+end
+
+local function refreshFruitLoop()
+    if State.fruitESP or State.fruitNotify or State.fruitCollect or State.alerts.fruit then
+        Fruits.primed = false
+        startLoop("fruits", 1, fruitTick)
+    else
+        stopLoop("fruits")
+        clearFruitESP()
+    end
+end
+
+-- ============================================================================
+-- Player features
+-- ============================================================================
+local Orig = { ws = nil, jp = nil, fov = nil, light = nil }
+local flyBV, flyBG
+
+local function stopFly()
+    if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
+    if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
+    local hum = getHum()
+    if hum then hum.PlatformStand = false end
+end
+
+maid:Give(RunService.Heartbeat:Connect(function()
+    local hum, hrp = getHum(), getHRP()
+    if not (hum and hrp) then return end
+    if State.wsOn then hum.WalkSpeed = State.ws end
+    if State.jpOn then
+        hum.UseJumpPower = true
+        hum.JumpPower = State.jp
+    end
+    if State.fly then
+        if not (flyBV and flyBV.Parent == hrp) then
+            if flyBV then flyBV:Destroy() end
+            if flyBG then flyBG:Destroy() end
+            flyBV = new("BodyVelocity", { MaxForce = Vector3.new(1e9, 1e9, 1e9), Velocity = Vector3.zero, Parent = hrp })
+            flyBG = new("BodyGyro", { MaxTorque = Vector3.new(1e9, 1e9, 1e9), P = 9e4, Parent = hrp })
+        end
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        local cf = cam.CFrame
+        local move = hum.MoveDirection
+        local vel = Vector3.zero
+        if move.Magnitude > 0.01 then
+            local look = cf.LookVector
+            local flat = Vector3.new(look.X, 0, look.Z)
+            local fwd = 0
+            if flat.Magnitude > 0.01 then fwd = move:Dot(flat.Unit) end
+            vel = move * State.flySpeed + Vector3.new(0, look.Y * fwd * State.flySpeed, 0)
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) or X.flyUp then vel = vel + Vector3.new(0, State.flySpeed, 0) end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or X.flyDown then vel = vel - Vector3.new(0, State.flySpeed, 0) end
+        flyBV.Velocity = vel
+        flyBG.CFrame = cf
+        hum.PlatformStand = true
+    end
+end))
+
+maid:Give(RunService.RenderStepped:Connect(function()
+    if State.fovOn then
+        local cam = Workspace.CurrentCamera
+        if cam then cam.FieldOfView = State.fov end
+    end
+end))
+
+maid:Give(UserInputService.JumpRequest:Connect(function()
+    if State.infJump then
+        local hum = getHum()
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end))
+
+local function setFullbright(on)
+    if on then
+        if not Orig.light then
+            Orig.light = {
+                Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime, FogEnd = Lighting.FogEnd,
+                GlobalShadows = Lighting.GlobalShadows, Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient,
+            }
+        end
+        Lighting.Brightness = 2
+        Lighting.ClockTime = 14
+        Lighting.FogEnd = 1e6
+        Lighting.GlobalShadows = false
+        Lighting.Ambient = Color3.fromRGB(178, 178, 178)
+        Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
+    elseif Orig.light then
+        for k, v in pairs(Orig.light) do Lighting[k] = v end
+        Orig.light = nil
+    end
+end
+
+maid:Give(LocalPlayer.Idled:Connect(function()
+    if State.antiAfk then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+    end
+end))
+State.antiAfk = true
+
+-- ============================================================================
+-- Teleport spots, server tools
+-- ============================================================================
+local Spots = { list = {} }
+local function saveSpots()
+    if not Cap.files then return end
+    local arr = {}
+    for _, s in ipairs(Spots.list) do
+        arr[#arr + 1] = { n = s.name, x = s.pos.X, y = s.pos.Y, z = s.pos.Z }
+    end
+    local ok, err = pcall(function() writefile(Config.SpotsFile, HttpService:JSONEncode(arr)) end)
+    if not ok then Log.add("err", "saving spots: " .. tostring(err)) end
+end
+local function loadSpots()
+    if not Cap.files then return end
+    local ok, raw = pcall(function()
+        if isfile(Config.SpotsFile) then return readfile(Config.SpotsFile) end
+        return nil
+    end)
+    if not ok or type(raw) ~= "string" then return end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok2 or type(data) ~= "table" then
+        Log.add("warn", "spots file unreadable, ignored")
+        return
+    end
+    for i, s in ipairs(data) do
+        if i > 100 then break end
+        if type(s) == "table" and type(s.n) == "string" and isFiniteNum(s.x) and isFiniteNum(s.y) and isFiniteNum(s.z) then
+            Spots.list[#Spots.list + 1] = { name = string.sub(s.n, 1, 40), pos = Vector3.new(s.x, s.y, s.z) }
+        end
+    end
+end
+local function spotNames()
+    local out = {}
+    for _, s in ipairs(Spots.list) do out[#out + 1] = s.name end
+    return out
+end
+local function findSpot(name)
+    for i, s in ipairs(Spots.list) do
+        if s.name == name then return s, i end
+    end
+    return nil
+end
+
+local function playerNames()
+    local out = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then out[#out + 1] = p.Name end
+    end
+    table.sort(out)
+    return out
+end
+
+local function httpGet(url)
+    local ok, res = pcall(function() return game:HttpGet(url) end)
+    if ok and type(res) == "string" and #res > 0 then return res end
+    if Cap.http then
+        local ok2, r = pcall(Cap.http, { Url = url, Method = "GET" })
+        if ok2 and type(r) == "table" and type(r.Body) == "string" and (r.StatusCode == 200 or r.Success) then
+            return r.Body
+        end
+    end
+    return nil, ok and "empty response" or tostring(res)
+end
+
+local function queueReexec()
+    if not Cap.queue then
+        notify("Re-execute", "queue_on_teleport is not available in this executor.", "err")
+        return
+    end
+    if not (Cap.files and isfile("BFHub.lua")) then
+        notify("Re-execute", "Save this script as BFHub.lua in the executor workspace folder first.", "err")
+        return
+    end
+    pcall(Cap.queue, 'loadstring(readfile("BFHub.lua"))()')
+end
+
+local function serverHop(mode)
+    if State.reexec then queueReexec() end
+    local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId)
+    local body, err = httpGet(url)
+    if not body then
+        notify("Server hop", "HTTP failed: " .. tostring(err), "err")
+        return
+    end
+    local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+    if not ok or type(data) ~= "table" or type(data.data) ~= "table" then
+        notify("Server hop", "Unexpected server list response", "err")
+        return
+    end
+    local candidates = {}
+    for _, s in ipairs(data.data) do
+        if type(s) == "table" and type(s.id) == "string" and s.id ~= game.JobId
+            and isFiniteNum(s.playing) and isFiniteNum(s.maxPlayers) and s.playing < s.maxPlayers - 1 then
+            candidates[#candidates + 1] = { id = s.id, playing = s.playing }
+        end
+    end
+    if #candidates == 0 then
+        notify("Server hop", "No joinable server in the first 100 results", "err")
+        return
+    end
+    local pick
+    if mode == "lowest" then
+        table.sort(candidates, function(a, b) return a.playing < b.playing end)
+        pick = candidates[1].id
+    else
+        pick = candidates[math.random(1, #candidates)].id
+    end
+    notify("Server hop", "Joining " .. string.sub(pick, 1, 8) .. "...")
+    local okT, errT = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, pick, LocalPlayer) end)
+    if not okT then notify("Server hop", tostring(errT), "err") end
+end
+
+local function rejoin()
+    if State.reexec then queueReexec() end
+    local ok, err
+    if #Players:GetPlayers() <= 1 then
+        ok, err = pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+    else
+        ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer) end)
+    end
+    if not ok then notify("Rejoin", tostring(err), "err") end
+end
+
+-- ============================================================================
+-- Auto stats
+-- ============================================================================
+local Stats = { lastPts = nil, stuck = 0 }
+local statsToggle
+local function statsTick()
+    if State.statIdleOnly and Farm.target then return end
+    local pts = Res.Points()
+    if pts == nil then
+        notifyOnce("points", "Auto stats", "Data.Points not found, paused.", "err")
+        return
+    end
+    local usable = pts - State.statReserve
+    if usable <= 0 then
+        Stats.lastPts, Stats.stuck = nil, 0
+        return
+    end
+    if Stats.lastPts and pts >= Stats.lastPts then
+        Stats.stuck = Stats.stuck + 1
+    else
+        Stats.stuck = 0
+    end
+    if Stats.stuck >= 4 then
+        State.autoStats = false
+        stopLoop("stats")
+        if statsToggle then statsToggle.Set(false, true) end
+        notify("Auto stats", "Points did not decrease after 4 tries; AddPoint arguments are unverified. Use Remote logger and compare.", "err")
+        return
+    end
+    Stats.lastPts = pts
+    local chosen = {}
+    for _, name in ipairs(Config.Stats) do
+        if State.statSplit[name] then chosen[#chosen + 1] = name end
+    end
+    if #chosen == 0 then chosen[1] = State.stat end
+    local per = math.max(1, math.floor(math.min(usable, State.statAmount * #chosen) / #chosen))
+    local left = usable
+    for _, name in ipairs(chosen) do
+        local give = math.min(per, left)
+        if give <= 0 then break end
+        local ok, res = invokeCommF(Config.Commands.AddPoint, name, give)
+        if not ok then Log.add("err", "AddPoint " .. name .. ": " .. tostring(res)) end
+        left = left - give
+    end
+end
+
+-- ============================================================================
+-- Remote logger (hook is installed once per executor session and stays inert when disabled)
+-- ============================================================================
+local HookState = GENV.BFHub_HookState
+if type(HookState) ~= "table" then
+    HookState = { installed = false, enabled = false, sink = nil }
+    GENV.BFHub_HookState = HookState
+end
+HookState.enabled = false
+HookState.silent = false
+HookState.silentPart, HookState.silentPos = nil, nil
+HookState.mouse = LocalPlayer:GetMouse()
+local remoteLimiter = makeRateLimiter(Config.RemoteLogRatePerSecond)
+local macroLimiter = makeRateLimiter(4)
+
+-- Macros: record the remote calls the game itself makes while you do a quest by hand, then replay them.
+local Macro = { recording = false, steps = {}, lastT = 0, playing = nil, saved = {} }
+
+local function resolvePath(path)
+    local cur = game
+    for token in string.gmatch(path, "[^%.]+") do
+        cur = cur:FindFirstChild(token)
+        if not cur then return nil end
+    end
+    return cur
+end
+
+local function recordMacroStep(remote, method, args)
+    if State.macroFilter ~= "" and not string.find(string.lower(remote.Name), State.macroFilter, 1, true) then return end
+    local now = os.clock()
+    if not macroLimiter(remote.Name, now) then return end
+    local encoded = {}
+    for i = 1, args.n do
+        local e = encodeArg(args[i])
+        if not e then
+            Log.add("macro", "skipped " .. remote.Name .. " (unsupported argument #" .. i .. ")")
+            return
+        end
+        encoded[i] = e
+    end
+    local dt = (Macro.lastT > 0) and (now - Macro.lastT) or 0
+    Macro.lastT = now
+    Macro.steps[#Macro.steps + 1] = { path = remote:GetFullName(), method = method, n = args.n, args = encoded, dt = math.min(dt, 5) }
+    if #Macro.steps > 500 then table.remove(Macro.steps, 1) end
+end
+
+function Macro.names()
+    local out = {}
+    for k in pairs(Macro.saved) do out[#out + 1] = k end
+    table.sort(out)
+    return out
+end
+function Macro.saveFile()
+    if not Cap.files then return end
+    local ok, err = pcall(function() writefile(Config.MacroFile, HttpService:JSONEncode(Macro.saved)) end)
+    if not ok then Log.add("err", "saving macros: " .. tostring(err)) end
+end
+function Macro.loadFile()
+    if not Cap.files then return end
+    local ok, raw = pcall(function()
+        if isfile(Config.MacroFile) then return readfile(Config.MacroFile) end
+        return nil
+    end)
+    if not ok or type(raw) ~= "string" then return end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok2 or type(data) ~= "table" then
+        Log.add("warn", "macro file unreadable, ignored")
+        return
+    end
+    for name, steps in pairs(data) do
+        if type(name) == "string" and type(steps) == "table" then
+            local good = {}
+            for _, st in ipairs(steps) do
+                if validMacroStep(st) then good[#good + 1] = st end
+            end
+            if #good == #steps and #good > 0 then Macro.saved[name] = good end
+        end
+    end
+end
+function Macro.stop() Macro.playing = nil end
+function Macro.play(name)
+    local steps = Macro.saved[name]
+    if not steps then return end
+    local token = {}
+    Macro.playing = token
+    task.spawn(function()
+        local loops = State.macroLoops
+        Log.add("macro", "playing " .. name .. " (" .. #steps .. " steps x" .. loops .. ")")
+        local aborted = false
+        for _ = 1, loops do
+            for i, st in ipairs(steps) do
+                if Macro.playing ~= token or State.unloaded then
+                    aborted = true
+                    break
+                end
+                if st.dt > 0 then task.wait(math.min(st.dt, 5) / State.macroSpeed) end
+                local remote = resolvePath(st.path)
+                if not remote or not (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction")) then
+                    Log.add("macro", "step " .. i .. ": remote not found at " .. st.path .. ", stopped")
+                    aborted = true
+                    break
+                end
+                local args, ok = {}, true
+                for j = 1, st.n do
+                    local v, good = decodeArg(st.args[j], resolvePath)
+                    if not good then
+                        ok = false
+                        break
+                    end
+                    args[j] = v
+                end
+                if not ok then
+                    Log.add("macro", "step " .. i .. ": an argument could not be rebuilt, stopped")
+                    aborted = true
+                    break
+                end
+                local okc, res = pcall(function()
+                    if st.method == "InvokeServer" then return remote:InvokeServer(table.unpack(args, 1, st.n)) end
+                    return remote:FireServer(table.unpack(args, 1, st.n))
+                end)
+                Log.add("macro", "step " .. i .. " " .. remote.Name .. ":" .. st.method .. " -> " .. tostring(okc) .. (okc and "" or (" / " .. tostring(res))))
+            end
+            if aborted then break end
+        end
+        if Macro.playing == token then Macro.playing = nil end
+        Log.add("macro", "finished " .. name)
+    end)
+end
+
+local function updateHookEnabled()
+    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack
+end
+
+HookState.sink = function(remote, method, args)
+    pcall(function()
+        local name = remote.Name
+        if State.learnQuests and name == "CommF_" and method == "InvokeServer" and args[1] == Config.Commands.StartQuest then
+            QuestDB.learn(args[2], args[3])
+        end
+        if Macro.recording then recordMacroStep(remote, method, args) end
+        if State.fastAttack then X.fastCapture(remote, method, args) end
+        if State.remoteLog and remoteLimiter(name, os.clock()) then
+            local parts = {}
+            for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
+            Log.add("remote", name .. ":" .. method .. "(" .. table.concat(parts, ", ") .. ")")
+        end
+    end)
+end
+
+local function installRemoteHook()
+    if HookState.installed then return true end
+    if not Cap.hook then return false end
+    local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+    local old
+    local ok, err = pcall(function()
+        old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            local method = getnamecallmethod()
+            if HookState.enabled and (method == "FireServer" or method == "InvokeServer") then
+                if not (Cap.checkcaller and checkcaller()) then
+                    local sink = HookState.sink
+                    if sink then task.defer(sink, self, method, table.pack(...)) end
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+    if not ok or type(old) ~= "function" then
+        Log.add("err", "namecall hook: " .. tostring(err or "hookmetamethod returned no original"))
+        return false
+    end
+    HookState.installed = true
+    return true
+end
+
+-- ============================================================================
+-- World features: mob ESP, chests, islands, NPCs, account actions, quality-of-life
+-- ============================================================================
+local MobESP = {}
+local function clearMobESP()
+    for m, e in pairs(MobESP) do
+        destroyESPEntry(e)
+        MobESP[m] = nil
+    end
+end
+local function mobESPTick()
+    local folder, hrp = Res.Enemies(), getHRP()
+    if not folder or not hrp then
+        clearMobESP()
+        return
+    end
+    local list = {}
+    for _, m in ipairs(folder:GetChildren()) do
+        if enemyOk(m) and (State.mobESPMinHP <= 0 or m:FindFirstChildOfClass("Humanoid").MaxHealth >= State.mobESPMinHP) then
+            list[#list + 1] = { m = m, d = (m.HumanoidRootPart.Position - hrp.Position).Magnitude }
+        end
+    end
+    table.sort(list, function(a, b) return a.d < b.d end)
+    local seen = {}
+    for i = 1, math.min(#list, 20) do
+        local m = list[i].m
+        seen[m] = true
+        local e = MobESP[m]
+        if not e then
+            e = newESPEntry(m, m.HumanoidRootPart, Theme.Bad)
+            MobESP[m] = e
+        end
+        local hum = m:FindFirstChildOfClass("Humanoid")
+        e.lbl.Text = string.format("%s\nHP %.0f  %.0fm", m.Name, hum and hum.Health or 0, list[i].d)
+    end
+    for m, e in pairs(MobESP) do
+        if not seen[m] then
+            destroyESPEntry(e)
+            MobESP[m] = nil
+        end
+    end
+end
+
+local Chests = { esp = {} }
+local function scanChests()
+    local out = {}
+    local pat = string.lower(Config.ChestPattern)
+    local function consider(c)
+        if (c:IsA("Model") or c:IsA("BasePart")) and string.find(string.lower(c.Name), pat, 1, true) then
+            local part = c:IsA("BasePart") and c or c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart", true)
+            if part and isFiniteVec(part.Position) then out[#out + 1] = { inst = c, part = part } end
+        end
+    end
+    local folder = Workspace:FindFirstChild("ChestModels")
+    if folder then
+        for _, c in ipairs(folder:GetChildren()) do consider(c) end
+    end
+    for _, c in ipairs(Workspace:GetChildren()) do consider(c) end
+    return out
+end
+local function clearChestESP()
+    for inst, e in pairs(Chests.esp) do
+        destroyESPEntry(e)
+        Chests.esp[inst] = nil
+    end
+end
+local function chestTick()
+    local list = scanChests()
+    local present = {}
+    local myHrp = getHRP()
+    for _, f in ipairs(list) do
+        present[f.inst] = true
+        if State.chestESP then
+            local e = Chests.esp[f.inst]
+            if not e then
+                e = newESPEntry(f.part, f.part, Theme.Accent)
+                Chests.esp[f.inst] = e
+            end
+            local d = myHrp and (f.part.Position - myHrp.Position).Magnitude or 0
+            e.lbl.Text = string.format("%s\n%.0fm", f.inst.Name, d)
+        end
+    end
+    for inst, e in pairs(Chests.esp) do
+        if not present[inst] or not State.chestESP then
+            destroyESPEntry(e)
+            Chests.esp[inst] = nil
+        end
+    end
+    if State.chestCollect and not farmActive() and not State.goal then
+        local f = nearestFruit(list) -- works for any { inst, part } list
+        if f then goToFruit(f) end
+    end
+end
+local function refreshChestLoop()
+    if State.chestESP or State.chestCollect then
+        startLoop("chests", 1, chestTick)
+    else
+        stopLoop("chests")
+        clearChestESP()
+    end
+end
+
+local function listChildrenNames(parent, wantPV)
+    local seen, out = {}, {}
+    if parent then
+        for _, c in ipairs(parent:GetChildren()) do
+            if (not wantPV or c:IsA("PVInstance")) and not seen[c.Name] then
+                seen[c.Name] = true
+                out[#out + 1] = c.Name
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+local function listIslands() return listChildrenNames(Res.Map(), true) end
+local function listNPCs() return listChildrenNames(Res.NPCs(), true) end
+local function pivotOf(folder, name)
+    local inst = folder and name and folder:FindFirstChild(name)
+    if inst and inst:IsA("PVInstance") then
+        local ok, cf = pcall(function() return inst:GetPivot() end)
+        if ok and isFiniteVec(cf.Position) then return cf end
+    end
+    return nil
+end
+
+local rejoinHooked = false
+local function hookAutoRejoin()
+    if rejoinHooked then return end
+    rejoinHooked = true
+    task.spawn(function()
+        local ok, overlay = pcall(function()
+            return CoreGui:WaitForChild("RobloxPromptGui", 10):WaitForChild("promptOverlay", 10)
+        end)
+        if not ok or not overlay then
+            Log.add("warn", "auto rejoin: promptOverlay not reachable in this executor")
+            rejoinHooked = false
+            return
+        end
+        maid:Give(overlay.ChildAdded:Connect(function(c)
+            if State.autoRejoin and c.Name == "ErrorPrompt" then
+                task.wait(2)
+                rejoin()
+            end
+        end))
+    end)
+end
+
+local function setLowGfx(on)
+    if on then
+        if not Orig.gfx then
+            Orig.gfx = { effects = {} }
+            pcall(function() Orig.gfx.quality = settings().Rendering.QualityLevel end)
+            for _, e in ipairs(Lighting:GetChildren()) do
+                if e:IsA("PostEffect") and e.Enabled then
+                    Orig.gfx.effects[#Orig.gfx.effects + 1] = e
+                    e.Enabled = false
+                end
+            end
+        end
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+    elseif Orig.gfx then
+        pcall(function()
+            if Orig.gfx.quality then settings().Rendering.QualityLevel = Orig.gfx.quality end
+        end)
+        for _, e in ipairs(Orig.gfx.effects) do pcall(function() e.Enabled = true end) end
+        Orig.gfx = nil
+    end
+end
+
+-- ============================================================================
+-- Sea: boat boost, auto drive, sea event targets, auto sea beast, kill aura
+-- All sea object names are recalled/guessed (Config.SeaFolders / SeaEnemyPatterns) and unverified.
+-- ============================================================================
+local Sea = { seatOrig = {}, esp = {}, known = {}, primed = false, cache = { t = 0, list = {} },
+    target = nil, serial = 0, boatSeat = nil, patrolIdx = 1, lastReturn = 0 }
+local driveToggle -- assigned when the tab is built
+
+local function seaPart(inst)
+    if inst:IsA("BasePart") then return inst end
+    if inst:IsA("Model") and inst.PrimaryPart then return inst.PrimaryPart end
+    return inst:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function scanSeaTargets()
+    local now = os.clock()
+    if now - Sea.cache.t < 0.4 then return Sea.cache.list end
+    local out = {}
+    local function consider(c)
+        if c:IsA("Model") or c:IsA("BasePart") then
+            local part = seaPart(c)
+            if part and isFiniteVec(part.Position) then
+                local hum = c:FindFirstChildOfClass("Humanoid")
+                if not hum or hum.Health > 0 then out[#out + 1] = { inst = c, part = part } end
+            end
+        end
+    end
+    for _, folderName in ipairs(Config.SeaFolders) do
+        local f = Workspace:FindFirstChild(folderName)
+        if f then
+            for _, c in ipairs(f:GetChildren()) do consider(c) end
+        end
+    end
+    local enemies = Res.Enemies()
+    if enemies then
+        for _, c in ipairs(enemies:GetChildren()) do
+            local lname = string.lower(c.Name)
+            for _, pat in ipairs(Config.SeaEnemyPatterns) do
+                if string.find(lname, pat, 1, true) then
+                    consider(c)
+                    break
+                end
+            end
+        end
+    end
+    Sea.cache = { t = now, list = out }
+    return out
+end
+
+local function nearestSeaTarget()
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local best, bestD
+    for _, t in ipairs(scanSeaTargets()) do
+        local d = (t.part.Position - hrp.Position).Magnitude
+        if not bestD or d < bestD then best, bestD = t, d end
+    end
+    return best
+end
+
+local function clearSeaESP()
+    for inst, e in pairs(Sea.esp) do
+        destroyESPEntry(e)
+        Sea.esp[inst] = nil
+    end
+end
+local function seaWatchTick()
+    local list = scanSeaTargets()
+    local present = {}
+    local hrp = getHRP()
+    for _, t in ipairs(list) do
+        present[t.inst] = true
+        if not Sea.known[t.inst] then
+            Sea.known[t.inst] = true
+            if Sea.primed and State.seaNotify then notify("Sea event target", t.inst.Name, "ok") end
+        end
+        if State.seaESP then
+            local e = Sea.esp[t.inst]
+            if not e then
+                e = newESPEntry(t.part, t.part, Theme.Bad)
+                Sea.esp[t.inst] = e
+            end
+            local d = hrp and (t.part.Position - hrp.Position).Magnitude or 0
+            e.lbl.Text = string.format("%s\n%.0fm", t.inst.Name, d)
+        end
+    end
+    for inst, e in pairs(Sea.esp) do
+        if not present[inst] or not State.seaESP then
+            destroyESPEntry(e)
+            Sea.esp[inst] = nil
+        end
+    end
+    for inst in pairs(Sea.known) do
+        if not present[inst] then Sea.known[inst] = nil end
+    end
+    Sea.primed = true
+end
+local function refreshSeaWatch()
+    if State.seaESP or State.seaNotify then
+        Sea.primed = false
+        startLoop("seaWatch", 1, seaWatchTick)
+    else
+        stopLoop("seaWatch")
+        clearSeaESP()
+    end
+end
+
+local function boatNoclipActive()
+    return State.boatNoclip or ((State.autoDrive or State.seaAuto) and State.driveNoclip)
+end
+
+Sea.ncOrig, Sea.ncT, Sea.ncParts = {}, 0, {}
+local function restoreBoatCollision()
+    for part, v in pairs(Sea.ncOrig) do
+        if part.Parent then pcall(function() part.CanCollide = v end) end
+        Sea.ncOrig[part] = nil
+    end
+end
+-- Boat noclip: every part welded to your seat stops colliding, so rocks cannot catch the boat.
+maid:Give(RunService.Stepped:Connect(function()
+    if not boatNoclipActive() then
+        if next(Sea.ncOrig) then restoreBoatCollision() end
+        return
+    end
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if not seat then
+        if next(Sea.ncOrig) then restoreBoatCollision() end
+        return
+    end
+    local now = os.clock()
+    if now - Sea.ncT > 1 then
+        Sea.ncT = now
+        Sea.ncParts = seat:GetConnectedParts(true)
+    end
+    for _, p in ipairs(Sea.ncParts) do
+        if p.Parent then
+            if Sea.ncOrig[p] == nil then Sea.ncOrig[p] = p.CanCollide end
+            p.CanCollide = false
+        end
+    end
+end))
+
+-- Boat boost + auto drive run from one Heartbeat while you are seated.
+local function restoreSeats()
+    for seat, o in pairs(Sea.seatOrig) do
+        if seat.Parent then
+            pcall(function()
+                seat.MaxSpeed = o.MaxSpeed
+                seat.Torque = o.Torque
+                seat.TurnSpeed = o.TurnSpeed
+            end)
+        end
+        Sea.seatOrig[seat] = nil
+    end
+end
+
+local function driveTarget()
+    local mode = State.seaAuto and "Patrol spots" or State.driveMode
+    if mode == "Spot" then
+        local sp = State.driveSpot and findSpot(State.driveSpot)
+        if not sp then return nil, mode, "Pick a spot for Spot mode (Teleport tab saves spots)." end
+        return sp.pos, mode
+    elseif mode == "Patrol spots" then
+        local n = #Spots.list
+        if n == 0 then return nil, mode, "Save patrol spots first (Teleport tab > Save current position)." end
+        Sea.patrolIdx = ((Sea.patrolIdx - 1) % n) + 1
+        return Spots.list[Sea.patrolIdx].pos, mode
+    end
+    return nil, mode
+end
+
+maid:Give(RunService.Heartbeat:Connect(function(dt)
+    local drive = State.autoDrive or State.seaAuto
+    if not drive then
+        Sea.lockY = nil
+        Sea.driveT0 = nil
+    end
+    if not (State.boatBoost or drive) then
+        if next(Sea.seatOrig) then restoreSeats() end
+        return
+    end
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if not (seat and (seat:IsA("VehicleSeat") or seat:IsA("Seat"))) then
+        if next(Sea.seatOrig) then restoreSeats() end
+        -- Auto-board the nearest free boat when Auto Drive is enabled.
+        if (State.autoDrive or (State.seaAuto and not Sea.target)) and os.clock() - (Sea.autoSeatT or 0) > 2 then
+            Sea.autoSeatT = os.clock()
+            local folder = Workspace:FindFirstChild("Boats")
+            local hrp = getHRP()
+            local best, bestD
+            if folder and hrp then
+                for _, candidate in ipairs(folder:GetDescendants()) do
+                    if candidate:IsA("VehicleSeat") and not candidate.Occupant then
+                        local d = (candidate.Position - hrp.Position).Magnitude
+                        if not bestD or d < bestD then best, bestD = candidate, d end
+                    end
+                end
+            end
+            if best and hum then
+                local targetSeat = best
+                pcall(function()
+                    teleportTo(CFrame.new(targetSeat.Position + Vector3.new(0, 2.5, 0)))
+                end)
+                task.delay(0.25, function()
+                    if (State.autoDrive or (State.seaAuto and not Sea.target)) and targetSeat.Parent and hum.Parent and not hum.SeatPart then
+                        pcall(function() targetSeat:Sit(hum) end)
+                    end
+                end)
+            else
+                notifyOnce("noseat", "Auto drive", "No free boat seat found in workspace.Boats.", "err")
+            end
+        end
+        return
+    end
+    Sea.boatSeat = seat
+    local root = seat.AssemblyRootPart or seat
+    local mult = State.boatBoost and clampNum(State.boatMult, 1, 5) or 1
+    local look = seat.CFrame.LookVector
+    local flatLook = Vector3.new(look.X, 0, look.Z)
+    if flatLook.Magnitude < 0.01 then return end
+    flatLook = flatLook.Unit
+
+    -- The current boat is identified from the Humanoid.SeatPart, not a hard-coded
+    -- workspace folder. This keeps speed control working when the game reparents boats.
+    local seatOriginal = Sea.seatOrig[seat]
+    if State.boatBoost and seat:IsA("VehicleSeat") and State.boatMode ~= "Velocity push" then
+        if not seatOriginal then
+            local ok, maxSpeed, torque, turnSpeed = pcall(function()
+                return seat.MaxSpeed, seat.Torque, seat.TurnSpeed
+            end)
+            if ok then
+                seatOriginal = { MaxSpeed = maxSpeed, Torque = torque, TurnSpeed = turnSpeed }
+                Sea.seatOrig[seat] = seatOriginal
+            end
+        end
+        if seatOriginal then
+            pcall(function()
+                seat.MaxSpeed = seatOriginal.MaxSpeed * mult
+                seat.Torque = seatOriginal.Torque * mult
+                seat.TurnSpeed = seatOriginal.TurnSpeed * math.min(mult, 2)
+            end)
+        end
+    elseif next(Sea.seatOrig) and (not State.boatBoost or State.boatMode == "Velocity push") then
+        restoreSeats()
+    end
+
+    if State.antiFlip and not drive then
+        local upright = CFrame.lookAt(seat.Position, seat.Position + flatLook)
+        root.CFrame = upright * seat.CFrame:ToObjectSpace(root.CFrame)
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+
+    if drive and State.driveStopOnTarget and nearestSeaTarget() then
+        root.AssemblyLinearVelocity = Vector3.zero
+        return
+    end
+
+    if drive then
+        local target, mode, problem = driveTarget()
+        if problem then
+            notifyOnce("drive", "Auto drive", problem, "err")
+            return
+        end
+        local desired = flatLook
+        if target then
+            local d = Vector3.new(target.X - seat.Position.X, 0, target.Z - seat.Position.Z)
+            if d.Magnitude < State.driveArrive then
+                if mode == "Patrol spots" then
+                    Sea.patrolIdx = Sea.patrolIdx + (State.patrolReverse and -1 or 1)
+                else
+                    State.autoDrive = false
+                    if driveToggle then driveToggle.Set(false, true) end
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    notify("Auto drive", "Arrived.", "ok")
+                end
+                return
+            end
+            desired = d.Unit
+        end
+        local newDir = flatLook:Lerp(desired, clampNum(State.turnRate * dt, 0, 1))
+        if newDir.Magnitude < 0.01 then newDir = desired end
+        newDir = newDir.Unit
+        local desiredSeat = CFrame.lookAt(seat.Position, seat.Position + newDir)
+        local newRoot = desiredSeat * seat.CFrame:ToObjectSpace(root.CFrame)
+        local vy = root.AssemblyLinearVelocity.Y
+        if boatNoclipActive() then
+            -- without collisions the boat could sink, so hold the height it had when driving started
+            Sea.lockY = Sea.lockY or seat.Position.Y
+            newRoot = newRoot + Vector3.new(0, Sea.lockY - seat.Position.Y, 0)
+            vy = 0
+        end
+        root.CFrame = newRoot
+        Sea.driveT0 = Sea.driveT0 or os.clock()
+        local ramp = State.driveRamp > 0 and clampNum((os.clock() - Sea.driveT0) / State.driveRamp, 0.05, 1) or 1
+        local speed = State.driveSpeed * mult * ramp
+        root.AssemblyLinearVelocity = Vector3.new(newDir.X * speed, vy, newDir.Z * speed)
+    elseif State.boatBoost then
+        -- Adaptive mode boosts VehicleSeat properties and supplies a velocity
+        -- assist if the updated boat controller ignores those properties. For
+        -- legacy/manual push mode, use the user-calibrated base speed.
+        local throttle = 0
+        if seat:IsA("VehicleSeat") then
+            local ok, value = pcall(function() return seat.ThrottleFloat end)
+            if ok then throttle = value end
+        else
+            local move = hum.MoveDirection
+            if move.Magnitude > 0.1 then throttle = move.Unit:Dot(flatLook) end
+        end
+        if math.abs(throttle) > 0.05 then
+            local current = root.AssemblyLinearVelocity
+            local currentFlat = Vector3.new(current.X, 0, current.Z)
+            local baseSpeed = State.boatBase
+            if State.boatMode == "Adaptive" and seatOriginal and seatOriginal.MaxSpeed > 0 then
+                baseSpeed = seatOriginal.MaxSpeed
+            end
+            local targetSpeed = baseSpeed * mult * (throttle < 0 and 0.5 or 1)
+            targetSpeed = clampNum(targetSpeed, 0, 500)
+            local direction = flatLook * (throttle < 0 and -1 or 1)
+            local forwardSpeed = currentFlat:Dot(direction)
+            if forwardSpeed < targetSpeed then
+                local vy = current.Y
+                root.AssemblyLinearVelocity = Vector3.new(direction.X * targetSpeed, vy, direction.Z * targetSpeed)
+            end
+        end
+    end
+end))
+
+-- Auto sea beast / auto sea event: engage the nearest target, otherwise (sea event only) get back on the boat and let auto drive patrol.
+local function seaTick()
+    if farmActive() then return end
+    local hum, hrp = getHum(), getHRP()
+    if not (hum and hrp and hum.Health > 0) then return end
+    local best = nearestSeaTarget()
+    if best and State.seaRange > 0 and (best.part.Position - hrp.Position).Magnitude > State.seaRange then best = nil end
+    if best then
+        if hum.SeatPart then
+            Sea.boatSeat = hum.SeatPart
+            hum.Sit = false
+            hum.Jump = true
+        end
+        if Sea.target ~= best.inst then
+            Sea.target = best.inst
+            Sea.serial = Sea.serial + 1
+        end
+        local key = "sea" .. Sea.serial
+        if not State.goal or State.goal.key ~= key then
+            setGoal(key, function()
+                local t = Sea.target
+                local part = t and t.Parent and seaPart(t)
+                if not part then return nil end
+                return CFrame.new(part.Position + Vector3.new(0, State.seaHeight, 0)) * CFrame.Angles(-math.pi / 2, 0, 0)
+            end, State.speed, false)
+        end
+        if State.autoEquip then equipSelected() end
+        if (hrp.Position - best.part.Position).Magnitude < State.seaHeight + 40
+            and os.clock() - Farm.lastAttack >= State.attackInterval then
+            Farm.lastAttack = os.clock()
+            attackOnce()
+        end
+        return
+    end
+    Sea.target = nil
+    clearGoal("sea")
+    if State.seaAuto and not hum.SeatPart then
+        local seat = Sea.boatSeat
+        if seat and seat.Parent then
+            if os.clock() - Sea.lastReturn > 5 and not State.goal then
+                Sea.lastReturn = os.clock()
+                travelTo(CFrame.new(seat.Position + Vector3.new(0, 4, 0)))
+            end
+        else
+            notifyOnce("noboat", "Auto sea event", "Sit on a boat first; no boat seat is remembered.", "err")
+        end
+    end
+end
+local function refreshSeaLoop()
+    if State.seaBeast or State.seaAuto then
+        startLoop("sea", 0.1, seaTick)
+    else
+        stopLoop("sea")
+        clearGoal("sea")
+        Sea.target = nil
+    end
+end
+
+-- Kill aura: while enemies are in range it equips the chosen weapon type, faces the nearest one (when you stand still),
+-- optionally pulls them in front of you and attacks at the attack interval. It does not call a damage remote.
+local Aura = { hasTarget = false }
+local function auraTick()
+    local hum, hrp = getHum(), getHRP()
+    Aura.hasTarget = false
+    Aura.nearest = nil
+    if not (hum and hrp and hum.Health > 0) then return end
+    local folder = Res.Enemies()
+    if not folder then return end
+    local inRange, nearest, nearestD = {}, nil, nil
+    for _, m in ipairs(folder:GetChildren()) do
+        if enemyOk(m) then
+            local d = (m.HumanoidRootPart.Position - hrp.Position).Magnitude
+            if d <= State.auraRange then
+                inRange[#inRange + 1] = m
+                if not nearestD or d < nearestD then nearest, nearestD = m, d end
+            end
+        end
+    end
+    if #inRange == 0 then return end
+    Aura.hasTarget = true
+    Aura.nearest = nearest
+    if State.autoEquip then equipSelected() end
+    if State.auraPull then
+        local front = hrp.CFrame * CFrame.new(0, 0, -State.auraPullDist)
+        for i = 1, math.min(#inRange, 15) do
+            local r = inRange[i].HumanoidRootPart
+            r.CFrame = front
+            r.CanCollide = false
+        end
+    end
+    if State.auraFace and nearest and not State.goal and hum.MoveDirection.Magnitude < 0.1 then
+        local p = nearest.HumanoidRootPart.Position
+        local flat = Vector3.new(p.X, hrp.Position.Y, p.Z)
+        if (flat - hrp.Position).Magnitude > 0.5 then hrp.CFrame = CFrame.lookAt(hrp.Position, flat) end
+    end
+end
+
+X.auraTick = auraTick
+function X.clearAura() Aura.hasTarget, Aura.nearest = false, nil end
+
+-- ============================================================================
+-- Extras (v1.3). Everything lives in table X to stay under the 200-locals limit.
+-- ============================================================================
+do
+    local ok, svc = pcall(function() return game:GetService("VirtualInputManager") end)
+    if ok then X.vim = svc end
+end
+X.skillKeys = { Z = Enum.KeyCode.Z, X = Enum.KeyCode.X, C = Enum.KeyCode.C, V = Enum.KeyCode.V, F = Enum.KeyCode.F }
+X.skillOrder = { "Z", "X", "C", "V", "F" }
+X.lastSkill = 0
+function X.skillsTick()
+    if not X.vim then return end
+    if not (Farm.target or Aura.hasTarget or X.pvp.target) then return end
+    local now = os.clock()
+    if now - X.lastSkill < State.skillEvery then return end
+    X.lastSkill = now
+    for _, k in ipairs(X.skillOrder) do
+        if State["skill" .. k] then
+            pcall(function() X.vim:SendKeyEvent(true, X.skillKeys[k], false, game) end)
+            task.wait(State.skillHold)
+            pcall(function() X.vim:SendKeyEvent(false, X.skillKeys[k], false, game) end)
+            task.wait(0.1)
+        end
+    end
+end
+function X.refreshSkillLoop()
+    local any = false
+    for _, k in ipairs(X.skillOrder) do
+        if State["skill" .. k] then any = true end
+    end
+    if any then
+        if not X.vim then notify("Auto skills", "VirtualInputManager is not available in this executor.", "err") end
+        startLoop("skills", 0.2, X.skillsTick)
+    else
+        stopLoop("skills")
+    end
+end
+
+-- Player quality of life
+X.orig = { gravity = Workspace.Gravity, zoom = LocalPlayer.CameraMaxZoomDistance }
+function X.applyGravity() Workspace.Gravity = State.gravityOn and State.gravityValue or X.orig.gravity end
+function X.setZoom(on) LocalPlayer.CameraMaxZoomDistance = on and 10000 or X.orig.zoom end
+function X.refreshClock()
+    if State.clockOn then
+        if X.orig.clock == nil then X.orig.clock = Lighting.ClockTime end
+        startLoop("clock", 0.5, function() Lighting.ClockTime = State.clockTime end)
+    else
+        stopLoop("clock")
+        if X.orig.clock ~= nil then
+            Lighting.ClockTime = X.orig.clock
+            X.orig.clock = nil
+        end
+    end
+end
+function X.setNoFog(on)
+    if on then
+        if not X.orig.fog then
+            X.orig.fog = { FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart, atm = {} }
+            for _, a in ipairs(Lighting:GetChildren()) do
+                if a:IsA("Atmosphere") then X.orig.fog.atm[a] = a.Density end
+            end
+        end
+        Lighting.FogStart = 1e6
+        Lighting.FogEnd = 1e6
+        for a in pairs(X.orig.fog.atm) do a.Density = 0 end
+    elseif X.orig.fog then
+        Lighting.FogEnd = X.orig.fog.FogEnd
+        Lighting.FogStart = X.orig.fog.FogStart
+        for a, d in pairs(X.orig.fog.atm) do pcall(function() a.Density = d end) end
+        X.orig.fog = nil
+    end
+end
+function X.autoJumpTick()
+    local h = getHum()
+    if h and h.FloorMaterial ~= Enum.Material.Air then h.Jump = true end
+end
+function X.antiVoidTick()
+    local hum, hrp = getHum(), getHRP()
+    if not (hum and hrp and hum.Health > 0) then return end
+    if hum.FloorMaterial ~= Enum.Material.Air and not hum.SeatPart then X.lastSafe = hrp.Position end
+    if X.lastSafe and hrp.Position.Y < X.lastSafe.Y - 400 and not State.goal then
+        hrp.CFrame = CFrame.new(X.lastSafe + Vector3.new(0, 5, 0))
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        notifyOnce("void", "Anti-void", "Recovered from a fall.", "ok")
+    end
+end
+do
+    local mouse = LocalPlayer:GetMouse()
+    maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or not State.clickTP or Platform.mobile then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 and UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+            local hit = mouse.Hit
+            if hit and isFiniteVec(hit.Position) then teleportTo(CFrame.new(hit.Position + Vector3.new(0, 4, 0))) end
+        end
+    end))
+end
+function X.followTick()
+    if farmActive() then return end
+    local p = State.followName and Players:FindFirstChild(State.followName)
+    local r = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+    if not r then
+        clearGoal("follow")
+        return
+    end
+    if not State.goal or State.goal.key ~= "follow" then
+        setGoal("follow", function()
+            local pl = State.followName and Players:FindFirstChild(State.followName)
+            local rr = pl and pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+            if not rr then return nil end
+            return rr.CFrame * CFrame.new(0, 2, 5)
+        end, State.speed, false)
+    end
+end
+function X.setFollow(on)
+    if on then
+        startLoop("follow", 0.1, X.followTick)
+    else
+        stopLoop("follow")
+        clearGoal("follow")
+    end
+end
+function X.spectateTick()
+    local cam = Workspace.CurrentCamera
+    local p = State.followName and Players:FindFirstChild(State.followName)
+    local hum = p and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+    if cam and hum then cam.CameraSubject = hum end
+end
+function X.setSpectate(on)
+    State.spectate = on
+    if on then
+        startLoop("spectate", 0.5, X.spectateTick)
+    else
+        stopLoop("spectate")
+        local cam, hum = Workspace.CurrentCamera, getHum()
+        if cam and hum then cam.CameraSubject = hum end
+    end
+end
+
+-- Spots
+function X.addSpot(name, pos, silent)
+    if #Spots.list >= 100 then
+        notify("Spots", "Limit of 100 spots reached.", "err")
+        return nil
+    end
+    local base = (name and name ~= "") and string.sub(name, 1, 40) or "Spot"
+    local final, n = base, 1
+    while findSpot(final) do
+        n = n + 1
+        final = base .. " " .. n
+    end
+    local spot = { name = final, pos = pos }
+    Spots.list[#Spots.list + 1] = spot
+    saveSpots()
+    if Spots.onChange then Spots.onChange(final) end
+    if not silent then notify("Spots", "Saved " .. final .. (Cap.files and "" or " (memory only, no file API)"), "ok") end
+    return spot
+end
+function X.spotsJson()
+    local arr = {}
+    for _, sp in ipairs(Spots.list) do arr[#arr + 1] = { n = sp.name, x = sp.pos.X, y = sp.pos.Y, z = sp.pos.Z } end
+    return HttpService:JSONEncode(arr)
+end
+
+-- Fruit tools
+X.fruitMap = {}
+function X.fruitOptions()
+    local out = {}
+    X.fruitMap = {}
+    local hrp = getHRP()
+    for i, f in ipairs(scanFruits()) do
+        local d = hrp and (f.part.Position - hrp.Position).Magnitude or 0
+        local label = string.format("%s (%.0fm) #%d", f.inst.Name, d, i)
+        out[#out + 1] = label
+        X.fruitMap[label] = f
+    end
+    return out
+end
+function X.logMyFruits()
+    local n = 0
+    local function scan(c)
+        if not c then return end
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == TipOf["Devil Fruit"] then
+                n = n + 1
+                Log.add("fruit", "owned: " .. t.Name)
+            end
+        end
+    end
+    scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+    scan(LocalPlayer.Character)
+    notify("My fruits", n .. " fruit tool(s), details in Console.")
+end
+X.sniper = { emptySince = nil, lastHop = 0 }
+function X.sniperTick()
+    local list = scanFruits()
+    if #list > 0 then
+        notify("Fruit sniper", list[1].inst.Name .. " found, stopping.", "ok")
+        State.fruitSniper = false
+        stopLoop("sniper")
+        if UI.sniperToggle then UI.sniperToggle.Set(false, true) end
+        X.sniper.emptySince = nil
+        return
+    end
+    local now = os.clock()
+    X.sniper.emptySince = X.sniper.emptySince or now
+    if now - X.sniper.emptySince >= State.sniperDelay and now - X.sniper.lastHop > 20 then
+        X.sniper.lastHop = now
+        task.spawn(serverHop)
+    end
+end
+function X.buyTick()
+    local ok, res = invokeCommF(table.unpack(Config.Commands.RandomFruit))
+    Log.add("cmd", "RandomFruit -> " .. tostring(ok) .. " / " .. tostring(res))
+end
+function X.refreshBuyLoop()
+    if State.autoBuyFruit then startLoop("buy", State.buyEvery, X.buyTick) else stopLoop("buy") end
+end
+
+-- World tools
+function X.nearestPivot(folder)
+    local hrp = getHRP()
+    if not (folder and hrp) then return nil end
+    local best, bestD
+    for _, c in ipairs(folder:GetChildren()) do
+        if c:IsA("PVInstance") then
+            local ok, cf = pcall(function() return c:GetPivot() end)
+            if ok and isFiniteVec(cf.Position) then
+                local d = (cf.Position - hrp.Position).Magnitude
+                if not bestD or d < bestD then best, bestD = cf, d end
+            end
+        end
+    end
+    return best
+end
+X.labels = { npc = {}, island = {}, raid = {} }
+function X.newLabel(adornee, color, text)
+    local bb = new("BillboardGui", {
+        Adornee = adornee, AlwaysOnTop = true, Size = UDim2.fromOffset(150, 20), StudsOffset = Vector3.new(0, 6, 0),
+        LightInfluence = 0, ResetOnSpawn = false, MaxDistance = 5000, Parent = espFolder,
+    })
+    new("TextLabel", {
+        Parent = bb, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = text,
+        Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = color, TextStrokeTransparency = 0.5,
+    })
+    return { bb = bb }
+end
+function X.labelsPass(store, folder, color, enabled)
+    local seen = {}
+    if folder and enabled then
+        for _, c in ipairs(folder:GetChildren()) do
+            if c:IsA("PVInstance") then
+                local part = seaPart(c)
+                if part then
+                    seen[c] = true
+                    if not store[c] then store[c] = X.newLabel(part, color, c.Name) end
+                end
+            end
+        end
+    end
+    for c, e in pairs(store) do
+        if not seen[c] then
+            destroyESPEntry(e)
+            store[c] = nil
+        end
+    end
+end
+function X.labelsTick()
+    X.labelsPass(X.labels.npc, Res.NPCs(), Theme.Good, State.npcESP)
+    X.labelsPass(X.labels.island, Res.Map(), Theme.Accent, State.islandESP)
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    X.labelsPass(X.labels.raid, wo and wo:FindFirstChild("Locations"), Theme.Bad, State.raidIslandLabels)
+end
+function X.refreshLabelLoop()
+    if State.npcESP or State.islandESP or State.raidIslandLabels then
+        startLoop("labels", 3, X.labelsTick)
+    else
+        stopLoop("labels")
+        X.labelsPass(X.labels.npc, nil, Theme.Good, false)
+        X.labelsPass(X.labels.island, nil, Theme.Accent, false)
+        X.labelsPass(X.labels.raid, nil, Theme.Bad, false)
+    end
+end
+function X.redeem(code)
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local r = remotes and remotes:FindFirstChild("Redeem")
+    if not r then return false, "ReplicatedStorage.Remotes.Redeem not found" end
+    if r:IsA("RemoteFunction") then return pcall(function() return r:InvokeServer(code) end) end
+    if r:IsA("RemoteEvent") then return pcall(function() r:FireServer(code) return "sent" end) end
+    return false, "Redeem is neither a RemoteEvent nor a RemoteFunction"
+end
+
+-- Boat tools
+function X.freeSeats()
+    local folder = Workspace:FindFirstChild("Boats")
+    local out = {}
+    if not folder then return out, false end
+    for _, d in ipairs(folder:GetDescendants()) do
+        if d:IsA("VehicleSeat") and not d.Occupant then out[#out + 1] = d end
+    end
+    return out, true
+end
+function X.sitNearestBoat()
+    local hrp = getHRP()
+    if not hrp then return end
+    local seats, found = X.freeSeats()
+    if not found then
+        notify("Boats", "workspace.Boats not found (recalled path).", "err")
+        return
+    end
+    local best, bestD
+    for _, st in ipairs(seats) do
+        local d = (st.Position - hrp.Position).Magnitude
+        if not bestD or d < bestD then best, bestD = st, d end
+    end
+    if not best then
+        notify("Boats", "No free boat seat found.", "err")
+        return
+    end
+    teleportTo(CFrame.new(best.Position + Vector3.new(0, 3, 0)))
+end
+X.boatEsp = {}
+function X.boatESPTick()
+    local folder = Workspace:FindFirstChild("Boats")
+    local seen = {}
+    if folder and State.boatESP then
+        for _, c in ipairs(folder:GetChildren()) do
+            local part = (c:IsA("Model") or c:IsA("BasePart")) and seaPart(c)
+            if part then
+                seen[c] = true
+                if not X.boatEsp[c] then
+                    X.boatEsp[c] = newESPEntry(part, part, Theme.Accent)
+                    X.boatEsp[c].lbl.Text = c.Name
+                end
+            end
+        end
+    end
+    for c, e in pairs(X.boatEsp) do
+        if not seen[c] then
+            destroyESPEntry(e)
+            X.boatEsp[c] = nil
+        end
+    end
+end
+function X.refreshBoatESP()
+    if State.boatESP then startLoop("boatESP", 1, X.boatESPTick) else
+        stopLoop("boatESP")
+        X.boatESPTick()
+    end
+end
+
+-- Graphics / session
+X.particles = { list = {}, conn = nil }
+function X.setParticles(off)
+    if off then
+        task.spawn(function()
+            local n = 0
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                if d:IsA("ParticleEmitter") and d.Enabled then
+                    X.particles.list[d] = true
+                    d.Enabled = false
+                end
+                n = n + 1
+                if n % 3000 == 0 then task.wait() end
+            end
+        end)
+        if not X.particles.conn then
+            X.particles.conn = Workspace.DescendantAdded:Connect(function(d)
+                if State.particlesOff and d:IsA("ParticleEmitter") then
+                    X.particles.list[d] = true
+                    d.Enabled = false
+                end
+            end)
+        end
+    else
+        if X.particles.conn then
+            X.particles.conn:Disconnect()
+            X.particles.conn = nil
+        end
+        for d in pairs(X.particles.list) do
+            pcall(function() d.Enabled = true end)
+            X.particles.list[d] = nil
+        end
+    end
+end
+function X.setShadows(off)
+    if off then
+        if X.orig.shadows == nil then X.orig.shadows = Lighting.GlobalShadows end
+        Lighting.GlobalShadows = false
+    elseif X.orig.shadows ~= nil then
+        Lighting.GlobalShadows = X.orig.shadows
+        X.orig.shadows = nil
+    end
+end
+function X.joinJob(jobId)
+    if type(jobId) ~= "string" or #jobId < 8 then
+        notify("Join server", "Paste a full JobId first.", "err")
+        return
+    end
+    if State.reexec then queueReexec() end
+    local ok, err = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
+    if not ok then notify("Join server", tostring(err), "err") end
+end
+X.fps, X.frames, X.frameT = 0, 0, os.clock()
+maid:Give(RunService.RenderStepped:Connect(function()
+    X.frames = X.frames + 1
+    local now = os.clock()
+    if now - X.frameT >= 0.5 then
+        X.fps = X.frames / (now - X.frameT)
+        X.frames, X.frameT = 0, now
+    end
+end))
+function X.pingMs()
+    local ok, v = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+    if ok and type(v) == "number" then return v end
+    return nil
+end
+
+function X.cleanup()
+    State.spin, State.freeze = false, false
+    local hrp0 = getHRP()
+    if hrp0 then hrp0.Anchored = false end
+    X.setHip(false)
+    if X.audioOrig then
+        pcall(function() UserSettings():GetService("UserGameSettings").MasterVolume = X.audioOrig end)
+        X.audioOrig = nil
+    end
+    X.setWalkOnWater(false)
+    Workspace.Gravity = X.orig.gravity
+    LocalPlayer.CameraMaxZoomDistance = X.orig.zoom
+    if X.orig.clock ~= nil then Lighting.ClockTime = X.orig.clock end
+    X.setNoFog(false)
+    X.setShadows(false)
+    X.setParticles(false)
+    X.setSpectate(false)
+    X.labelsPass(X.labels.npc, nil, Theme.Good, false)
+    X.labelsPass(X.labels.island, nil, Theme.Accent, false)
+    X.labelsPass(X.labels.raid, nil, Theme.Bad, false)
+    State.boatESP = false
+    X.boatESPTick()
+end
+
+-- ============================================================================
+-- v1.4 modules: PvP aim, silent aim hook, shop, dealer/berry finders, info helpers
+-- ============================================================================
+X.pvp = { target = nil, part = nil, aimPos = nil, params = RaycastParams.new(), hit = true, rollT = 0 }
+
+function X.pvpVisible(cam, part, model)
+    local params = X.pvp.params
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { LocalPlayer.Character, cam }
+    local origin = cam.CFrame.Position
+    local result = Workspace:Raycast(origin, part.Position - origin, params)
+    return result == nil or result.Instance:IsDescendantOf(model)
+end
+
+-- Picks the player (or NPC when enabled) closest to the aim point (mouse on PC, screen centre on mobile) inside the FOV circle.
+function X.pvpPickTarget()
+    local cam = Workspace.CurrentCamera
+    local myHrp = getHRP()
+    if not (cam and myHrp) then return nil end
+    if State.aimSticky then
+        local cur = X.pvp.target
+        if cur and cur.Parent then
+            local h = cur:FindFirstChildOfClass("Humanoid")
+            local p = cur:FindFirstChild(State.aimPart) or cur:FindFirstChild("HumanoidRootPart")
+            if h and h.Health > 0 and p and (p.Position - myHrp.Position).Magnitude <= State.aimMaxDist then return cur, p end
+        end
+    end
+    local center = Platform.mobile and (cam.ViewportSize / 2) or UserInputService:GetMouseLocation()
+    local best, bestPart, bestD
+    local function consider(model)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local part = model:FindFirstChild(State.aimPart) or model:FindFirstChild("HumanoidRootPart")
+        if not (hum and part and hum.Health > 0 and isFiniteVec(part.Position)) then return end
+        if (part.Position - myHrp.Position).Magnitude > State.aimMaxDist then return end
+        local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+        if not onScreen then return end
+        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+        if d > State.aimFov then return end
+        if State.aimWallCheck and not X.pvpVisible(cam, part, model) then return end
+        local score = d
+        if State.aimPriority == "Lowest HP" then
+            score = hum.Health
+        elseif State.aimPriority == "Nearest player" then
+            score = (part.Position - myHrp.Position).Magnitude
+        end
+        if not bestD or score < bestD then best, bestPart, bestD = model, part, score end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local sameTeam = State.aimTeamCheck and p.Team ~= nil and p.Team == LocalPlayer.Team
+            if not sameTeam and not State.aimIgnore[string.lower(p.Name)] then consider(p.Character) end
+        end
+    end
+    if State.aimNPC then
+        local folder = Res.Enemies()
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do consider(m) end
+        end
+    end
+    return best, bestPart
+end
+
+function X.pvpFrame()
+    local pvp = X.pvp
+    if UI.fovCircle then
+        UI.fovCircle.Visible = State.showFov
+        if State.showFov then
+            if Platform.mobile then
+                UI.fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+            else
+                local m = UserInputService:GetMouseLocation()
+                UI.fovCircle.Position = UDim2.fromOffset(m.X, m.Y)
+            end
+        end
+    end
+    if not (State.aimLock or State.silentAim) then
+        pvp.target, pvp.part, pvp.aimPos = nil, nil, nil
+        HookState.silent = false
+        if X.pvpHL then X.pvpHL.Enabled = false end
+        return
+    end
+    local model, part = X.pvpPickTarget()
+    pvp.target, pvp.part = model, part
+    if State.aimHighlight and model then
+        if not (X.pvpHL and X.pvpHL.Parent) then
+            X.pvpHL = new("Highlight", {
+                FillColor = Theme.Bad, OutlineColor = Theme.Bad, FillTransparency = 0.6,
+                DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Parent = espFolder,
+            })
+        end
+        X.pvpHL.Adornee = model
+        X.pvpHL.Enabled = true
+    elseif X.pvpHL then
+        X.pvpHL.Enabled = false
+    end
+    if part then
+        pvp.aimPos = part.Position + part.AssemblyLinearVelocity * State.aimPredict
+    else
+        pvp.aimPos = nil
+    end
+    local now = os.clock()
+    if now - pvp.rollT > 0.25 then
+        pvp.rollT = now
+        pvp.hit = math.random(1, 100) <= State.silentChance
+    end
+    HookState.silentPart, HookState.silentPos = part, pvp.aimPos
+    HookState.silent = State.silentAim and part ~= nil and pvp.hit
+    if State.aimLock and part and pvp.aimPos then
+        local hold = true
+        if State.aimHoldRMB and not Platform.mobile then
+            hold = UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+        end
+        local cam = Workspace.CurrentCamera
+        if hold and cam then
+            local alpha = clampNum(1 - State.aimSmooth, 0.02, 1)
+            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, pvp.aimPos), alpha)
+        end
+    end
+end
+maid:Give(RunService.RenderStepped:Connect(function()
+    local ok, err = pcall(X.pvpFrame)
+    if not ok and os.clock() - (X.pvpErrT or 0) > 5 then
+        X.pvpErrT = os.clock()
+        Log.add("err", "pvp frame: " .. tostring(err))
+    end
+end))
+
+-- Silent aim: the game's own scripts read Mouse.Hit / Mouse.Target; we answer with the locked target instead.
+function X.installIndexHook()
+    if HookState.indexInstalled then return true end
+    if not Cap.hook then return false end
+    local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+    local old
+    local ok, err = pcall(function()
+        old = hookmetamethod(game, "__index", wrap(function(self, key)
+            if HookState.silent and self == HookState.mouse and (key == "Hit" or key == "Target") then
+                if not (Cap.checkcaller and checkcaller()) then
+                    local part, pos = HookState.silentPart, HookState.silentPos
+                    if part and part.Parent and pos then
+                        if key == "Hit" then return CFrame.new(pos) end
+                        return part
+                    end
+                end
+            end
+            return old(self, key)
+        end))
+    end)
+    if not ok then
+        Log.add("err", "index hook: " .. tostring(err))
+        return false
+    end
+    HookState.indexInstalled = true
+    return true
+end
+
+function X.nearestPlayerRoot()
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local best, bestD
+    for _, p in ipairs(Players:GetPlayers()) do
+        local r = p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+        if r then
+            local d = (r.Position - hrp.Position).Magnitude
+            if not bestD or d < bestD then best, bestD = r, d end
+        end
+    end
+    return best
+end
+function X.orbitTick()
+    if farmActive() then return end
+    local best = X.nearestPlayerRoot()
+    X.orbitPart = best
+    if not best then
+        clearGoal("orbit")
+        return
+    end
+    if not State.goal or State.goal.key ~= "orbit" then
+        setGoal("orbit", function()
+            local part = X.orbitPart
+            if not (part and part.Parent) then return nil end
+            local a = os.clock() * State.orbitSpeed
+            local c = part.Position
+            local pos = c + Vector3.new(math.cos(a) * State.orbitRadius, 4, math.sin(a) * State.orbitRadius)
+            return CFrame.lookAt(pos, c)
+        end, 1e5, false)
+    end
+end
+function X.setOrbit(on)
+    State.orbit = on
+    if on then
+        startLoop("orbit", 0.2, X.orbitTick)
+    else
+        stopLoop("orbit")
+        clearGoal("orbit")
+    end
+end
+
+-- Finding NPCs by name pattern (Workspace.NPCs first, then direct children of Workspace)
+function X.findNPCs(pattern)
+    local out, seen = {}, {}
+    local function consider(c)
+        if not seen[c] and (c:IsA("Model") or c:IsA("BasePart")) and string.find(string.lower(c.Name), pattern, 1, true) then
+            local part = seaPart(c)
+            if part and isFiniteVec(part.Position) then
+                seen[c] = true
+                out[#out + 1] = { inst = c, part = part, name = c.Name }
+            end
+        end
+    end
+    local npcs = Res.NPCs()
+    if npcs then
+        for _, c in ipairs(npcs:GetChildren()) do consider(c) end
+    end
+    for _, c in ipairs(Workspace:GetChildren()) do consider(c) end
+    return out
+end
+function X.nearestItem(list)
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local best, bestD
+    for _, it in ipairs(list) do
+        local d = (it.part.Position - hrp.Position).Magnitude
+        if not bestD or d < bestD then best, bestD = it, d end
+    end
+    return best
+end
+-- Berry bushes: CollectionService tag "BerryBush" (recalled). A bush counts as ripe when it has attributes (guess).
+function X.findBerries()
+    local out, seen = {}, {}
+    local function add(inst, requireAttrs)
+        if seen[inst] then return end
+        local part = seaPart(inst)
+        if not (part and isFiniteVec(part.Position)) then return end
+        local names, n = {}, 0
+        for k, v in pairs(inst:GetAttributes()) do
+            n = n + 1
+            if n <= 3 then names[#names + 1] = (type(v) == "string") and v or tostring(k) end
+        end
+        if requireAttrs and n == 0 then return end
+        seen[inst] = true
+        out[#out + 1] = { inst = inst, part = part, name = "Berry" .. (n > 0 and (": " .. table.concat(names, ", ")) or "") }
+    end
+    local ok, tagged = pcall(function() return game:GetService("CollectionService"):GetTagged("BerryBush") end)
+    if ok then
+        for _, b in ipairs(tagged) do add(b, State.berryOnlyRipe) end
+    end
+    for _, c in ipairs(Workspace:GetChildren()) do
+        if (c:IsA("Model") or c:IsA("BasePart")) and string.find(string.lower(c.Name), "berry", 1, true) then add(c, false) end
+    end
+    return out
+end
+
+X.found = { lsd = { esp = {}, known = {} }, barista = { esp = {}, known = {} }, berry = { esp = {}, known = {} }, primed = false }
+function X.finderPass(key, on, show, notifyOn, list, color, title)
+    local store = X.found[key]
+    local present = {}
+    local hrp = getHRP()
+    if on then
+        for _, item in ipairs(list) do
+            present[item.inst] = true
+            if not store.known[item.inst] then
+                store.known[item.inst] = true
+                if X.found.primed and notifyOn then notify(title, item.name .. " is in the server.", "ok") end
+            end
+            if show then
+                local e = store.esp[item.inst]
+                if not e then
+                    e = newESPEntry(item.part, item.part, color)
+                    store.esp[item.inst] = e
+                end
+                local d = hrp and (item.part.Position - hrp.Position).Magnitude or 0
+                e.lbl.Text = string.format("%s\n%.0fm", item.name, d)
+            end
+        end
+    end
+    for inst, e in pairs(store.esp) do
+        if not present[inst] or not show then
+            destroyESPEntry(e)
+            store.esp[inst] = nil
+        end
+    end
+    for inst in pairs(store.known) do
+        if not present[inst] then store.known[inst] = nil end
+    end
+end
+function X.finderTick()
+    local lsdOn = State.lsdESP or State.lsdNotify
+    X.finderPass("lsd", lsdOn, State.lsdESP, State.lsdNotify, lsdOn and X.findNPCs("legendary sword dealer") or {}, Theme.Accent, "Legendary Sword Dealer")
+    X.finderPass("barista", State.baristaESP, State.baristaESP, false, State.baristaESP and X.findNPCs("barista") or {}, Theme.Good, "Barista Cousin")
+    X.finderPass("berry", State.berryESP, State.berryESP, false, State.berryESP and X.findBerries() or {}, Theme.Bad, "Berry")
+    X.found.primed = true
+end
+function X.refreshFinderLoop()
+    if State.lsdESP or State.lsdNotify or State.baristaESP or State.berryESP then
+        X.found.primed = false
+        startLoop("finders", 1.5, X.finderTick)
+    else
+        stopLoop("finders")
+        X.finderTick()
+    end
+end
+function X.berryCollectTick()
+    if farmActive() or State.goal then return end
+    local best = X.nearestItem(X.findBerries())
+    if not best then return end
+    setGoal("berry", function()
+        if best.inst.Parent and best.part.Parent then return CFrame.new(best.part.Position + Vector3.new(0, 3, 0)) end
+        return nil
+    end, State.speed, true, function()
+        local prompt = best.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+        local hrp = getHRP()
+        if Cap.touch and hrp and best.part.Parent then
+            pcall(function()
+                firetouchinterest(hrp, best.part, 0)
+                firetouchinterest(hrp, best.part, 1)
+            end)
+        end
+    end)
+end
+function X.goToItem(item, label)
+    if not item then
+        notify(label, "Not found in this server (names and locations are recalled, unverified).", "err")
+        return
+    end
+    travelTo(CFrame.new(item.part.Position + Vector3.new(0, 3, 6)))
+end
+
+-- Shop
+function X.sortedKeys(t)
+    local out = {}
+    for k in pairs(t) do out[#out + 1] = k end
+    table.sort(out)
+    return out
+end
+function X.buy(entry, label)
+    if not entry then
+        notify("Shop", "Pick an item first.", "err")
+        return
+    end
+    if not X.confirm(label) then return end
+    local ok, res = invokeCommF(table.unpack(entry))
+    Log.add("cmd", "Buy " .. label .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+    X.buyLog[#X.buyLog + 1] = os.date("%H:%M:%S") .. " " .. label .. " -> " .. tostring(ok)
+    notify("Shop", label .. (ok and ": request sent, result in Console." or (": " .. tostring(res))), (not ok) and "err" or nil)
+end
+function X.openShop(kind)
+    local cfg = Config.Shop[kind]
+    if cfg.cmd then
+        local ok, res = invokeCommF(table.unpack(cfg.cmd))
+        Log.add("cmd", kind .. " shop command -> " .. tostring(ok) .. " / " .. tostring(res))
+    end
+    if cfg.gui then
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local main = pg and pg:FindFirstChild("Main")
+        local g = main and main:FindFirstChild(cfg.gui)
+        if g and g:IsA("GuiObject") then
+            g.Visible = true
+            notify("Shop", kind .. " shop opened.", "ok")
+            return
+        end
+    end
+    local dealer = X.nearestItem(X.findNPCs(cfg.npc))
+    if not dealer then
+        notify("Shop", kind .. " shop GUI and dealer NPC were not found. Open it by hand with the Remote logger on to learn the path.", "err")
+        return
+    end
+    travelTo(CFrame.new(dealer.part.Position + Vector3.new(0, 3, 6)), function()
+        local prompt = dealer.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and type(fireproximityprompt) == "function" then
+            pcall(fireproximityprompt, prompt)
+        else
+            notify("Shop", "Walk up to " .. dealer.name .. " and use its button.")
+        end
+    end)
+end
+
+-- Info helpers
+function X.stringValue(parent, name)
+    local inst = parent and parent:FindFirstChild(name)
+    if not inst then return nil end
+    local ok, v = pcall(function() return inst.Value end)
+    if ok and type(v) == "string" then return v end
+    return nil
+end
+function X.toolNames(wtype)
+    local names = {}
+    for _, t in ipairs(toolsOfType(wtype)) do names[#names + 1] = t.Name end
+    if #names == 0 then return "none" end
+    return table.concat(names, ", ")
+end
+function X.waterPlane()
+    local map = Res.Map()
+    local p = map and map:FindFirstChild("WaterBase-Plane", true)
+    if p and p:IsA("BasePart") then return p end
+    return nil
+end
+
+-- A local, invisible moving platform gives the character a solid surface
+-- at the map's water-plane height, instead of relying only on the plane's
+-- collision flag (which is often disabled or the wrong map instance).
+X.waterPlatform = nil
+function X.setWalkOnWater(enabled)
+    local plane = X.waterPlane()
+    if not enabled then
+        stopLoop("walkwater")
+        if X.waterPlatform then X.waterPlatform:Destroy(); X.waterPlatform = nil end
+        if X.waterOrig ~= nil and plane then pcall(function() plane.CanCollide = X.waterOrig end) end
+        X.waterOrig = nil
+        return
+    end
+    if not plane then
+        notify("Walk on water", "Couldn't find a BasePart named WaterBase-Plane under the map.", "err")
+        return false
+    end
+    if X.waterOrig == nil then X.waterOrig = plane.CanCollide end
+    pcall(function() plane.CanCollide = true end)
+    if X.waterPlatform then X.waterPlatform:Destroy() end
+    local platform = Instance.new("Part")
+    platform.Name = "BFHub_WaterWalkSurface"
+    platform.Size = Vector3.new(18, 1, 18)
+    platform.Transparency = 1
+    platform.Anchored = true
+    platform.CanCollide = true
+    platform.CanTouch = false
+    platform.CanQuery = false
+    platform.CastShadow = false
+    platform.Parent = Workspace
+    X.waterPlatform = platform
+    local waterY = plane.Position.Y + plane.Size.Y * 0.5 + 0.55
+    startLoop("walkwater", 0.03, function()
+        local hrp = getHRP()
+        if not (platform.Parent and plane.Parent and hrp) then return end
+        platform.CFrame = CFrame.new(hrp.Position.X, waterY, hrp.Position.Z)
+    end)
+    return true
+end
+
+-- ============================================================================
+-- v1.5 modules
+-- ============================================================================
+X.startClock = os.clock()
+function X.ping()
+    pcall(function()
+        local snd = Instance.new("Sound")
+        snd.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+        snd.Volume = 1
+        snd.Parent = game:GetService("SoundService")
+        snd:Play()
+        task.delay(3, function() snd:Destroy() end)
+    end)
+end
+maid:Give(RunService.Heartbeat:Connect(function(dt)
+    if State.spin and not State.goal then
+        local hrp = getHRP()
+        if hrp then hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(State.spinSpeed) * dt, 0) end
+    end
+end))
+function X.antiRagdollTick()
+    local hum = getHum()
+    if not hum or State.fly then return end
+    local st = hum:GetState()
+    if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown or st == Enum.HumanoidStateType.PlatformStanding then
+        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
+end
+function X.setHip(on)
+    local hum = getHum()
+    if on then
+        if hum and X.orig.hip == nil then X.orig.hip = hum.HipHeight end
+        startLoop("hip", 0.5, function()
+            local h = getHum()
+            if h then h.HipHeight = State.hipHeight end
+        end)
+    else
+        stopLoop("hip")
+        if hum and X.orig.hip ~= nil then hum.HipHeight = X.orig.hip end
+        X.orig.hip = nil
+    end
+end
+X.lastAlive, X.deathLogged = nil, false
+function X.deathTick()
+    local hum, hrp = getHum(), getHRP()
+    if not (hum and hrp) then return end
+    if hum.Health > 0 then
+        X.lastAlive = hrp.Position
+        X.deathLogged = false
+    elseif not X.deathLogged and X.lastAlive then
+        X.deathLogged = true
+        X.addSpot("Death", X.lastAlive)
+    end
+end
+function X.tourTick()
+    if farmActive() or State.goal then return end
+    local names = listIslands()
+    if #names == 0 then return end
+    X.tourIdx = (X.tourIdx or 0) % #names + 1
+    local cf = pivotOf(Res.Map(), names[X.tourIdx])
+    if cf then travelTo(CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0))) end
+end
+function X.refreshTour()
+    if State.islandTour then startLoop("tour", State.tourDelay, X.tourTick) else stopLoop("tour") end
+end
+function X.boatHoldTick()
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if not seat or State.autoDrive or State.seaAuto then return end
+    local root = seat.AssemblyRootPart or seat
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+end
+function X.confirm(label)
+    if not State.confirmBuy then return true end
+    local now = os.clock()
+    if X.pending and X.pending.label == label and now - X.pending.t < 5 then
+        X.pending = nil
+        return true
+    end
+    X.pending = { label = label, t = now }
+    notify("Confirm purchase", "Press again within 5 seconds to buy: " .. label)
+    return false
+end
+function X.buyBatch(group, label)
+    if not X.confirm(label) then return end
+    task.spawn(function()
+        for _, name in ipairs(X.sortedKeys(group)) do
+            if State.unloaded then return end
+            local ok, res = invokeCommF(table.unpack(group[name]))
+            Log.add("cmd", "Buy " .. name .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+            task.wait(State.buyDelay)
+        end
+        notify("Shop", label .. ": all requests sent, results in Console.", "ok")
+    end)
+end
+function X.buyRandomFruits(n)
+    if not X.confirm("random fruit x" .. n) then return end
+    task.spawn(function()
+        for _ = 1, n do
+            if State.unloaded then return end
+            X.buyTick()
+            task.wait(State.buyDelay)
+        end
+    end)
+end
+
+-- ============================================================================
+-- Fast attack. Three layers, tried in this order in "Auto" mode, each verified by watching the target lose HP:
+--   controller : the game's own combat controller (PlayerScripts.CombatFramework, recalled) with its cooldown cleared
+--   replay     : the game's own attack remote calls, captured live while normal attacks run, replayed at high rate
+--   burst      : several input clicks per tick
+-- ============================================================================
+X.fast = { hit = nil, pre = nil, recentPre = nil, ctrl = nil, ctrlT = 0, failed = {}, failT = 0, okCount = {},
+    lastReal = 0, method = "none", watch = nil }
+
+function X.deepCopy(v, depth)
+    depth = depth or 0
+    if type(v) ~= "table" or depth > 4 then return v end
+    local out = {}
+    for k, val in pairs(v) do out[k] = X.deepCopy(val, depth + 1) end
+    return out
+end
+function X.argsHaveEnemy(args)
+    local enemies = Res.Enemies()
+    if not enemies then return false end
+    local function scan(v, depth)
+        local t = typeof(v)
+        if t == "Instance" then return v:IsDescendantOf(enemies) end
+        if t == "table" and depth < 4 then
+            for _, val in pairs(v) do
+                if scan(val, depth + 1) then return true end
+            end
+        end
+        return false
+    end
+    for i = 1, args.n do
+        if scan(args[i], 0) then return true end
+    end
+    return false
+end
+-- called from the remote hook for every call the game's own scripts make
+function X.fastCapture(remote, method, args)
+    local f = X.fast
+    local now = os.clock()
+    if X.argsHaveEnemy(args) then
+        f.hit = { remote = remote, method = method, args = X.deepCopy(args) }
+        if f.recentPre and now - f.recentPre.t < 0.6 then f.pre = f.recentPre end
+        f.hitAt = now
+    elseif string.find(string.lower(remote.Name), "attack", 1, true) then
+        f.recentPre = { remote = remote, method = method, args = X.deepCopy(args), t = now }
+    end
+end
+function X.subst(v, depth, model, part)
+    local t = typeof(v)
+    if t == "Instance" then
+        local enemies = Res.Enemies()
+        if enemies and v:IsDescendantOf(enemies) then
+            if v:IsA("Model") then return model end
+            return model:FindFirstChild(v.Name) or part
+        end
+        return v
+    elseif t == "table" and depth < 4 then
+        local out = {}
+        for k, val in pairs(v) do out[k] = X.subst(val, depth + 1, model, part) end
+        return out
+    end
+    return v
+end
+function X.replayFire(target)
+    local f = X.fast
+    local part = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChildWhichIsA("BasePart")
+    if not (f.hit and f.hit.remote.Parent and part) then return false end
+    local function fire(tpl)
+        local args = {}
+        for i = 1, tpl.args.n do args[i] = X.subst(tpl.args[i], 0, target, part) end
+        if tpl.method == "InvokeServer" then
+            task.spawn(function()
+                pcall(function() tpl.remote:InvokeServer(table.unpack(args, 1, tpl.args.n)) end)
+            end)
+        else
+            pcall(function() tpl.remote:FireServer(table.unpack(args, 1, tpl.args.n)) end)
+        end
+    end
+    if f.pre and f.pre.remote.Parent then fire(f.pre) end
+    fire(f.hit)
+    return true
+end
+function X.getController()
+    local f = X.fast
+    if os.clock() - f.ctrlT < 5 then return f.ctrl end
+    f.ctrlT = os.clock()
+    f.ctrl = nil
+    local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+    local mod = ps and ps:FindFirstChild("CombatFramework")
+    local getups = (type(debug) == "table" and debug.getupvalues) or getupvalues
+    if not (mod and mod:IsA("ModuleScript") and type(getups) == "function") then return nil end
+    local ok, framework = pcall(require, mod)
+    if not ok then return nil end
+    local ok2, ups = pcall(getups, framework)
+    if not ok2 or type(ups) ~= "table" then return nil end
+    local holder = ups[2]
+    local active = type(holder) == "table" and holder.activeController
+    if type(active) == "table" and type(active.attack) == "function" then f.ctrl = active end
+    return f.ctrl
+end
+function X.controllerAttack()
+    local c = X.getController()
+    if not c then return false end
+    return (pcall(function()
+        c.attacking = false
+        c.timeToNextAttack = 0
+        c.hitboxMagnitude = State.fastHitbox
+        c:attack()
+    end))
+end
+function X.attackStep(target, light)
+    if not State.fastAttack then
+        attackOnce()
+        return
+    end
+    local f = X.fast
+    local now = os.clock()
+    if now - f.failT > 60 then
+        f.failed = {}
+        f.failT = now
+    end
+    local mode = State.fastMode
+    local used = "burst"
+    if (mode == "Auto" and not f.failed.controller or mode == "Controller") and X.controllerAttack() then
+        used = "controller"
+    elseif (mode == "Auto" and not f.failed.replay or mode == "Replay") and f.hit and target and X.replayFire(target) then
+        used = "replay"
+    end
+    if used == "burst" then
+        if light then
+            -- extra swings inside one frame stay cheap: only the tool activation, no synthetic input
+            local char = LocalPlayer.Character
+            local tool = char and char:FindFirstChildOfClass("Tool")
+            if tool then pcall(function() tool:Activate() end) end
+        else
+            local burstCount = State.raidMode and math.min(State.fastBurst, 2) or State.fastBurst
+            for _ = 1, burstCount do attackOnce() end
+        end
+    elseif now - f.lastReal > 0.4 then
+        -- keep real input flowing so the game keeps producing fresh calls to learn from
+        f.lastReal = now
+        attackOnce()
+    end
+    f.method = used
+    if light then return end
+    -- verification: a method that does not lower the target's HP for 3 seconds is marked failed
+    local hum = target and target:FindFirstChildOfClass("Humanoid")
+    if hum then
+        local w = f.watch
+        if not w or w.target ~= target or w.method ~= used then
+            f.watch = { target = target, method = used, hp = hum.Health, t = now }
+        elseif hum.Health < w.hp then
+            w.hp, w.t = hum.Health, now
+            f.okCount[used] = (f.okCount[used] or 0) + 1
+        elseif now - w.t > 3 and used ~= "burst" then
+            f.failed[used] = true
+            w.t = now
+            notify("Fast attack", used .. " did not lower the target's HP for 3 s" .. (mode == "Auto" and ", trying the next method." or "."), "err")
+        end
+    end
+end
+function X.enableFast(on)
+    State.fastAttack = on
+    if on and Cap.hook then installRemoteHook() end
+    updateHookEnabled()
+end
+function X.fastStatus()
+    local f = X.fast
+    local failed = {}
+    for k in pairs(f.failed) do failed[#failed + 1] = k end
+    return string.format("Fast attack: %s | controller %s | learned hit %s | failed: %s",
+        f.method, f.ctrl and "found" or "no", f.hit and f.hit.remote.Name or "not yet", #failed > 0 and table.concat(failed, ",") or "none")
+end
+
+-- ============================================================================
+-- Raids (all names recalled from public scripts, unverified)
+-- ============================================================================
+X.raidIdx, X.raidLastStart, X.raidWasActive = 1, 0, false
+function X.raidIslands()
+    local out = {}
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local loc = wo and wo:FindFirstChild("Locations")
+    if loc then
+        for _, c in ipairs(loc:GetChildren()) do
+            local n = tonumber(string.match(c.Name, "^Island (%d+)$"))
+            if n and c:IsA("PVInstance") then
+                local ok, cf = pcall(function() return c:GetPivot() end)
+                if ok and isFiniteVec(cf.Position) then out[n] = cf.Position end
+            end
+        end
+    end
+    return out
+end
+function X.raidActive() return next(X.raidIslands()) ~= nil end
+function X.raidIslandsCached()
+    local now = os.clock()
+    if X.raidCache and now - (X.raidCacheT or 0) < 0.3 then return X.raidCache end
+    X.raidCache, X.raidCacheT = X.raidIslands(), now
+    return X.raidCache
+end
+-- Island choice is driven by live enemies, never by a timer:
+--   1. the lowest-numbered island that still has live enemies near it is the focus;
+--   2. with no enemies anywhere the focus stays put, and only moves to the next higher island after this one was
+--      seen with enemies and then stayed empty for 6 s (or stayed empty for 30 s without ever being seen);
+--   3. it never wraps around, so it can no longer jump to the last island while enemies are still spawning.
+X.raidIdx, X.raidIslandSeen = 1, {}
+function X.raidEnemiesNear(pos)
+    local folder = Res.Enemies()
+    if not folder then return 0 end
+    local n = 0
+    for _, m in ipairs(folder:GetChildren()) do
+        if enemyOk(m) and (m.HumanoidRootPart.Position - pos).Magnitude <= 700 then n = n + 1 end
+    end
+    return n
+end
+function X.raidPick()
+    local now = os.clock()
+    if X.raidPickCache and now - (X.raidPickT or 0) < 0.4 then return X.raidPickCache end
+    local isl = X.raidIslandsCached()
+    local pos
+    if State.raidLockIdx and isl[State.raidLockIdx] then
+        X.raidIdx = State.raidLockIdx
+        pos = isl[State.raidLockIdx]
+    else
+        for i = 1, 5 do
+            if isl[i] and X.raidEnemiesNear(isl[i]) > 0 then
+                X.raidIdx = i
+                X.raidClearT = nil
+                X.raidIslandSeen[i] = true
+                pos = isl[i]
+                break
+            end
+        end
+        if not pos then
+            local cur = isl[X.raidIdx]
+            if not cur then
+                for i = 1, 5 do
+                    if isl[i] then
+                        X.raidIdx = i
+                        cur = isl[i]
+                        break
+                    end
+                end
+            end
+            if cur then
+                X.raidClearT = X.raidClearT or now
+                local waited = now - X.raidClearT
+                if (X.raidIslandSeen[X.raidIdx] and waited > 6) or waited > 30 then
+                    for i = X.raidIdx + 1, 5 do
+                        if isl[i] then
+                            X.raidIdx = i
+                            X.raidClearT = nil
+                            cur = isl[i]
+                            break
+                        end
+                    end
+                end
+            end
+            pos = cur
+        end
+    end
+    X.raidPickCache, X.raidPickT = pos, now
+    return pos
+end
+function X.raidTarget() return X.raidPick() end
+function X.raidPoints()
+    local out = {}
+    for _, p in pairs(X.raidIslandsCached()) do out[#out + 1] = p end
+    return out
+end
+function X.nearAny(pos, points, radius)
+    for _, p in ipairs(points) do
+        if (pos - p).Magnitude <= radius then return true end
+    end
+    return false
+end
+-- Debounce: a raid counts as running after 3 sightings in a row and as finished after 5 misses in a row,
+-- so a single missing frame can no longer start and stop the farm loop over and over.
+X.raidSeen, X.raidGone, X.raidState = 0, 0, false
+function X.raidStable()
+    if X.raidActive() then
+        X.raidSeen, X.raidGone = X.raidSeen + 1, 0
+    else
+        X.raidSeen, X.raidGone = 0, X.raidGone + 1
+    end
+    if not X.raidState and X.raidSeen >= 3 then
+        X.raidState = true
+    elseif X.raidState and X.raidGone >= 5 then
+        X.raidState = false
+    end
+    return X.raidState
+end
+function X.resetRaidState()
+    X.raidSeen, X.raidGone, X.raidState = 0, 0, false
+    X.raidStarting, X.raidPending, X.raidWasActive = false, false, false
+    X.summonCD, X.summonMissT, X.chipFails = nil, nil, 0
+    X.raidIdx, X.raidClearT, X.raidIslandSeen, X.raidPickCache = 1, nil, {}, nil
+    X.raidAttackTarget, X.raidAttackScanT = nil, nil
+    if State.raidMode then
+        State.raidMode = false
+        refreshFarmLoop()
+    end
+    clearGoal("raid")
+end
+
+function X.hasChip()
+    local function scan(c)
+        if not c then return false end
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and string.find(string.lower(t.Name), Config.Raid.ChipTool, 1, true) then return true end
+        end
+        return false
+    end
+    return scan(LocalPlayer:FindFirstChildOfClass("Backpack")) or scan(LocalPlayer.Character)
+end
+function X.buyChip()
+    local cmd = Config.Raid.SelectCmd
+    local ok, res = invokeCommF(cmd[1], cmd[2], State.raidChip)
+    Log.add("cmd", "Raid chip " .. State.raidChip .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+    return ok
+end
+function X.findSummon(force)
+    if X.summonCD and X.summonCD.Parent then return X.summonCD end
+    -- do not rescan the whole map every cooldown when the button simply is not there
+    if not force and os.clock() - (X.summonMissT or -1e9) < 120 then return nil end
+    local map = Res.Map()
+    if not map then
+        X.summonMissT = os.clock()
+        return nil
+    end
+    local n = 0
+    for _, d in ipairs(map:GetDescendants()) do
+        n = n + 1
+        if n % 4000 == 0 then task.wait() end
+        if d:IsA("ClickDetector") then
+            local p = d.Parent
+            for _ = 1, 4 do
+                if not p then break end
+                local lname = string.lower(p.Name)
+                for _, pat in ipairs(Config.Raid.SummonPatterns) do
+                    if string.find(lname, pat, 1, true) then
+                        X.summonCD = d
+                        return d
+                    end
+                end
+                p = p.Parent
+            end
+        end
+    end
+    X.summonMissT = os.clock()
+    return nil
+end
+
+function X.startRaid()
+    if X.raidStarting then return end
+    X.raidStarting = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local hum = getHum()
+            if not (hum and hum.Health > 0) then return end
+            if State.raidBuyChip and not X.hasChip() then
+                X.buyChip()
+                task.wait(2)
+                if X.hasChip() then
+                    X.chipFails = 0
+                else
+                    X.chipFails = (X.chipFails or 0) + 1
+                    if X.chipFails >= 2 then
+                        -- never keep buying: a wrong chip tool name would otherwise spend currency forever
+                        State.raidBuyChip = false
+                        local e = X.regFind("Raids/Buy a chip before starting")
+                        if e then e.obj.Set(false, true) end
+                        notify("Raid", "No chip tool showed up after two purchases, so chip buying is switched off. Check Config.Raid.ChipTool.", "err")
+                        return
+                    end
+                end
+            end
+            local cd = X.findSummon()
+            if not cd then
+                notify("Raid", "Raid summon button not found (recalled name 'RaidSummon'). Stand at the raid lab and use Log summon candidates.", "err")
+                return
+            end
+            local part = cd.Parent
+            local base = part and (part:IsA("BasePart") and part or seaPart(part))
+            if not base then
+                notify("Raid", "Summon button has no part to walk to.", "err")
+                return
+            end
+            travelTo(CFrame.new(base.Position + Vector3.new(0, 3, 6)), function()
+                if type(fireclickdetector) == "function" then
+                    pcall(fireclickdetector, cd)
+                    notify("Raid", "Summon button pressed.", "ok")
+                else
+                    notify("Raid", "fireclickdetector is missing; press the summon button by hand.", "err")
+                end
+            end)
+        end)
+        if not ok then Log.add("err", "startRaid: " .. tostring(err)) end
+        X.raidStarting = false
+    end)
+end
+
+function X.raidTick()
+    local active = X.raidStable()
+    if State.raidMode ~= active then
+        State.raidMode = active
+        refreshFarmLoop()
+    end
+    if active then
+        X.raidPending = false
+        if not X.raidWasActive then
+            X.raidStarted = os.clock()
+            X.raidIdx, X.raidClearT, X.raidIslandSeen, X.raidPickCache = 1, nil, {}, nil -- every raid starts on island 1
+        end
+        X.raidWasActive = true
+        if not Loops.farm then refreshFarmLoop() end -- watchdog: the farm loop must run for the whole raid
+        local elapsed = os.clock() - (X.raidStarted or os.clock())
+        if State.raidMaxMin > 0 and elapsed > State.raidMaxMin * 60 and os.clock() - (X.raidHopT or 0) > 60 then
+            X.raidHopT = os.clock()
+            notify("Raid", "This raid is taking too long, hopping server.", "err")
+            task.spawn(serverHop)
+        end
+        if elapsed > 2400 then
+            notify("Raid", "A raid has looked active for 40 minutes, so detection is probably wrong. Auto raid switched off.", "err")
+            local e = X.regFind("Raids/Auto raid")
+            if e then e.obj.Set(false) else X.setAutoRaid(false) end
+        end
+        return
+    end
+    if X.raidWasActive then
+        X.raidWasActive = false
+        X.raidsDone = (X.raidsDone or 0) + 1
+        X.lastRaidDur = os.clock() - (X.raidStarted or os.clock())
+        X.raidLastStart = os.clock()
+        if State.raidCollect then X.afterRaidCollect() end
+        X.alert("raid", string.format("raid finished in %.0f s", X.lastRaidDur or 0))
+        if State.raidNotify then notify("Raid", "Raid finished.", "ok") end
+    end
+    if State.raidAutoStart and not X.raidStarting then
+        local now = os.clock()
+        local pendingExpired = (not X.raidPending) or now - (X.raidPendingT or 0) > State.raidCooldown
+        if pendingExpired and now - X.raidLastStart > 10 then
+            X.raidPending, X.raidPendingT, X.raidLastStart = true, now, now
+            X.startRaid()
+        end
+    end
+end
+
+function X.setAutoRaid(on)
+    State.autoRaid = on
+    X.resetRaidState()
+    if on then
+        -- Auto Raid should turn on the attack path itself, not rely on a separate Farm toggle.
+        State.farmAutoAttack = true
+        X.enableFast(true)
+        startLoop("raid", 0.25, X.raidTick)
+    else
+        stopLoop("raid")
+    end
+end
+
+-- ============================================================================
+-- v1.7 modules
+-- ============================================================================
+X.questHistory, X.buyLog, X.fruitHistory = {}, {}, {}
+
+-- Attack pump: runs every frame, independent of the 0.02 s farm tick, so attacks are as fast as the frame rate allows.
+function X.pumpBody()
+    local hrp = getHRP()
+    if not hrp then return end
+    local target
+    if farmActive() and State.farmAutoAttack then
+        local t = Farm.target
+        if t and enemyOk(t) then
+            local targetRoot = t:FindFirstChild("HumanoidRootPart")
+            if targetRoot and (hrp.Position - targetRoot.Position).Magnitude < State.height + 25 then target = t end
+        end
+    end
+    -- Raid fallback target lookup is deliberately throttled. Scanning every enemy
+    -- on every Heartbeat caused CPU spikes that became noticeable during long raids.
+    if not target and State.raidMode and State.farmAutoAttack then
+        local now = os.clock()
+        if not X.raidAttackScanT or now - X.raidAttackScanT >= 0.35
+            or (X.raidAttackTarget and not enemyOk(X.raidAttackTarget)) then
+            X.raidAttackScanT = now
+            X.raidAttackTarget = findNearestEnemy(nil)
+        end
+        if X.raidAttackTarget and enemyOk(X.raidAttackTarget) then
+            target = X.raidAttackTarget
+        end
+    elseif not State.raidMode then
+        X.raidAttackTarget, X.raidAttackScanT = nil, nil
+    end
+    if not target and Aura.hasTarget and Aura.nearest and enemyOk(Aura.nearest) then target = Aura.nearest end
+    if not target and State.pvpTrigger then
+        local pv = X.pvp
+        if pv.part and pv.target and (pv.part.Position - hrp.Position).Magnitude <= State.triggerRange then target = pv.target end
+    end
+    if not target then return end
+    -- Mastery finisher: weaken with the normal selected weapon, then equip the
+    -- chosen category when the NPC reaches the configured remaining HP percent.
+    if State.masteryFinish and target:FindFirstChildOfClass("Humanoid") then
+        local hum = target:FindFirstChildOfClass("Humanoid")
+        local maxHp = hum.MaxHealth
+        if maxHp > 0 and (hum.Health / maxHp) * 100 <= State.masteryHPPercent then
+            local masteryTools = toolsOfType(State.masteryType)
+            local playerHum = getHum()
+            if #masteryTools > 0 and playerHum and masteryTools[1].Parent ~= LocalPlayer.Character then
+                pcall(function() playerHum:EquipTool(masteryTools[1]) end)
+            end
+        elseif State.autoEquip then
+            pcall(equipSelected)
+        end
+    end
+    local now = os.clock()
+    -- Clamp saved/user settings so a bad value cannot create an unbounded per-frame attack loop.
+    local interval = State.fastAttack and math.max(tonumber(State.fastInterval) or 0.015, 0.005) or State.attackInterval
+    local n = State.fastAttack and math.clamp(math.floor(tonumber(State.fastPerFrame) or 15), 1, 15) or 1
+    if State.raidMode and State.fastAttack then
+        -- Keep raid combat responsive without sending dozens of attack calls per frame.
+        interval = math.max(interval, 0.02)
+        n = math.min(n, 3)
+    end
+    if now - Farm.lastAttack < interval then return end
+    Farm.lastAttack = now
+    for i = 1, n do X.attackStep(target, i > 1) end
+end
+maid:Give(RunService.Heartbeat:Connect(function()
+    local ok, err = pcall(X.pumpBody)
+    if not ok and os.clock() - (X.pumpErrT or 0) > 5 then
+        X.pumpErrT = os.clock()
+        Log.add("err", "attack pump: " .. tostring(err))
+    end
+end))
+
+function X.queueMob()
+    local q = State.queue
+    if #q == 0 then return nil end
+    X.queueIdx = X.queueIdx or 1
+    if Farm.kills - (X.queueBase or 0) >= State.queueKills then
+        X.queueBase = Farm.kills
+        X.queueIdx = X.queueIdx % #q + 1
+    end
+    return q[X.queueIdx]
+end
+function X.playerNear(pos, radius)
+    if radius <= 0 then return false end
+    for _, p in ipairs(Players:GetPlayers()) do
+        local r = p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+        if r and (r.Position - pos).Magnitude <= radius then return true end
+    end
+    return false
+end
+function X.sendWebhook(text)
+    local url = (State.webhookUrl ~= "" and State.webhookUrl) or State.fruitWebhookUrl
+    if not Cap.http or string.sub(url, 1, 8) ~= "https://" then return end
+    task.spawn(function()
+        pcall(function()
+            Cap.http({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode({ content = text }) })
+        end)
+    end)
+end
+function X.fruitSeen(name)
+    X.fruitHistory[#X.fruitHistory + 1] = os.date("%H:%M:%S") .. " " .. name
+    if #X.fruitHistory > 100 then table.remove(X.fruitHistory, 1) end
+    if State.fruitWebhookOn then X.sendWebhook(name .. " spawned in server " .. string.sub(game.JobId, 1, 8)) else X.alert("fruit", name .. " spawned") end
+end
+function X.bfs(pred, maxDepth, limit)
+    local out, queue, head, visited = {}, { { Workspace, 0 } }, 1, 0
+    while queue[head] do
+        local inst, depth = queue[head][1], queue[head][2]
+        head = head + 1
+        visited = visited + 1
+        if visited % 3000 == 0 then task.wait() end
+        if visited > 40000 then break end
+        if depth > 0 and pred(inst) then
+            out[#out + 1] = inst
+            if #out >= limit then break end
+        end
+        if depth < maxDepth then
+            for _, c in ipairs(inst:GetChildren()) do queue[#queue + 1] = { c, depth + 1 } end
+        end
+    end
+    return out
+end
+function X.afterRaidCollect()
+    X.raidCollectUntil = os.clock() + 90
+    startLoop("fruits", 1, fruitTick)
+    task.delay(95, function()
+        if not State.unloaded then refreshFruitLoop() end
+    end)
+end
+function X.routeTick()
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if seat then X.addSpot("Route", seat.Position, true) end
+end
+function X.resitTick()
+    if farmActive() or State.goal then return end
+    local hum, hrp, seat = getHum(), getHRP(), Sea.boatSeat
+    if not (hum and hrp and seat and seat.Parent) or hum.SeatPart then return end
+    if (hrp.Position - seat.Position).Magnitude < 80 and not seat.Occupant then
+        teleportTo(CFrame.new(seat.Position + Vector3.new(0, 3, 0)))
+    end
+end
+
+-- ============================================================================
+-- Special islands: finder, notifier, ESP label, travel helpers and a server-hop hunter
+-- ============================================================================
+function X.specialContainers()
+    local out = {}
+    local map = Res.Map()
+    if map then out[#out + 1] = map end
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local loc = wo and wo:FindFirstChild("Locations")
+    if loc then out[#out + 1] = loc end
+    out[#out + 1] = Workspace
+    return out
+end
+function X.findSpecial(def)
+    for _, container in ipairs(X.specialContainers()) do
+        for _, c in ipairs(container:GetChildren()) do
+            if c:IsA("PVInstance") then
+                local lname = string.lower(c.Name)
+                for _, pat in ipairs(def.patterns) do
+                    if string.find(lname, pat, 1, true) then
+                        local ok, cf = pcall(function() return c:GetPivot() end)
+                        if ok and isFiniteVec(cf.Position) then return { inst = c, pos = cf.Position } end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+function X.specialDef(key)
+    for _, def in ipairs(Config.SpecialIslands) do
+        if def.key == key then return def end
+    end
+    return nil
+end
+function X.findInside(root, text)
+    local n = 0
+    for _, d in ipairs(root:GetDescendants()) do
+        n = n + 1
+        if n % 3000 == 0 then task.wait() end
+        if d:IsA("PVInstance") and string.find(string.lower(d.Name), text, 1, true) then return d end
+    end
+    return nil
+end
+function X.highestPart(root)
+    local best, bestY
+    local n = 0
+    for _, d in ipairs(root:GetDescendants()) do
+        n = n + 1
+        if n % 3000 == 0 then task.wait() end
+        if d:IsA("BasePart") and d.CanCollide then
+            local y = d.Position.Y + d.Size.Y / 2
+            if not bestY or y > bestY then best, bestY = d, y end
+        end
+    end
+    return best, bestY
+end
+function X.goToIsle(key)
+    local def = X.specialDef(key)
+    local f = def and X.findSpecial(def)
+    if not f then
+        notify(def and def.title or "Island", "Not found in this server. Use Discovery > Log island candidates to check the real names.", "err")
+        return
+    end
+    travelTo(CFrame.new(f.pos + Vector3.new(0, State.isleHeight, 0)))
+end
+
+X.isle, X.isleLabels, X.islePrimed, X.isleView = {}, {}, false, {}
+function X.huntStep()
+    local wanted, foundKey = false, nil
+    for _, def in ipairs(Config.SpecialIslands) do
+        if State.isleHuntKeys[def.key] then
+            wanted = true
+            if X.isle[def.key] then
+                foundKey = def.key
+                break
+            end
+        end
+    end
+    if not wanted then
+        notifyOnce("huntnone", "Island hunter", "Select at least one island type to hunt.", "err")
+        return
+    end
+    if foundKey then
+        local def = X.specialDef(foundKey)
+        notify("Island hunter", def.title .. " found, hunting stopped.", "ok")
+        X.ping()
+        X.huntEmptySince = nil
+        if State.isleHuntGo then X.goToIsle(foundKey) end
+        local e = X.regFind("Islands/Island hunter (hop servers until found)")
+        if e then e.obj.Set(false) else State.isleHunt = false end
+        return
+    end
+    X.huntEmptySince = X.huntEmptySince or os.clock()
+    local now = os.clock()
+    if now - X.huntEmptySince >= State.isleHuntDelay and now - (X.huntLastHop or 0) > 20 then
+        X.huntLastHop = now
+        X.huntEmptySince = nil
+        task.spawn(serverHop)
+    end
+end
+function X.isleTick()
+    local hrp = getHRP()
+    for _, def in ipairs(Config.SpecialIslands) do
+        local key = def.key
+        local found = X.findSpecial(def)
+        local was = X.isle[key]
+        X.isle[key] = found
+        if found and not was and X.islePrimed then
+            X.alert("island", def.title .. " spawned")
+            if State.isleNotify[key] then
+                notify(def.title, "has spawned in this server.", "ok")
+                if State.isleSound then X.ping() end
+            end
+            if State.isleGo[key] then travelTo(CFrame.new(found.pos + Vector3.new(0, State.isleHeight, 0))) end
+        end
+        local lbl = X.isleLabels[key]
+        if found and State.isleESP[key] then
+            local part = seaPart(found.inst)
+            if part then
+                if not (lbl and lbl.bb.Parent and lbl.adornee == part) then
+                    if lbl then destroyESPEntry(lbl) end
+                    lbl = X.newLabel(part, Theme.Accent, def.title)
+                    lbl.adornee = part
+                    X.isleLabels[key] = lbl
+                end
+                local t = lbl.bb:FindFirstChildOfClass("TextLabel")
+                if t then t.Text = string.format("%s\n%.0fm", def.title, hrp and (found.pos - hrp.Position).Magnitude or 0) end
+            end
+        elseif lbl then
+            destroyESPEntry(lbl)
+            X.isleLabels[key] = nil
+        end
+    end
+    X.islePrimed = true
+    if State.isleHunt then X.huntStep() end
+end
+function X.refreshIsleLoop()
+    local any = State.isleHunt or State.alerts.island
+    for _, def in ipairs(Config.SpecialIslands) do
+        if State.isleNotify[def.key] or State.isleESP[def.key] or State.isleGo[def.key] then any = true end
+    end
+    if any then
+        X.islePrimed = false
+        startLoop("isles", 2, X.isleTick)
+    else
+        stopLoop("isles")
+        for key, lbl in pairs(X.isleLabels) do
+            destroyESPEntry(lbl)
+            X.isleLabels[key] = nil
+        end
+    end
+end
+
+-- ============================================================================
+-- v1.9 modules: alerts, bosses, server browser, automation timers
+-- ============================================================================
+function X.alert(kind, text)
+    if not State.alerts[kind] then return end
+    local who = State.alertName and (LocalPlayer.Name .. ": ") or ""
+    X.sendWebhook(State.alertPrefix .. who .. text)
+end
+
+function X.bossList()
+    local folder = Res.Enemies()
+    local best = {}
+    if folder then
+        for _, m in ipairs(folder:GetChildren()) do
+            if enemyOk(m) then
+                local h = m:FindFirstChildOfClass("Humanoid")
+                if h.MaxHealth >= State.bossMinHP then
+                    local cur = best[m.Name]
+                    if not cur or h.MaxHealth > cur.maxhp then best[m.Name] = { name = m.Name, maxhp = h.MaxHealth, inst = m } end
+                end
+            end
+        end
+    end
+    local out = {}
+    for _, v in pairs(best) do out[#out + 1] = v end
+    table.sort(out, function(a, b) return a.maxhp > b.maxhp end)
+    return out
+end
+X.bossMap = {}
+function X.bossOptions()
+    local out = {}
+    X.bossMap = {}
+    for _, b in ipairs(X.bossList()) do
+        local label = string.format("%s (%.0f HP)", b.name, b.maxhp)
+        out[#out + 1] = label
+        X.bossMap[label] = b
+    end
+    return out
+end
+X.bossEsp, X.bossKnown, X.bossPrimed = {}, {}, false
+function X.bossTick()
+    local list = X.bossList()
+    local present = {}
+    for _, b in ipairs(list) do
+        present[b.inst] = true
+        if not X.bossKnown[b.inst] then
+            X.bossKnown[b.inst] = true
+            if X.bossPrimed then
+                if State.bossNotify then
+                    notify("Boss spawned", string.format("%s (%.0f HP)", b.name, b.maxhp), "ok")
+                    X.ping()
+                end
+                X.alert("boss", string.format("%s spawned (%.0f HP)", b.name, b.maxhp))
+            end
+        end
+        if State.bossESP then
+            local e = X.bossEsp[b.inst]
+            if not e then
+                e = newESPEntry(b.inst, b.inst.HumanoidRootPart, Theme.Bad)
+                X.bossEsp[b.inst] = e
+            end
+            local hrp = getHRP()
+            local h = b.inst:FindFirstChildOfClass("Humanoid")
+            e.lbl.Text = string.format("%s\nHP %.0f  %.0fm", b.name, h and h.Health or 0, hrp and (b.inst.HumanoidRootPart.Position - hrp.Position).Magnitude or 0)
+        end
+    end
+    for inst, e in pairs(X.bossEsp) do
+        if not present[inst] or not State.bossESP then
+            destroyESPEntry(e)
+            X.bossEsp[inst] = nil
+        end
+    end
+    for inst in pairs(X.bossKnown) do
+        if not present[inst] then X.bossKnown[inst] = nil end
+    end
+    X.bossPrimed = true
+    if State.bossHunt then
+        if #list > 0 then
+            notify("Boss hunter", list[1].name .. " found, hunting stopped.", "ok")
+            X.ping()
+            X.bossEmptySince = nil
+            local e = X.regFind("Bosses/Boss hunter (hop servers until one spawns)")
+            if e then e.obj.Set(false) else State.bossHunt = false end
+        else
+            X.bossEmptySince = X.bossEmptySince or os.clock()
+            local now = os.clock()
+            if now - X.bossEmptySince >= State.bossHuntDelay and now - (X.bossHopT or 0) > 20 then
+                X.bossHopT = now
+                X.bossEmptySince = nil
+                task.spawn(serverHop)
+            end
+        end
+    end
+end
+function X.refreshBossLoop()
+    if State.bossESP or State.bossNotify or State.bossHunt or State.alerts.boss then
+        X.bossPrimed = false
+        startLoop("bosses", 1.5, X.bossTick)
+    else
+        stopLoop("bosses")
+        for inst, e in pairs(X.bossEsp) do
+            destroyESPEntry(e)
+            X.bossEsp[inst] = nil
+        end
+    end
+end
+
+X.servers, X.serverMap = {}, {}
+function X.fetchServers()
+    local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100", game.PlaceId)
+    local body, err = httpGet(url)
+    if not body then return nil, err end
+    local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+    if not ok or type(data) ~= "table" or type(data.data) ~= "table" then return nil, "unexpected response" end
+    local out = {}
+    for _, sv in ipairs(data.data) do
+        if type(sv) == "table" and type(sv.id) == "string" and isFiniteNum(sv.playing) and isFiniteNum(sv.maxPlayers) then
+            out[#out + 1] = { id = sv.id, playing = sv.playing, max = sv.maxPlayers, ping = isFiniteNum(sv.ping) and sv.ping or nil }
+        end
+    end
+    table.sort(out, function(a, b) return a.playing > b.playing end)
+    return out
+end
+function X.serverOptions()
+    local out = {}
+    X.serverMap = {}
+    for _, sv in ipairs(X.servers) do
+        local label = string.format("%d/%d players%s | %s", sv.playing, sv.max, sv.ping and string.format(" | %.0f ms", sv.ping) or "", string.sub(sv.id, 1, 8))
+        out[#out + 1] = label
+        X.serverMap[label] = sv
+    end
+    return out
+end
+
+X.autoLast = {}
+function X.automationTick()
+    local now = os.clock()
+    local function due(name, interval)
+        if interval <= 0 then
+            X.autoLast[name] = nil
+            return false
+        end
+        X.autoLast[name] = X.autoLast[name] or now
+        if now - X.autoLast[name] >= interval then
+            X.autoLast[name] = now
+            return true
+        end
+        return false
+    end
+    if due("hop", State.autoHopMin * 60) then task.spawn(serverHop) end
+    if due("rejoin", State.autoRejoinMin * 60) then rejoin() end
+    if due("macro", State.autoMacroMin * 60) then
+        local e = X.regFind("Quests/Macro")
+        local name = e and e.obj.Get()
+        if name and Macro.saved[name] then Macro.play(name) end
+    end
+    if due("equip", State.autoEquipSec) and getHum() then equipSelected() end
+    if due("reset", State.autoResetMin * 60) then
+        local h = getHum()
+        if h then h.Health = 0 end
+    end
+    if due("stop", State.autoStopMin * 60) then
+        for _, e in ipairs(X.registry or {}) do
+            if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" then pcall(e.obj.Set, false) end
+        end
+        local s2 = X.regFind("Automation/Stop everything after (0 = off)")
+        if s2 then s2.obj.Set(0) end
+        notify("Automation", "Stop timer reached: every toggle switched off.", "err")
+    end
+end
+
+-- ============================================================================
+-- UI library
+-- ============================================================================
+local function buildUI()
+    local win = {}
+    local gui = new("ScreenGui", {
+        Name = string.sub(HttpService:GenerateGUID(false), 1, 12),
+        ResetOnSpawn = false, IgnoreGuiInset = true,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 10000,
+    })
+    local mounted = false
+    if Cap.gethui then
+        local ok, holder = pcall(gethui)
+        if ok and typeof(holder) == "Instance" then
+            mounted = pcall(function() gui.Parent = holder end) and gui.Parent ~= nil
+        end
+    end
+    if not mounted then
+        mounted = pcall(function() gui.Parent = CoreGui end) and gui.Parent ~= nil
+    end
+    if not mounted then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+    maid:Give(gui)
+    win.gui = gui
+    win.Registry = {}
+    local function reg(kind, tabName, name, obj)
+        win.Registry[#win.Registry + 1] = { key = tabName .. "/" .. name, kind = kind, obj = obj }
+    end
+
+    -- A press only counts as a tap when the finger barely moved, the list did not scroll, and it was a short press.
+    -- Touch input is judged here; the engine's own click event is ignored for 1.5 s after any touch so a scroll
+    -- gesture can never press a button by accident. Mouse clicks go through the normal click event.
+    local function tapSignal(btn, scroller)
+        return {
+            Connect = function(_, fn)
+                local lastTouch = -10
+                local function run()
+                    local ok, err = pcall(fn)
+                    if not ok then Log.add("err", tostring(err)) end
+                end
+                local c1 = btn.InputBegan:Connect(function(input)
+                    if input.UserInputType ~= Enum.UserInputType.Touch then return end
+                    lastTouch = os.clock()
+                    local startPos = input.Position
+                    local startCanvas = scroller and scroller.CanvasPosition.Y or 0
+                    local startT = os.clock()
+                    local conn
+                    conn = input.Changed:Connect(function()
+                        if input.UserInputState ~= Enum.UserInputState.End then return end
+                        conn:Disconnect()
+                        local moved = (input.Position - startPos).Magnitude
+                        local scrolled = scroller and math.abs(scroller.CanvasPosition.Y - startCanvas) or 0
+                        if moved <= 10 and scrolled <= 3 and os.clock() - startT < 1.2 then run() end
+                    end)
+                end)
+                local c2 = btn.MouseButton1Click:Connect(function()
+                    if os.clock() - lastTouch < 1.5 then return end
+                    run()
+                end)
+                return function()
+                    c1:Disconnect()
+                    c2:Disconnect()
+                end
+            end,
+        }
+    end
+
+    espFolder = new("Folder", { Name = "esp", Parent = gui })
+
+    local cam = Workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    -- Start with viewport-aware dimensions; these are recalculated on rotation/resizing too.
+    local W = math.max(180, math.min(560, vp.X - 16, math.floor(vp.X * (Platform.mobile and 0.96 or 0.62))))
+    local H = math.max(160, math.min(380, vp.Y - 16, math.floor(vp.Y * (Platform.mobile and 0.84 or 0.78))))
+    local SB = math.min(104, math.max(64, math.floor(W * (W < 300 and 0.24 or 0.27))))
+
+    local main = new("Frame", {
+        Parent = gui, BackgroundColor3 = Theme.Bg, BackgroundTransparency = 0.22, BorderSizePixel = 0,
+        Size = UDim2.fromOffset(W, H), Position = UDim2.fromOffset((vp.X - W) / 2, (vp.Y - H) / 2),
+    })
+    corner(main, 16)
+    stroke(main, Theme.Stroke, 1.35)
+    new("UIGradient", { Parent = main, Rotation = 115,
+        Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(48, 70, 99)), ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 31, 49)) }),
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.10), NumberSequenceKeypoint.new(1, 0.28) }) })
+    local uiScale = new("UIScale", { Parent = main })
+    function win.SetScale(v) uiScale.Scale = v end
+
+    local top = new("Frame", { Parent = main, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.28, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 38) })
+    corner(top, 12)
+    new("Frame", { Parent = top, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.28, BorderSizePixel = 0, Position = UDim2.new(0, 0, 1, -12), Size = UDim2.new(1, 0, 0, 12) })
+    new("TextLabel", {
+        Parent = top, BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0), Size = UDim2.fromOffset(90, 38),
+        Text = "brandz hub", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+    })
+    local statusLbl = new("TextLabel", {
+        Parent = top, BackgroundTransparency = 1, Position = UDim2.fromOffset(100, 0), Size = UDim2.new(1, -160, 0, 38),
+        Text = "", Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.SubText,
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    local hideBtn = new("TextButton", {
+        Parent = top, BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.32, Position = UDim2.new(1, -38, 0, 6), Size = UDim2.fromOffset(28, 26),
+        Text = "-", Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = Theme.Text, AutoButtonColor = false,
+    })
+    corner(hideBtn, 7)
+
+    local function makeDraggable(handle, target, onClick)
+        local dragging, startInput, startPos, moved = false, nil, nil, 0
+        maid:Give(handle.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging, startInput, startPos, moved = true, input.Position, target.Position, 0
+                local conn
+                conn = input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then
+                        dragging = false
+                        conn:Disconnect()
+                        if onClick and moved < 6 then onClick() end
+                    end
+                end)
+            end
+        end))
+        maid:Give(UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local d = input.Position - startInput
+                moved = math.max(moved, d.Magnitude)
+                local scr = gui.AbsoluteSize
+                local targetW = target.AbsoluteSize.X > 0 and target.AbsoluteSize.X or 44
+                local targetH = target.AbsoluteSize.Y > 0 and target.AbsoluteSize.Y or 44
+                local x = clampNum(startPos.X.Offset + d.X, 4, math.max(scr.X - targetW - 4, 4))
+                local y = clampNum(startPos.Y.Offset + d.Y, 4, math.max(scr.Y - targetH - 4, 4))
+                target.Position = UDim2.fromOffset(x, y)
+            end
+        end))
+    end
+    makeDraggable(top, main)
+
+    local floatBtn = new("TextButton", {
+        Parent = gui, BackgroundColor3 = Theme.Accent, Position = UDim2.fromOffset(12, math.floor(vp.Y * 0.35)),
+        Size = UDim2.fromOffset(Platform.mobile and 54 or 44, Platform.mobile and 54 or 44), Text = "BZ", Font = Enum.Font.GothamBold, TextSize = Platform.mobile and 17 or 15,
+        TextColor3 = Color3.new(1, 1, 1), AutoButtonColor = false, Visible = false,
+    })
+    corner(floatBtn, 22)
+    stroke(floatBtn, Theme.Text, 1)
+
+    -- Keep the floating Brandz ball available in both states. Tapping it toggles
+    -- the main window, so it can minimize as well as restore the hub.
+    function win.SetVisible(v)
+        main.Visible = v
+        floatBtn.Visible = true
+        floatBtn.Text = v and "−" or "BZ"
+        floatBtn.BackgroundTransparency = v and 0.18 or 0
+    end
+    function win.ToggleVisible() win.SetVisible(not main.Visible) end
+    makeDraggable(floatBtn, floatBtn, function() win.ToggleVisible() end)
+
+    -- Admin/owner panel removed: only the normal BZ floating button remains.
+
+    maid:Give(tapSignal(hideBtn, nil):Connect(function() win.SetVisible(false) end))
+    maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if not processed and input.KeyCode == Enum.KeyCode.RightShift then win.ToggleVisible() end
+    end))
+    function win.SetStatus(t) statusLbl.Text = t end
+
+    function win.ClickPoint()
+        local scr = gui.AbsoluteSize
+        if main.Visible then
+            local a, sz = main.AbsolutePosition, main.AbsoluteSize
+            if a.X + sz.X + 30 < scr.X then return Vector2.new((a.X + sz.X + scr.X) / 2, scr.Y / 2) end
+            if a.X > 30 then return Vector2.new(a.X / 2, scr.Y / 2) end
+        end
+        return scr / 2
+    end
+
+    -- loading screen: the menu stays hidden until RunSplash finishes
+    main.Visible = false
+    local splash = new("Frame", {
+        Parent = gui, BackgroundColor3 = Theme.Bg, BackgroundTransparency = 0.18, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(300, 120),
+    })
+    corner(splash, 12)
+    stroke(splash, Theme.Stroke, 1)
+    new("TextLabel", {
+        Parent = splash, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 26),
+        Text = "brandz hub", Font = Enum.Font.GothamBold, TextSize = 20, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+    })
+    local splashStatus = new("TextLabel", {
+        Parent = splash, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 46), Size = UDim2.new(1, -80, 0, 20),
+        Text = "", Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.SubText, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    local splashPct = new("TextLabel", {
+        Parent = splash, BackgroundTransparency = 1, Position = UDim2.new(1, -64, 0, 46), Size = UDim2.fromOffset(48, 20),
+        Text = "0%", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, TextXAlignment = Enum.TextXAlignment.Right,
+    })
+    local barBg = new("Frame", { Parent = splash, BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Position = UDim2.fromOffset(16, 80), Size = UDim2.new(1, -32, 0, 8) })
+    corner(barBg, 4)
+    local barFill = new("Frame", { Parent = barBg, BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) })
+    corner(barFill, 4)
+    function win.RunSplash(seconds, steps)
+        local t0 = os.clock()
+        while true do
+            if State.unloaded then return false end
+            local p = math.min((os.clock() - t0) / seconds, 1)
+            barFill.Size = UDim2.new(p, 0, 1, 0)
+            splashPct.Text = string.format("%d%%", math.floor(p * 100))
+            splashStatus.Text = steps[math.min(#steps, math.floor(p * #steps) + 1)]
+            if p >= 1 then break end
+            RunService.RenderStepped:Wait()
+        end
+        splash:Destroy()
+        return true
+    end
+
+    -- toasts
+    local toastHolder = new("Frame", {
+        Parent = gui, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(250, 400),
+    })
+    new("UIListLayout", { Parent = toastHolder, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, HorizontalAlignment = Enum.HorizontalAlignment.Right })
+    local toastCount = 0
+    function win.Notify(title, text, kind)
+        toastCount = toastCount + 1
+        local color = (kind == "err" and Theme.Bad) or (kind == "ok" and Theme.Good) or Theme.Accent
+        local toastWidth = math.max(180, math.min(250, (Workspace.CurrentCamera and Workspace.CurrentCamera.ViewportSize.X or 280) - 24))
+        local t = new("Frame", { Parent = toastHolder, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.22, BorderSizePixel = 0, Size = UDim2.fromOffset(toastWidth, 54), LayoutOrder = toastCount })
+        corner(t, 8)
+        stroke(t, Theme.Stroke, 1)
+        new("Frame", { Parent = t, BackgroundColor3 = color, BorderSizePixel = 0, Size = UDim2.new(0, 3, 1, -12), Position = UDim2.fromOffset(6, 6) })
+        new("TextLabel", {
+            Parent = t, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 5), Size = UDim2.new(1, -22, 0, 16),
+            Text = title, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Text,
+            TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        })
+        new("TextLabel", {
+            Parent = t, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 22), Size = UDim2.new(1, -22, 0, 28),
+            Text = text, Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.SubText, TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+        })
+        task.delay(4.5, function() pcall(function() t:Destroy() end) end)
+    end
+
+    -- sidebar + pages
+    local tabList = new("ScrollingFrame", {
+        Parent = main, BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(8, 46),
+        Size = UDim2.fromOffset(SB, H - 54), ScrollBarThickness = 0, CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    })
+    new("UIListLayout", { Parent = tabList, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder })
+    local content = new("Frame", {
+        Parent = main, BackgroundTransparency = 1, Position = UDim2.fromOffset(SB + 14, 46), Size = UDim2.new(1, -(SB + 22), 1, -54),
+    })
+
+    -- Reflow the complete hub whenever the device rotates, resizes, or changes display mode.
+    -- This covers phones, tablets (including keyboard-equipped tablets), and desktop windows.
+    local function applyResponsiveLayout(viewport)
+        if not viewport or viewport.X < 1 or viewport.Y < 1 then return end
+        W = math.max(180, math.min(560, viewport.X - 16, math.floor(viewport.X * (Platform.mobile and 0.96 or 0.62))))
+        H = math.max(160, math.min(380, viewport.Y - 16, math.floor(viewport.Y * (Platform.mobile and 0.84 or 0.78))))
+        SB = math.min(104, math.max(64, math.floor(W * (W < 300 and 0.24 or 0.27))))
+        main.Size = UDim2.fromOffset(W, H)
+        main.Position = UDim2.fromOffset(math.max(8, (viewport.X - W) / 2), math.max(8, (viewport.Y - H) / 2))
+        tabList.Size = UDim2.fromOffset(SB, math.max(100, H - 54))
+        content.Position = UDim2.fromOffset(SB + 14, 46)
+        content.Size = UDim2.new(1, -(SB + 22), 1, -54)
+        statusLbl.Position = UDim2.fromOffset(100, 0)
+        statusLbl.Size = UDim2.new(1, -160, 0, 38)
+        toastHolder.Size = UDim2.fromOffset(math.max(180, math.min(250, viewport.X - 24)), math.min(400, viewport.Y - 24))
+        toastHolder.Position = UDim2.new(1, -10, 0, 10)
+        splash.Position = UDim2.fromScale(0.5, 0.5)
+        splash.Size = UDim2.fromOffset(math.max(220, math.min(300, viewport.X - 24)), 120)
+        local ballSize = Platform.mobile and 54 or 44
+        local bx = clampNum(floatBtn.Position.X.Offset, 4, math.max(4, viewport.X - ballSize - 4))
+        local by = clampNum(floatBtn.Position.Y.Offset, 4, math.max(4, viewport.Y - ballSize - 4))
+        floatBtn.Size = UDim2.fromOffset(ballSize, ballSize)
+        floatBtn.Position = UDim2.fromOffset(bx, by)
+    end
+    applyResponsiveLayout(vp)
+    local function watchCamera(camera)
+        if camera then
+            maid:Give(camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+                applyResponsiveLayout(camera.ViewportSize)
+            end))
+            applyResponsiveLayout(camera.ViewportSize)
+        end
+    end
+    watchCamera(Workspace.CurrentCamera)
+    maid:Give(Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        watchCamera(Workspace.CurrentCamera)
+    end))
+
+    local tabs = {}
+    local function selectTab(t)
+        for _, o in ipairs(tabs) do
+            local on = (o == t)
+            o.page.Visible = on
+            o.indicator.Visible = on
+            o.btn.BackgroundTransparency = on and 0 or 1
+            o.btn.TextColor3 = on and Theme.Text or Theme.SubText
+        end
+    end
+
+    local function makeRow(frame, h, order)
+        local r = new("Frame", { Parent = frame, BackgroundColor3 = Theme.Element, BackgroundTransparency = 0.38, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, h + (Platform.mobile and 4 or 0)), LayoutOrder = order })
+        corner(r, 8)
+        stroke(r, Theme.Stroke, 1)
+        return r
+    end
+    local function label(parent, text, x, y, w, h, size, color, font, align)
+        return new("TextLabel", {
+            Parent = parent, BackgroundTransparency = 1, Position = UDim2.fromOffset(x, y), Size = w,
+            Text = text, Font = font or Enum.Font.GothamMedium, TextSize = size, TextColor3 = color,
+            TextXAlignment = align or Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        })
+    end
+
+    local function makePage(frame, tabName)
+        local page = { frame = frame }
+        local order = 0
+        local function nextOrder() order = order + 1 return order end
+
+        function page.Section(text)
+            new("TextLabel", {
+                Parent = frame, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22), LayoutOrder = nextOrder(),
+                Text = string.upper(text), Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Accent,
+                TextXAlignment = Enum.TextXAlignment.Left,
+            })
+        end
+
+        function page.Label(text)
+            local r = makeRow(frame, 30, nextOrder())
+            local l = label(r, text, 12, 0, UDim2.new(1, -24, 1, 0), 0, 12, Theme.SubText, Enum.Font.Gotham)
+            l.Size = UDim2.new(1, -24, 1, 0)
+            return { Set = function(t) l.Text = t end }
+        end
+
+        function page.Button(name, callback)
+            local r = makeRow(frame, 36, nextOrder())
+            local b = new("TextButton", {
+                Parent = r, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = name,
+                Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Text, AutoButtonColor = false,
+            })
+            maid:Give(b.MouseEnter:Connect(function() tween(r, 0.12, { BackgroundColor3 = Theme.ElementHover }) end))
+            maid:Give(b.MouseLeave:Connect(function() tween(r, 0.12, { BackgroundColor3 = Theme.Element }) end))
+            maid:Give(tapSignal(b, frame):Connect(function()
+                tween(r, 0.08, { BackgroundColor3 = Theme.Accent })
+                task.delay(0.12, function() if r.Parent then tween(r, 0.2, { BackgroundColor3 = Theme.Element }) end end)
+                safeCall(callback)
+            end))
+        end
+
+        function page.Toggle(name, default, callback, desc)
+            local h = desc and 48 or 38
+            local r = makeRow(frame, h, nextOrder())
+            label(r, name, 12, desc and 6 or 0, UDim2.new(1, -72, 0, desc and 18 or h), 0, 13, Theme.Text)
+            if desc then label(r, desc, 12, 25, UDim2.new(1, -72, 0, 16), 0, 11, Theme.SubText, Enum.Font.Gotham) end
+            local track = new("Frame", { Parent = r, BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(40, 20) })
+            corner(track, 10)
+            local knob = new("Frame", { Parent = track, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Position = UDim2.fromOffset(2, 2), Size = UDim2.fromOffset(16, 16) })
+            corner(knob, 8)
+            local state = default and true or false
+            local function render(animate)
+                local c = state and Theme.Accent or Theme.Stroke
+                local p = state and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)
+                if animate then
+                    tween(track, 0.15, { BackgroundColor3 = c })
+                    tween(knob, 0.15, { Position = p })
+                else
+                    track.BackgroundColor3 = c
+                    knob.Position = p
+                end
+            end
+            render(false)
+            local obj = {}
+            function obj.Get() return state end
+            function obj.Set(v, silent)
+                v = v and true or false
+                if v == state then return end
+                state = v
+                render(true)
+                if not silent then safeCall(callback, v) end
+            end
+            local hit = new("TextButton", { Parent = r, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "", AutoButtonColor = false })
+            maid:Give(tapSignal(hit, frame):Connect(function() obj.Set(not state) end))
+            reg("toggle", tabName, name, obj)
+            return obj
+        end
+
+        function page.Slider(name, min, max, default, callback, step, suffix)
+            step = step or 1
+            suffix = suffix or ""
+            local r = makeRow(frame, 50, nextOrder())
+            label(r, name, 12, 6, UDim2.new(1, -96, 0, 18), 0, 13, Theme.Text)
+            local valueLbl = label(r, "", 0, 6, UDim2.new(1, -12, 0, 18), 0, 12, Theme.SubText, Enum.Font.Gotham, Enum.TextXAlignment.Right)
+            local bar = new("Frame", { Parent = r, BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 34), Size = UDim2.new(1, -24, 0, 6) })
+            corner(bar, 3)
+            local fill = new("Frame", { Parent = bar, BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) })
+            corner(fill, 3)
+            local knob = new("Frame", { Parent = bar, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(14, 14) })
+            corner(knob, 7)
+            local value = clampNum(default, min, max)
+            local function render()
+                local pct = (value - min) / (max - min)
+                fill.Size = UDim2.new(pct, 0, 1, 0)
+                knob.Position = UDim2.new(pct, 0, 0.5, 0)
+                valueLbl.Text = string.format("%g", value) .. suffix
+            end
+            render()
+            local obj = {}
+            function obj.Get() return value end
+            function obj.Set(v, silent)
+                v = clampNum(roundTo(v, step), min, max)
+                if v == value then return end
+                value = v
+                render()
+                if not silent then safeCall(callback, v) end
+            end
+            local dragging, pending, startPos, activeInput = false, false, nil, nil
+            local function fromX(x)
+                local pct = clampNum((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+                obj.Set(min + (max - min) * pct)
+            end
+            local hit = new("TextButton", { Parent = r, BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 24), Text = "", AutoButtonColor = false })
+            -- touching the slider changes nothing by itself: a mostly horizontal drag moves it, a vertical swipe scrolls
+            -- the page and leaves it alone, and a clean tap (finger barely moved) sets the value on release
+            maid:Give(hit.InputBegan:Connect(function(input)
+                if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                    pending, dragging, startPos, activeInput = true, false, input.Position, input
+                end
+            end))
+            maid:Give(UserInputService.InputChanged:Connect(function(input)
+                if not (pending or dragging) then return end
+                local isMove = (input.UserInputType == Enum.UserInputType.MouseMovement and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
+                    or (input.UserInputType == Enum.UserInputType.Touch and input == activeInput)
+                if not isMove then return end
+                if pending then
+                    local d = input.Position - startPos
+                    if math.abs(d.X) > 8 and math.abs(d.X) > math.abs(d.Y) then
+                        pending, dragging = false, true
+                        frame.ScrollingEnabled = false
+                        fromX(input.Position.X)
+                    elseif math.abs(d.Y) > 10 then
+                        pending = false
+                    end
+                elseif dragging then
+                    fromX(input.Position.X)
+                end
+            end))
+            maid:Give(UserInputService.InputEnded:Connect(function(input)
+                if input ~= activeInput and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+                if pending and startPos and (input.Position - startPos).Magnitude <= 8 then fromX(input.Position.X) end
+                if dragging then frame.ScrollingEnabled = true end
+                pending, dragging = false, false
+            end))
+            reg("slider", tabName, name, obj)
+            return obj
+        end
+
+        function page.Dropdown(name, options, default, callback, refreshFn)
+            local HEAD = 38
+            local r = makeRow(frame, HEAD, nextOrder())
+            r.ClipsDescendants = true
+            local selected = default
+            local opts = options or {}
+            local open = false
+            local title = label(r, "", 12, 0, UDim2.new(1, refreshFn and -86 or -44, 0, HEAD), 0, 13, Theme.Text)
+            local function renderTitle()
+                title.Text = name .. ": " .. (selected ~= nil and tostring(selected) or "none")
+            end
+            renderTitle()
+            label(r, "v", 0, 0, UDim2.new(1, -14, 0, HEAD), 0, 12, Theme.SubText, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+            local head = new("TextButton", {
+                Parent = r, BackgroundTransparency = 1, Size = UDim2.new(1, refreshFn and -44 or 0, 0, HEAD), Text = "", AutoButtonColor = false,
+            })
+            local list = new("ScrollingFrame", {
+                Parent = r, BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(6, HEAD + 2),
+                Size = UDim2.new(1, -12, 0, 0), ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent,
+                CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            })
+            new("UIListLayout", { Parent = list, Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder })
+            local function listHeight() return math.min(#opts, 5) * 31 end
+            local function applyHeight()
+                local target = open and (HEAD + 4 + listHeight()) or HEAD
+                tween(r, 0.15, { Size = UDim2.new(1, 0, 0, target) })
+                list.Size = UDim2.new(1, -12, 0, listHeight())
+            end
+            local obj = {}
+            local function rebuild()
+                for _, c in ipairs(list:GetChildren()) do
+                    if c:IsA("TextButton") then c:Destroy() end
+                end
+                for i, o in ipairs(opts) do
+                    local b = new("TextButton", {
+                        Parent = list, BackgroundColor3 = (o == selected) and Theme.Accent or Theme.ElementHover, BorderSizePixel = 0,
+                        Size = UDim2.new(1, -4, 0, 28), Text = tostring(o), Font = Enum.Font.Gotham, TextSize = 12,
+                        TextColor3 = Theme.Text, AutoButtonColor = false, LayoutOrder = i,
+                    })
+                    corner(b, 6)
+                    maid:Give(tapSignal(b, list):Connect(function()
+                        obj.Set(o)
+                        open = false
+                        applyHeight()
+                    end))
+                end
+            end
+            function obj.Get() return selected end
+            function obj.Set(v, silent)
+                selected = v
+                renderTitle()
+                rebuild()
+                if not silent then safeCall(callback, v) end
+            end
+            function obj.SetOptions(newOpts)
+                opts = newOpts or {}
+                rebuild()
+                if open then applyHeight() end
+            end
+            rebuild()
+            maid:Give(tapSignal(head, frame):Connect(function()
+                open = not open
+                applyHeight()
+            end))
+            if refreshFn then
+                local rb = new("TextButton", {
+                    Parent = r, BackgroundColor3 = Theme.ElementHover, BackgroundTransparency = 0.22, BorderSizePixel = 0, Position = UDim2.new(1, -40, 0, 6),
+                    Size = UDim2.fromOffset(30, 26), Text = "R", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Text, AutoButtonColor = false,
+                })
+                corner(rb, 6)
+                maid:Give(tapSignal(rb, frame):Connect(function()
+                    local ok, res = pcall(refreshFn)
+                    if ok and type(res) == "table" then
+                        obj.SetOptions(res)
+                        notify("Refreshed", name .. ": " .. #res .. " entries", "ok")
+                    else
+                        Log.add("err", "refresh " .. name .. ": " .. tostring(res))
+                    end
+                end))
+            end
+            reg("dropdown", tabName, name, obj)
+            return obj
+        end
+
+        function page.TextBox(name, placeholder, callback)
+            local r = makeRow(frame, 38, nextOrder())
+            label(r, name, 12, 0, UDim2.new(0.4, -12, 0, 38), 0, 13, Theme.Text)
+            local tb = new("TextBox", {
+                Parent = r, BackgroundColor3 = Theme.ElementHover, BackgroundTransparency = 0.22, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.new(0.6, -12, 0, 26), Text = "",
+                PlaceholderText = placeholder or "", PlaceholderColor3 = Theme.SubText, TextColor3 = Theme.Text,
+                Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
+                ClipsDescendants = true,
+            })
+            corner(tb, 6)
+            new("UIPadding", { Parent = tb, PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) })
+            if callback then
+                maid:Give(tb.FocusLost:Connect(function(enter) safeCall(callback, tb.Text, enter) end))
+            end
+            return { Get = function() return tb.Text end, Set = function(t) tb.Text = t end }
+        end
+
+        function page.LogView()
+            local r = new("Frame", {
+                Parent = frame, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.30, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = nextOrder(),
+            })
+            corner(r, 8)
+            stroke(r, Theme.Stroke, 1)
+            new("UIPadding", { Parent = r, PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) })
+            local l = new("TextLabel", {
+                Parent = r, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                Text = "", Font = Enum.Font.Code, TextSize = 11, TextColor3 = Theme.SubText, TextWrapped = true,
+                TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+            })
+            return { Set = function(t) l.Text = t end }
+        end
+
+        return page
+    end
+
+    function win.Tab(name)
+        local btn = new("TextButton", {
+            Parent = tabList, BackgroundColor3 = Theme.Element, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 32),
+            Text = name, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.SubText,
+            TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, LayoutOrder = #tabs + 1,
+        })
+        corner(btn, 8)
+        new("UIPadding", { Parent = btn, PaddingLeft = UDim.new(0, 14) })
+        local indicator = new("Frame", {
+            Parent = btn, BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Position = UDim2.new(0, -10, 0.5, -8),
+            Size = UDim2.fromOffset(3, 16), Visible = false,
+        })
+        corner(indicator, 2)
+        local pageFrame = new("ScrollingFrame", {
+            Parent = content, BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1),
+            ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Accent, CanvasSize = UDim2.new(),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y, Visible = false,
+        })
+        new("UIListLayout", { Parent = pageFrame, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder })
+        new("UIPadding", { Parent = pageFrame, PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8) })
+        local t = { btn = btn, page = pageFrame, indicator = indicator }
+        tabs[#tabs + 1] = t
+        maid:Give(tapSignal(btn, tabList):Connect(function() selectTab(t) end))
+        if #tabs == 1 then selectTab(t) end
+        return makePage(pageFrame, name)
+    end
+
+    return win
+end
+
+-- ============================================================================
+-- Build tabs and wire features
+-- ============================================================================
+local win = buildUI()
+X.clickPoint = win.ClickPoint
+X.registry = win.Registry
+function X.regFind(key)
+    for _, e in ipairs(win.Registry) do
+        if e.key == key then return e end
+    end
+    return nil
+end
+notify = function(title, text, kind)
+    Log.add(kind or "info", title .. ": " .. text)
+    if not State.muteToasts or kind == "err" then win.Notify(title, text, kind) end
+end
+
+Farm.valid = (function()
+    local valid, errors = validateQuests(Config.Quests)
+    for _, e in ipairs(errors) do Log.add("warn", e) end
+    return valid
+end)()
+QuestDB.rebuild()
+
+-- Info tab
+local infoTab = win.Tab("Info")
+do
+    infoTab.Section("Your account")
+    local order = { "level", "sea", "fruit", "race", "melee", "sword", "gun", "beli", "bounty", "server", "device", "session", "plan",
+        "position", "vitals", "uptime", "place", "nearby", "gains", "tools", "clock", "perf" }
+    local lines, texts = {}, {}
+    for _, key in ipairs(order) do lines[key] = infoTab.Label("...") end
+    local function setLine(key, text)
+        texts[key] = text
+        lines[key].Set(text)
+    end
+    function X.infoUpdate()
+        local data = LocalPlayer:FindFirstChild("Data")
+        local level, points = Res.Level(), Res.Points()
+        local function num(n)
+            local v = numberValue(data, n)
+            return v and string.format("%.0f", v) or "?"
+        end
+        setLine("level", "Level: " .. (level and string.format("%.0f", level) or "?") .. "    Points: " .. (points and string.format("%.0f", points) or "?"))
+        setLine("sea", "Sea: " .. (Config.Places[game.PlaceId] or "unknown place"))
+        local fruit = X.stringValue(data, "DevilFruit")
+        setLine("fruit", "Fruit: " .. ((fruit and fruit ~= "") and fruit or "none or unknown") .. "  | tools: " .. X.toolNames("Devil Fruit"))
+        local race = X.stringValue(data, "Race")
+        setLine("race", "Race: " .. ((race and race ~= "") and race or "unknown"))
+        setLine("melee", "Melee: " .. X.toolNames("Melee"))
+        setLine("sword", "Sword: " .. X.toolNames("Sword"))
+        setLine("gun", "Gun: " .. X.toolNames("Gun"))
+        setLine("beli", "Beli: " .. num("Beli") .. "    Fragments: " .. num("Fragments"))
+        local ls = LocalPlayer:FindFirstChild("leaderstats")
+        local bounty = numberValue(ls, "Bounty/Honor")
+        setLine("bounty", "Bounty/Honor: " .. (bounty and string.format("%.0f", bounty) or "?"))
+        setLine("server", "Players: " .. #Players:GetPlayers() .. "/" .. Players.MaxPlayers .. "    Ping: " .. (function() local p = X.pingMs() return p and string.format("%.0f ms", p) or "?" end)())
+        setLine("device", Platform.name .. " | " .. Platform.executor)
+        if Loops.farm and Farm.startedAt then
+            setLine("session", string.format("Farm session: %d kills in %d min", Farm.kills, math.floor((os.clock() - Farm.startedAt) / 60)))
+        else
+            setLine("session", "Farm session: idle")
+        end
+        setLine("plan", "Quest: " .. QuestDB.describe(level))
+        local hrp, hum = getHRP(), getHum()
+        if hrp then
+            local p = hrp.Position
+            setLine("position", string.format("Position: %.0f, %.0f, %.0f", p.X, p.Y, p.Z))
+        else
+            setLine("position", "Position: no character")
+        end
+        local energy = LocalPlayer.Character and numberValue(LocalPlayer.Character, "Energy")
+        if hum then
+            setLine("vitals", string.format("HP %.0f/%.0f    Energy: %s", hum.Health, hum.MaxHealth, energy and string.format("%.0f", energy) or "?"))
+        else
+            setLine("vitals", "HP: no character")
+        end
+        local up = os.clock() - X.startClock
+        setLine("uptime", string.format("Hub running: %dm %02ds", math.floor(up / 60), math.floor(up % 60)))
+        setLine("place", string.format("Place %s v%s | Job %s", tostring(game.PlaceId), tostring(game.PlaceVersion), string.sub(game.JobId, 1, 8)))
+        local count, nearest = 0, nil
+        for _, pl in ipairs(Players:GetPlayers()) do
+            local r = pl ~= LocalPlayer and pl.Character and pl.Character:FindFirstChild("HumanoidRootPart")
+            if r and hrp then
+                local d = (r.Position - hrp.Position).Magnitude
+                if d <= 300 then count = count + 1 end
+                if not nearest or d < nearest then nearest = d end
+            end
+        end
+        setLine("nearby", string.format("Players within 300 st: %d | nearest: %s", count, nearest and string.format("%.0f st", nearest) or "none"))
+        local function signed(n) return (n >= 0 and "+" or "") .. string.format("%.0f", n) end
+        local beli = numberValue(data, "Beli")
+        X.startLevel = X.startLevel or level
+        X.startBeli = X.startBeli or beli
+        setLine("gains", "This session: level " .. ((level and X.startLevel) and signed(level - X.startLevel) or "?") .. ", beli " .. ((beli and X.startBeli) and signed(beli - X.startBeli) or "?"))
+        setLine("tools", string.format("Tools: %d melee, %d sword, %d gun, %d fruit",
+            #toolsOfType("Melee"), #toolsOfType("Sword"), #toolsOfType("Gun"), #toolsOfType("Devil Fruit")))
+        local ct = Lighting.ClockTime
+        setLine("clock", string.format("World time: %02d:%02d", math.floor(ct) % 24, math.floor((ct % 1) * 60)))
+        local okm, mem = pcall(function() return game:GetService("Stats"):GetTotalMemoryUsageMb() end)
+        setLine("perf", string.format("FPS %.0f | Memory %s", X.fps, okm and type(mem) == "number" and string.format("%.0f MB", mem) or "?"))
+    end
+    infoTab.Button("Copy info", function()
+        local parts = {}
+        for _, key in ipairs(order) do parts[#parts + 1] = texts[key] or "" end
+        if copyText(table.concat(parts, "\n")) then notify("Info", "Copied.", "ok") else notify("Info", "No clipboard API.", "err") end
+    end)
+    X.infoUpdate()
+end
+
+-- Farm tab
+local farmTab = win.Tab("Farm")
+farmTab.Section("Target")
+local mobDD = farmTab.Dropdown("Mob", listEnemyNames(), nil, function(v) State.mob = v end, listEnemyNames)
+farmTab.Dropdown("Weapon", WeaponTypes, State.weaponType, function(v) State.weaponType = v end)
+farmTab.Dropdown("Attack method", { "All", "Both", "Tool:Activate", "VirtualUser click", "VirtualInput click" }, "All", function(v) State.attackMethod = v end)
+farmTab.Section("Auto farm")
+local farmMobToggle = farmTab.Toggle("Auto farm selected mob", false, function(v)
+    State.farmMob = v
+    refreshFarmLoop()
+end, "Bosses work if they spawn in workspace.Enemies")
+local levelToggle
+levelToggle = farmTab.Toggle("Auto farm by level", false, function(v)
+    if v then
+        if QuestDB.count() == 0 then
+            notify("Auto farm by level", "No quest data: the game's Quests module was not readable and Config.Quests is empty. See Misc > Resolver status.", "err")
+            levelToggle.Set(false, true)
+            return
+        end
+        if not Res.CommF() then
+            notify("Auto farm by level", "CommF_ remote not found; cannot start quests.", "err")
+            levelToggle.Set(false, true)
+            return
+        end
+    end
+    State.levelFarm = v
+    refreshFarmLoop()
+end, "Quests come from the game module + Config.Quests")
+local farmAnyToggle = farmTab.Toggle("Auto farm nearest (any mob)", false, function(v)
+    State.farmAny = v
+    refreshFarmLoop()
+end, "Ignores the mob selection; walks to spawns if none is alive")
+farmTab.Section("Settings")
+farmTab.Slider("Height above mob", 2, 30, State.height, function(v) State.height = v end, 1, " st")
+farmTab.Slider("Travel speed (uncalibrated)", 50, 400, State.speed, function(v) State.speed = v end, 10, " st/s")
+farmTab.Slider("Attack interval (uncalibrated)", 0.01, 1, State.attackInterval, function(v) State.attackInterval = v end, 0.01, " s")
+farmTab.Toggle("Auto equip weapon", true, function(v) State.autoEquip = v end)
+farmTab.Toggle("Auto Haki", false, function(v)
+    State.autoHaki = v
+    Farm.hakiTries = 0
+end, "Uses recalled command, unverified")
+farmTab.Toggle("Bring mobs", false, function(v)
+    State.bring = v
+    if v and Cap.hiddenprop then
+        pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
+    elseif v then
+        notify("Bring mobs", "sethiddenproperty missing; mobs may not move for the server.", "err")
+    end
+end, "Needs network ownership of mobs")
+
+do
+    local bossToggle = farmTab.Toggle("Auto farm strongest enemy (bosses)", false, function(v)
+        State.farmBoss = v
+        refreshFarmLoop()
+    end, "Targets the highest max-HP enemy alive")
+    Farm.syncToggles = function()
+        farmMobToggle.Set(false, true)
+        farmAnyToggle.Set(false, true)
+        levelToggle.Set(false, true)
+        bossToggle.Set(false, true)
+    end
+    farmTab.Section("Targeting")
+    farmTab.Dropdown("Target priority", { "Nearest", "Lowest HP", "Highest HP" }, State.targetPriority, function(v) State.targetPriority = v end)
+    farmTab.Dropdown("Hover position", { "Above", "Behind", "Below" }, State.hoverMode, function(v) State.hoverMode = v end)
+    farmTab.Slider("Ignore targets farther than (0 = off)", 0, 2000, State.maxTargetDist, function(v) State.maxTargetDist = v end, 50, " st")
+    farmTab.Section("Weapons and skills")
+    farmTab.Toggle("Rotate weapon types", false, function(v) State.weaponRotate = v end, "Cycles the types you own")
+    farmTab.Slider("Rotate every", 5, 120, State.rotateEvery, function(v) State.rotateEvery = v end, 1, " s")
+    for _, k in ipairs({ "Z", "X", "C", "V", "F" }) do
+        farmTab.Toggle("Auto skill " .. k, false, function(v)
+            State["skill" .. k] = v
+            X.refreshSkillLoop()
+        end)
+    end
+    farmTab.Slider("Skill cycle interval", 0.5, 10, State.skillEvery, function(v) State.skillEvery = v end, 0.1, " s")
+    farmTab.Slider("Key hold time", 0.05, 1, State.skillHold, function(v) State.skillHold = v end, 0.05, " s")
+    farmTab.Section("Kill aura")
+    farmTab.Toggle("Kill aura", false, function(v)
+        State.aura = v
+        if v then
+            startLoop("aura", 0.02, auraTick)
+            if State.auraPull and Cap.hiddenprop then
+                pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
+            end
+        else
+            if not farmActive() then stopLoop("aura") end
+            Aura.hasTarget = false
+        end
+    end, "Always on while auto farm runs; this switch keeps it on by itself")
+    farmTab.Slider("Aura range (uncalibrated)", 10, 150, State.auraRange, function(v) State.auraRange = v end, 5, " st")
+    farmTab.Toggle("Face nearest enemy (when standing still)", true, function(v) State.auraFace = v end)
+    farmTab.Toggle("Pull enemies in front of me", false, function(v)
+        State.auraPull = v
+        if v and State.aura and Cap.hiddenprop then
+            pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
+        elseif v and not Cap.hiddenprop then
+            notify("Kill aura", "sethiddenproperty missing; pulled mobs may not move for the server.", "err")
+        end
+    end, "Needs network ownership of mobs")
+    farmTab.Slider("Pull distance", 3, 20, State.auraPullDist, function(v) State.auraPullDist = v end, 1, " st")
+    farmTab.Section("Safety")
+    farmTab.Slider("Retreat below HP % (0 = off)", 0, 80, State.safeHP, function(v) State.safeHP = v end, 5, "%")
+    farmTab.Slider("Pause if a player is within (0 = off)", 0, 300, State.pauseNearPlayers, function(v) State.pauseNearPlayers = v end, 10, " st")
+    farmTab.Slider("Auto stop after (0 = off)", 0, 240, State.farmTimer, function(v) State.farmTimer = v end, 5, " min")
+    farmTab.Section("Fast attack")
+    farmTab.Toggle("Fast attack", true, function(v) X.enableFast(v) end, "Controller, replay or burst, whichever damages the target")
+    X.enableFast(true)
+    farmTab.Dropdown("Fast attack mode", { "Auto", "Controller", "Replay", "Burst" }, State.fastMode, function(v) State.fastMode = v end)
+    farmTab.Slider("Burst clicks per tick", 1, 6, State.fastBurst, function(v) State.fastBurst = v end, 1, "x")
+    farmTab.Slider("Controller hitbox", 20, 120, State.fastHitbox, function(v) State.fastHitbox = v end, 5, " st")
+    farmTab.Slider("Fast attack interval", 0.005, 0.2, State.fastInterval, function(v) State.fastInterval = v end, 0.005, " s")
+    farmTab.Slider("Attacks per frame", 1, 15, State.fastPerFrame, function(v) State.fastPerFrame = v end, 1, "x")
+    UI.fastLbl = farmTab.Label("Fast attack: idle")
+    farmTab.Button("Test fast attack on nearest enemy", function()
+        local m = findNearestEnemy(nil)
+        if not m then notify("Fast attack", "No enemy is alive in workspace.Enemies.", "err") return end
+        for _ = 1, 10 do X.attackStep(m) end
+        notify("Fast attack", "Ten fast steps sent via " .. X.fast.method .. ".")
+    end)
+    farmTab.Button("Forget learned attack calls", function()
+        X.fast.hit, X.fast.pre, X.fast.recentPre, X.fast.failed = nil, nil, nil, {}
+        notify("Fast attack", "Cleared. It will learn again from your next normal attacks.", "ok")
+    end)
+    farmTab.Section("Attacking")
+    farmTab.Toggle("Auto attack while farming", true, function(v) State.farmAutoAttack = v end, "Swings whenever a target is close")
+    UI.attackLbl = farmTab.Label("No attack sent yet")
+    farmTab.Button("Test attack now", function()
+        attackOnce()
+        notify("Attack test", "Sent with " .. tostring(State.lastAttackTool) .. " via '" .. State.attackMethod .. "'. Did your character swing?")
+    end)
+    farmTab.Section("Session")
+    UI.farmStatLbl = farmTab.Label("Farm idle")
+    farmTab.Button("Reset session stats", function()
+        Farm.kills = 0
+        Farm.startedAt = os.clock()
+    end)
+end
+
+do
+    farmTab.Section("More farm controls")
+    farmTab.TextBox("Ignore mobs named", "Bandit, Monkey", function(text)
+        State.ignoreMobs = {}
+        for name in string.gmatch(text, "[^,]+") do
+            local n = string.lower((string.gsub(name, "^%s*(.-)%s*$", "%1")))
+            if n ~= "" then State.ignoreMobs[n] = true end
+        end
+    end)
+    farmTab.Slider("Stop at level (0 = off)", 0, 3000, State.stopLevel, function(v) State.stopLevel = v end, 10)
+    farmTab.Slider("Stop after kills (0 = off)", 0, 5000, State.stopKills, function(v) State.stopKills = v end, 10)
+    farmTab.Slider("Bring radius", 50, 600, State.bringRadius, function(v) State.bringRadius = v end, 10, " st")
+    farmTab.Button("Teleport to nearest enemy", function()
+        local m = findNearestEnemy(nil)
+        if not m then notify("Farm", "No enemy is alive in workspace.Enemies.", "err") return end
+        travelTo(hoverCF(m.HumanoidRootPart))
+    end)
+end
+
+do
+    farmTab.Section("Targeting extras")
+    farmTab.Button("Skip the current target for 20 seconds", function()
+        if Farm.target then
+            Farm.blacklist[Farm.target] = os.clock() + 20
+            Farm.target = nil
+        end
+    end)
+    farmTab.Slider("Skip mobs above this max HP (0 = off)", 0, 5000000, State.maxMobHP, function(v) State.maxMobHP = v end, 1000)
+    farmTab.TextBox("Mob queue (exact names)", "Bandit, Monkey", function(text)
+        State.queue = {}
+        for name in string.gmatch(text, "[^,]+") do
+            local n = string.gsub(name, "^%s*(.-)%s*$", "%1")
+            if n ~= "" then State.queue[#State.queue + 1] = n end
+        end
+        X.queueIdx, X.queueBase = 1, Farm.kills
+    end)
+    farmTab.Slider("Kills per queued mob", 1, 200, State.queueKills, function(v) State.queueKills = v end, 1)
+    UI.farmTargetLbl = farmTab.Label("Target: none")
+    farmTab.Toggle("F6 toggles farm nearest (PC)", false, function(v) State.farmHotkey = v end, Platform.mobile and "PC only" or "Press F6 in game")
+    maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or not State.farmHotkey or Platform.mobile then return end
+        if input.KeyCode == Enum.KeyCode.F6 then
+            local e = X.regFind("Farm/Auto farm nearest (any mob)")
+            if e then e.obj.Set(not e.obj.Get()) end
+        end
+    end))
+end
+
+
+-- Farm expansion: 15 working inspection and session controls
+-- These controls use the script's existing enemy, inventory, movement and logging helpers.
+do
+    farmTab.Section("Farm utilities (15 new tools)")
+
+    farmTab.Button("1. Scan live enemies", function()
+        local folder = Res.Enemies()
+        local alive, total = 0, folder and #folder:GetChildren() or 0
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if enemyOk(m) then alive = alive + 1 end
+            end
+        end
+        notify("Enemy scan", string.format("%d alive / %d models in Workspace.Enemies", alive, total), "ok")
+    end)
+
+    farmTab.Button("2. Copy enemy name list", function()
+        local names = listEnemyNames()
+        local value = #names > 0 and table.concat(names, "\n") or "No enemy names found"
+        if copyText(value) then notify("Enemy scan", "Copied " .. #names .. " unique name(s).", "ok")
+        else notify("Enemy scan", value, "info") end
+    end)
+
+    farmTab.Button("3. Log live enemy health", function()
+        local folder = Res.Enemies()
+        local count = 0
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if enemyOk(m) then
+                    local h = m:FindFirstChildOfClass("Humanoid")
+                    Log.add("farm-scan", string.format("%s | HP %.0f/%.0f", m.Name, h.Health, h.MaxHealth))
+                    count = count + 1
+                end
+            end
+        end
+        notify("Enemy scan", count .. " enemy record(s) added to Console.", "ok")
+    end)
+
+    farmTab.Button("4. Copy nearest enemy name", function()
+        local m = findNearestEnemy(nil)
+        if not m then notify("Farm", "No valid enemy is nearby.", "err") return end
+        if copyText(m.Name) then notify("Farm", "Copied " .. m.Name, "ok") else notify("Farm", m.Name) end
+    end)
+
+    farmTab.Button("5. Copy nearest enemy coordinates", function()
+        local m = findNearestEnemy(nil)
+        local root = m and m:FindFirstChild("HumanoidRootPart")
+        if not root then notify("Farm", "No valid enemy is nearby.", "err") return end
+        local p = root.Position
+        local value = string.format("%s: %.1f, %.1f, %.1f", m.Name, p.X, p.Y, p.Z)
+        if copyText(value) then notify("Farm", "Enemy coordinates copied.", "ok") else notify("Farm", value) end
+    end)
+
+    farmTab.Button("6. Log nearest enemy distance", function()
+        local m, hrp = findNearestEnemy(nil), getHRP()
+        local root = m and m:FindFirstChild("HumanoidRootPart")
+        if not (root and hrp) then notify("Farm", "Could not measure a nearest enemy.", "err") return end
+        local d = (root.Position - hrp.Position).Magnitude
+        Log.add("farm-scan", string.format("Nearest: %s | %.1f studs", m.Name, d))
+        notify("Farm", string.format("%s is %.1f studs away.", m.Name, d), "ok")
+    end)
+
+    farmTab.Button("7. Skip nearest enemy for 20 seconds", function()
+        local m = findNearestEnemy(nil)
+        if not m then notify("Farm", "No valid enemy to skip.", "err") return end
+        Farm.blacklist[m] = os.clock() + 20
+        if Farm.target == m then Farm.target = nil end
+        notify("Farm", "Temporarily skipped " .. m.Name, "ok")
+    end)
+
+    farmTab.Button("8. Clear skipped enemy list", function()
+        Farm.blacklist = setmetatable({}, { __mode = "k" })
+        Farm.skip = {}
+        notify("Farm", "Skipped enemy list cleared.", "ok")
+    end)
+
+    farmTab.Button("9. Clear current farm target", function()
+        Farm.target = nil
+        notify("Farm", "Current target reference cleared.", "ok")
+    end)
+
+    farmTab.Button("10. Stop current movement goal", function()
+        clearGoal()
+        notify("Farm", "Active movement goal cleared.", "ok")
+    end)
+
+    farmTab.Button("11. Disable all farm modes", function()
+        if Farm.syncToggles then Farm.syncToggles() end
+        State.farmMob, State.farmAny, State.levelFarm, State.farmBoss = false, false, false, false
+        refreshFarmLoop()
+        notify("Farm", "Selected-mob, nearest, level and boss farm modes disabled.", "ok")
+    end)
+
+    farmTab.Button("12. Copy farm session summary", function()
+        local elapsed = Farm.startedAt and math.max(0, os.clock() - Farm.startedAt) or 0
+        local value = string.format("Kills: %d\nElapsed: %.0f seconds\nTarget: %s", Farm.kills or 0, elapsed, Farm.target and Farm.target.Name or "none")
+        if copyText(value) then notify("Farm", "Session summary copied.", "ok") else notify("Farm", value) end
+    end)
+
+    farmTab.Button("13. Log owned weapon inventory", function()
+        local rows = {}
+        local function scan(container)
+            if not container then return end
+            for _, tool in ipairs(container:GetChildren()) do
+                if tool:IsA("Tool") then
+                    local tip = tool.ToolTip ~= "" and tool.ToolTip or "(none)"
+                    rows[#rows + 1] = tool.Name .. " | " .. tip
+                end
+            end
+        end
+        scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+        scan(LocalPlayer.Character)
+        table.sort(rows)
+        for _, line in ipairs(rows) do Log.add("farm-tools", line) end
+        notify("Farm", #rows .. " tool(s) logged to Console.", "ok")
+    end)
+
+    farmTab.Button("14. Equip selected weapon type", function()
+        local available = toolsOfType(State.weaponType)
+        local hum = getHum()
+        if not (hum and available[1]) then
+            notify("Farm", "No " .. tostring(State.weaponType) .. " tool is available.", "err")
+            return
+        end
+        local ok = pcall(function() hum:EquipTool(available[1]) end)
+        notify("Farm", ok and ("Equipped " .. available[1].Name) or "Could not equip that tool.", ok and "ok" or "err")
+    end)
+
+    farmTab.Button("15. Reset farm session counter", function()
+        Farm.kills = 0
+        Farm.startedAt = os.clock()
+        notify("Farm", "Kill counter and session timer reset.", "ok")
+    end)
+end
+
+-- Fruits tab
+local fruitTab = win.Tab("Fruits")
+fruitTab.Section("Fruit finder")
+fruitTab.Toggle("Auto collect nearest", false, function(v)
+    State.fruitCollect = v
+    if not v then clearGoal("fruit") end
+    refreshFruitLoop()
+end, "Moves to the fruit and touches it")
+fruitTab.Button("Teleport to nearest fruit", function()
+    local f = nearestFruit(scanFruits())
+    if not f then notify("Fruits", "No fruit matched Config.FruitPattern.", "err") return end
+    goToFruit(f)
+end)
+fruitTab.Button("Log fruit candidates", function()
+    local list = scanFruits()
+    Log.add("fruit", #list .. " matching object(s) under Workspace")
+    for _, f in ipairs(list) do Log.add("fruit", f.inst.ClassName .. " " .. f.inst.Name) end
+    notify("Fruits", #list .. " match(es), details in Console.")
+end)
+
+do
+    fruitTab.Section("Tools")
+    UI.fruitCountLbl = fruitTab.Label("Fruits in server: ?")
+    local fruitDD = fruitTab.Dropdown("Fruit", X.fruitOptions(), nil, function() end, X.fruitOptions)
+    fruitTab.Button("Teleport to selected fruit", function()
+        local f = X.fruitMap[fruitDD.Get()]
+        if not f or not f.inst.Parent then notify("Fruits", "Pick a fruit (refresh with R).", "err") return end
+        goToFruit(f)
+    end)
+    fruitTab.Button("Log my fruits (backpack)", X.logMyFruits)
+    UI.sniperToggle = fruitTab.Toggle("Fruit sniper (server hop until one spawns)", false, function(v)
+        State.fruitSniper = v
+        X.sniper.emptySince = nil
+        if v then startLoop("sniper", 1, X.sniperTick) else stopLoop("sniper") end
+    end, "Pair with Misc > Re-execute after teleport")
+    fruitTab.Slider("Sniper waits before hopping", 3, 60, State.sniperDelay, function(v) State.sniperDelay = v end, 1, " s")
+    fruitTab.Toggle("Auto buy random fruit", false, function(v)
+        State.autoBuyFruit = v
+        X.refreshBuyLoop()
+    end, "Recalled command, spends in-game currency")
+    fruitTab.Slider("Buy every", 10, 600, State.buyEvery, function(v)
+        State.buyEvery = v
+        if State.autoBuyFruit then X.refreshBuyLoop() end
+    end, 10, " s")
+end
+
+do
+    fruitTab.Section("More fruit tools")
+    fruitTab.Button("Equip my fruit", function()
+        local list = toolsOfType("Devil Fruit")
+        local hum = getHum()
+        if not (hum and list[1]) then notify("Fruits", "No tool with ToolTip 'Blox Fruit' found.", "err") return end
+        hum:EquipTool(list[1])
+    end)
+    fruitTab.TextBox("Fruit name contains", Config.FruitPattern, function(text)
+        if text ~= "" then
+            Config.FruitPattern = text
+            notify("Fruits", "Matching names containing '" .. text .. "'.", "ok")
+        end
+    end)
+    fruitTab.Slider("Auto collect max distance", 100, 10000, State.collectMax, function(v) State.collectMax = v end, 100, " st")
+    fruitTab.Toggle("Sound when a fruit spawns", false, function(v) State.fruitSound = v end, "Plays with the spawn notifier (ESP tab)")
+    fruitTab.Button("Copy nearest fruit position", function()
+        local f = nearestFruit(scanFruits())
+        if not f then notify("Fruits", "No fruit matched the name filter.", "err") return end
+        local p = f.part.Position
+        local text = string.format("Vector3.new(%.1f, %.1f, %.1f)", p.X, p.Y, p.Z)
+        if copyText(text) then notify("Fruits", "Copied " .. text, "ok") else notify("Fruits", text) end
+    end)
+end
+
+do
+    fruitTab.Section("Fruit extras")
+    fruitTab.Slider("Skip fruits with a player within (0 = off)", 0, 300, State.fruitAvoidPlayers, function(v) State.fruitAvoidPlayers = v end, 10, " st")
+    fruitTab.Button("Print fruits seen this session", function()
+        for _, line in ipairs(X.fruitHistory) do Log.add("fruit", line) end
+        notify("Fruits", #X.fruitHistory .. " fruit(s) seen, details in Console.")
+    end)
+    fruitTab.Button("Copy fruits seen this session", function()
+        if #X.fruitHistory == 0 then notify("Fruits", "None seen yet.", "err") return end
+        if copyText(table.concat(X.fruitHistory, "\n")) then notify("Fruits", "Copied.", "ok") else notify("Fruits", "No clipboard API.", "err") end
+    end)
+    fruitTab.TextBox("Discord webhook URL", "https://...", function(text) State.fruitWebhookUrl = text end)
+    fruitTab.Toggle("Send fruit spawn alerts to that webhook", false, function(v)
+        State.fruitWebhookOn = v
+        if v and not Cap.http then notify("Webhook", "No HTTP request function in this executor.", "err") end
+        if v and (State.fruitWebhookUrl == "" or string.sub(State.fruitWebhookUrl, 1, 8) ~= "https://") then notify("Webhook", "Paste an https:// webhook URL first.", "err") end
+    end, "Alerts need the fruit loop running (turn on ESP or the notifier)")
+end
+
+-- Player tab
+local playerTab = win.Tab("Player")
+playerTab.Section("Movement")
+playerTab.Toggle("Walk speed", false, function(v)
+    State.wsOn = v
+    local hum = getHum()
+    if v then
+        if hum then Orig.ws = hum.WalkSpeed end
+    elseif hum and Orig.ws then
+        hum.WalkSpeed = Orig.ws
+    end
+end)
+playerTab.Slider("Walk speed value", 16, 200, State.ws, function(v) State.ws = v end, 1)
+playerTab.Toggle("Jump power", false, function(v)
+    State.jpOn = v
+    local hum = getHum()
+    if v then
+        if hum then Orig.jp = hum.JumpPower end
+    elseif hum and Orig.jp then
+        hum.JumpPower = Orig.jp
+    end
+end)
+playerTab.Slider("Jump power value", 50, 250, State.jp, function(v) State.jp = v end, 1)
+playerTab.Toggle("Infinite jump", false, function(v) State.infJump = v end)
+playerTab.Toggle("Noclip", false, function(v) State.noclip = v end)
+playerTab.Toggle("Fly", false, function(v)
+    State.fly = v
+    if not v then stopFly() end
+end, Platform.mobile and "Flies where the camera looks" or "Camera-directed; Space/Shift = up/down")
+playerTab.Slider("Fly speed", 20, 250, State.flySpeed, function(v) State.flySpeed = v end, 5)
+playerTab.Section("Visuals")
+playerTab.Toggle("Fullbright", false, function(v)
+    State.fullbright = v
+    setFullbright(v)
+end)
+playerTab.Toggle("Custom FOV", false, function(v)
+    State.fovOn = v
+    local cam = Workspace.CurrentCamera
+    if v then
+        if cam then Orig.fov = cam.FieldOfView end
+    elseif cam and Orig.fov then
+        cam.FieldOfView = Orig.fov
+    end
+end)
+playerTab.Slider("FOV value", 40, 120, State.fov, function(v) State.fov = v end, 1)
+
+do
+    playerTab.Section("More movement and camera")
+    playerTab.Toggle("Custom gravity", false, function(v)
+        State.gravityOn = v
+        X.applyGravity()
+    end)
+    playerTab.Slider("Gravity value", 20, 400, State.gravityValue, function(v)
+        State.gravityValue = v
+        if State.gravityOn then X.applyGravity() end
+    end, 5)
+    playerTab.Toggle("Auto jump", false, function(v)
+        State.autoJump = v
+        if v then startLoop("autojump", 0.4, X.autoJumpTick) else stopLoop("autojump") end
+    end)
+    playerTab.Toggle("Anti-void", false, function(v)
+        State.antiVoid = v
+        if v then startLoop("antivoid", 0.25, X.antiVoidTick) else stopLoop("antivoid") end
+    end, "Teleports back if you fall far below solid ground")
+    local clickToggle
+    clickToggle = playerTab.Toggle("Ctrl+click teleport", false, function(v)
+        if v and Platform.mobile then
+            notify("Click teleport", "PC only (hold Ctrl and click).", "err")
+            clickToggle.Set(false, true)
+            return
+        end
+        State.clickTP = v
+    end, Platform.mobile and "PC only" or "Hold Ctrl and left click")
+    playerTab.Toggle("Unlimited camera zoom", false, function(v)
+        State.zoomUnlimited = v
+        X.setZoom(v)
+    end)
+    playerTab.Toggle("Custom time of day", false, function(v)
+        State.clockOn = v
+        X.refreshClock()
+    end)
+    playerTab.Slider("Time of day (hours)", 0, 24, State.clockTime, function(v) State.clockTime = v end, 0.5)
+    playerTab.Toggle("Remove fog", false, function(v)
+        State.noFog = v
+        X.setNoFog(v)
+    end)
+    playerTab.Button("Respawn (reset character)", function()
+        local h = getHum()
+        if h then h.Health = 0 end
+    end)
+end
+
+do
+    playerTab.Section("Body and state")
+    playerTab.Toggle("Spin", false, function(v) State.spin = v end, "Rotates your character")
+    playerTab.Slider("Spin speed", 45, 1440, State.spinSpeed, function(v) State.spinSpeed = v end, 15, " deg/s")
+    playerTab.Toggle("Anti-ragdoll", false, function(v)
+        State.antiRagdoll = v
+        if v then startLoop("antiragdoll", 0.1, X.antiRagdollTick) else stopLoop("antiragdoll") end
+    end, "Stands you back up after knockdowns")
+    playerTab.Toggle("Custom hip height", false, function(v)
+        State.hipOn = v
+        X.setHip(v)
+    end)
+    playerTab.Slider("Hip height value", 0, 20, State.hipHeight, function(v) State.hipHeight = v end, 0.5)
+    playerTab.Toggle("Freeze character", false, function(v)
+        State.freeze = v
+        local hrp = getHRP()
+        if hrp then hrp.Anchored = v end
+    end, "Anchors you in place")
+    playerTab.Button("Sit / stand", function()
+        local h = getHum()
+        if h then h.Sit = not h.Sit end
+    end)
+end
+
+do
+    playerTab.Section("Mobile and tools")
+    local function makeFlyButton(text, y, flag)
+        local b = new("TextButton", {
+            Parent = win.gui, BackgroundColor3 = Theme.Accent, BackgroundTransparency = 0.2, AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -14, y, 0), Size = UDim2.fromOffset(64, 48), Text = text, Font = Enum.Font.GothamBold,
+            TextSize = 16, TextColor3 = Color3.new(1, 1, 1), AutoButtonColor = false, Visible = false,
+        })
+        corner(b, 10)
+        maid:Give(b.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then X[flag] = true end
+        end))
+        maid:Give(b.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then X[flag] = false end
+        end))
+        return b
+    end
+    UI.flyUp = makeFlyButton("UP", 0.40, "flyUp")
+    UI.flyDown = makeFlyButton("DOWN", 0.60, "flyDown")
+    playerTab.Label("UP / DOWN buttons appear on screen while Fly is on (mobile).")
+    playerTab.Button("Reset camera", function()
+        local cam, hum = Workspace.CurrentCamera, getHum()
+        if cam and hum then
+            cam.CameraSubject = hum
+            cam.CameraType = Enum.CameraType.Custom
+        end
+    end)
+    playerTab.Button("Unequip held tool", function()
+        local h = getHum()
+        if h then h:UnequipTools() end
+    end)
+    playerTab.Dropdown("Walk speed preset", { "Normal (16)", "Fast (50)", "Very fast (100)", "Max (200)" }, nil, function(v)
+        local speeds = { ["Normal (16)"] = 16, ["Fast (50)"] = 50, ["Very fast (100)"] = 100, ["Max (200)"] = 200 }
+        local sl, tg = X.regFind("Player/Walk speed value"), X.regFind("Player/Walk speed")
+        if sl and speeds[v] then sl.obj.Set(speeds[v]) end
+        if tg then tg.obj.Set(speeds[v] ~= 16) end
+    end)
+end
+
+-- Teleport tab
+local tpTab = win.Tab("Teleport")
+tpTab.Section("Players")
+local playerDD = tpTab.Dropdown("Player", playerNames(), nil, function() end, playerNames)
+tpTab.Button("Teleport to player", function()
+    local name = playerDD.Get()
+    local p = name and Players:FindFirstChild(name)
+    local hrp = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then notify("Teleport", "Pick a player that is spawned in.", "err") return end
+    teleportTo(hrp.CFrame * CFrame.new(0, 0, 4))
+end)
+tpTab.Toggle("Smooth travel (stepped, uses travel speed)", true, function(v) State.smooth = v end)
+tpTab.Section("My spots")
+local spotDD
+spotDD = tpTab.Dropdown("Spot", spotNames(), nil, function() end)
+tpTab.Button("Save current position as spot", function()
+    local hrp = getHRP()
+    if not hrp then notify("Spots", "No character.", "err") return end
+    X.addSpot("Spot", hrp.Position)
+end)
+tpTab.Button("Go to selected spot", function()
+    local s = spotDD.Get() and findSpot(spotDD.Get())
+    if not s then notify("Spots", "Select a spot first.", "err") return end
+    teleportTo(CFrame.new(s.pos))
+end)
+tpTab.Button("Delete selected spot", function()
+    local name = spotDD.Get()
+    local s, idx = findSpot(name)
+    if not s then notify("Spots", "Select a spot first.", "err") return end
+    table.remove(Spots.list, idx)
+    saveSpots()
+    spotDD.SetOptions(spotNames())
+    spotDD.Set(nil, true)
+end)
+tpTab.Section("Server")
+local placeLbl = tpTab.Label("")
+placeLbl.Set((Config.Places[game.PlaceId] or "Unknown place") .. "  |  PlaceId " .. tostring(game.PlaceId))
+tpTab.Button("Server hop", function() task.spawn(serverHop) end)
+tpTab.Button("Rejoin this server", rejoin)
+tpTab.Button("Copy JobId", function()
+    if copyText(game.JobId) then notify("JobId", "Copied.", "ok") else notify("JobId", game.JobId) end
+end)
+
+do
+    tpTab.Section("Coordinates and spots")
+    local coordTB = tpTab.TextBox("Go to x, y, z", "100, 50, -200", function() end)
+    tpTab.Button("Teleport to typed coordinates", function()
+        local x, y, z = string.match(coordTB.Get(), "^%s*(-?[%d%.]+)%s*[, ]%s*(-?[%d%.]+)%s*[, ]%s*(-?[%d%.]+)%s*$")
+        x, y, z = tonumber(x), tonumber(y), tonumber(z)
+        if not (x and y and z and isFiniteNum(x) and isFiniteNum(y) and isFiniteNum(z)) then
+            notify("Teleport", "Type three numbers like 100, 50, -200.", "err")
+            return
+        end
+        teleportTo(CFrame.new(x, y, z))
+    end)
+    local nameTB = tpTab.TextBox("Spot name", "My spot", function() end)
+    tpTab.Button("Save position with that name", function()
+        local hrp = getHRP()
+        if not hrp then notify("Spots", "No character.", "err") return end
+        X.addSpot(nameTB.Get(), hrp.Position)
+    end)
+    tpTab.Button("Rename selected spot to that name", function()
+        local sp = spotDD.Get() and findSpot(spotDD.Get())
+        local new_name = string.sub(nameTB.Get(), 1, 40)
+        if not sp then notify("Spots", "Select a spot first.", "err") return end
+        if new_name == "" or findSpot(new_name) then notify("Spots", "Type a name that is not used yet.", "err") return end
+        sp.name = new_name
+        saveSpots()
+        Spots.onChange(new_name)
+    end)
+    tpTab.Button("Copy all spots (JSON)", function()
+        if copyText(X.spotsJson()) then notify("Spots", "Copied.", "ok") else notify("Spots", "No clipboard API.", "err") end
+    end)
+    tpTab.Button("Delete all spots", function()
+        Spots.list = {}
+        saveSpots()
+        Spots.onChange(nil)
+        spotDD.Set(nil, true)
+    end)
+    tpTab.Section("Quick moves")
+    tpTab.Button("Up 50 studs", function()
+        local hrp = getHRP()
+        if hrp then teleportTo(hrp.CFrame + Vector3.new(0, 50, 0)) end
+    end)
+    tpTab.Button("Down 50 studs", function()
+        local hrp = getHRP()
+        if hrp then teleportTo(hrp.CFrame - Vector3.new(0, 50, 0)) end
+    end)
+    tpTab.Button("Forward 100 studs", function()
+        local hrp = getHRP()
+        if hrp then teleportTo(hrp.CFrame * CFrame.new(0, 0, -100)) end
+    end)
+    tpTab.Button("Undo last teleport", function()
+        if not State.lastPos then notify("Teleport", "Nothing to undo.", "err") return end
+        local back = State.lastPos
+        teleportTo(back)
+    end)
+    tpTab.Section("Players")
+    tpTab.Button("Teleport to nearest player", function()
+        local hrp = getHRP()
+        if not hrp then return end
+        local best, bestD
+        for _, p in ipairs(Players:GetPlayers()) do
+            local r = p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            if r then
+                local d = (r.Position - hrp.Position).Magnitude
+                if not bestD or d < bestD then best, bestD = r, d end
+            end
+        end
+        if not best then notify("Teleport", "No other player is spawned in.", "err") return end
+        teleportTo(best.CFrame * CFrame.new(0, 0, 4))
+    end)
+    tpTab.Toggle("Follow selected player", false, function(v)
+        State.followName = playerDD.Get()
+        if v and not State.followName then notify("Follow", "Pick a player first.", "err") end
+        X.setFollow(v)
+    end, "Hovers behind them; not while auto farm runs")
+    tpTab.Toggle("Spectate selected player", false, function(v)
+        State.followName = playerDD.Get()
+        if v and not State.followName then notify("Spectate", "Pick a player first.", "err") end
+        X.setSpectate(v)
+    end)
+end
+
+do
+    tpTab.Section("More teleports")
+    tpTab.Button("Teleport to a random player", function()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            local r = p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            if r then list[#list + 1] = r end
+        end
+        if #list == 0 then notify("Teleport", "No other player is spawned in.", "err") return end
+        teleportTo(list[math.random(1, #list)].CFrame * CFrame.new(0, 0, 4))
+    end)
+    tpTab.Toggle("Save a spot where I die", false, function(v)
+        State.deathSpot = v
+        if v then startLoop("deathspot", 0.3, X.deathTick) else stopLoop("deathspot") end
+    end, "Creates a Death spot; use Go to selected spot")
+    tpTab.Button("Go to the last saved spot", function()
+        local sp = Spots.list[#Spots.list]
+        if not sp then notify("Spots", "No spots saved yet.", "err") return end
+        teleportTo(CFrame.new(sp.pos))
+    end)
+    tpTab.Button("Go to the next spot in the list", function()
+        if #Spots.list == 0 then notify("Spots", "No spots saved yet.", "err") return end
+        X.spotIdx = (X.spotIdx or 0) % #Spots.list + 1
+        local sp = Spots.list[X.spotIdx]
+        spotDD.Set(sp.name, true)
+        teleportTo(CFrame.new(sp.pos))
+    end)
+    UI.spotDistLbl = tpTab.Label("Distance to selected spot: -")
+end
+
+do
+    tpTab.Section("Spot tools")
+    tpTab.TextBox("Find spot", "part of a name", function(text)
+        local pat = string.lower(text)
+        if pat == "" then return end
+        for _, sp in ipairs(Spots.list) do
+            if string.find(string.lower(sp.name), pat, 1, true) then
+                spotDD.Set(sp.name, true)
+                notify("Spots", "Selected " .. sp.name)
+                return
+            end
+        end
+        notify("Spots", "No spot name contains '" .. text .. "'.", "err")
+    end)
+    function X.leashTick()
+        if farmActive() or State.goal then return end
+        local sp = spotDD.Get() and findSpot(spotDD.Get())
+        local hrp = getHRP()
+        if sp and hrp and (hrp.Position - sp.pos).Magnitude > State.leashRadius then travelTo(CFrame.new(sp.pos)) end
+    end
+    tpTab.Toggle("Leash me to the selected spot", false, function(v)
+        State.leash = v
+        if v then startLoop("leash", 2, X.leashTick) else stopLoop("leash") end
+    end, "Walks you back when you drift away (AFK helper)")
+    tpTab.Slider("Leash radius", 30, 1000, State.leashRadius, function(v) State.leashRadius = v end, 10, " st")
+    local importTB = tpTab.TextBox("Import spots JSON", "paste here", function() end)
+    tpTab.Button("Import pasted spots", function()
+        local ok, data = pcall(function() return HttpService:JSONDecode(importTB.Get()) end)
+        if not ok or type(data) ~= "table" then notify("Spots", "That is not valid JSON.", "err") return end
+        local n = 0
+        for i, e in ipairs(data) do
+            if i > 100 then break end
+            if type(e) == "table" and type(e.n) == "string" and isFiniteNum(e.x) and isFiniteNum(e.y) and isFiniteNum(e.z) then
+                if X.addSpot(e.n, Vector3.new(e.x, e.y, e.z), true) then n = n + 1 end
+            end
+        end
+        notify("Spots", n .. " spot(s) imported.", "ok")
+    end)
+    tpTab.Button("Print all spots", function()
+        for _, sp in ipairs(Spots.list) do
+            Log.add("spot", string.format("%s: %.0f, %.0f, %.0f", sp.name, sp.pos.X, sp.pos.Y, sp.pos.Z))
+        end
+        notify("Spots", #Spots.list .. " spot(s), details in Console.")
+    end)
+end
+
+-- Quests tab
+local questTab = win.Tab("Quests")
+questTab.Section("Current plan")
+local planLbl = questTab.Label("")
+questTab.Button("Rebuild quest database", function()
+    QuestDB.rebuild()
+    notify("Quest database", QuestDB.count() .. " entries (" .. QuestDB.source .. ")", QuestDB.count() > 0 and "ok" or "err")
+end)
+questTab.Button("Print quests around my level", function()
+    local level = Res.Level()
+    if not level then notify("Quests", "Data.Level not found.", "err") return end
+    local shown = 0
+    for _, q in ipairs(QuestDB.entries) do
+        if q.minLevel <= level and shown < 8 then
+            shown = shown + 1
+            Log.add("quest", string.format("req %.0f  %s #%s  mob %s  avail=%s  giver=%s", q.minLevel, q.quest, tostring(q.index), q.mob, tostring(mobAvailable(q.mob)), tostring(QuestDB.giverFor(q) ~= nil)))
+        end
+    end
+    notify("Quests", shown .. " entries printed to Console.")
+end)
+questTab.Section("Quest givers")
+local learnToggle
+learnToggle = questTab.Toggle("Learn giver positions", false, function(v)
+    if v and not installRemoteHook() then
+        notify("Learn givers", "hookmetamethod/getnamecallmethod not available in this executor.", "err")
+        learnToggle.Set(false, true)
+        return
+    end
+    State.learnQuests = v
+    updateHookEnabled()
+end, "Accept quests by hand next to the NPC; positions are saved")
+questTab.Button("Clear learned givers", function()
+    QuestDB.givers = {}
+    QuestDB.saveGivers()
+    notify("Quest givers", "Cleared.", "ok")
+end)
+questTab.Section("Macros (secret quests)")
+local macroDD
+local recToggle
+recToggle = questTab.Toggle("Record remote calls", false, function(v)
+    if v and not installRemoteHook() then
+        notify("Macro", "hookmetamethod/getnamecallmethod not available in this executor.", "err")
+        recToggle.Set(false, true)
+        return
+    end
+    if v then
+        Macro.steps, Macro.lastT = {}, 0
+    end
+    Macro.recording = v
+    updateHookEnabled()
+    if not v then notify("Macro", #Macro.steps .. " step(s) recorded. Press Save to keep them.") end
+end, "Do the quest steps by hand; spammy remotes are dropped")
+macroDD = questTab.Dropdown("Macro", Macro.names(), nil, function() end, Macro.names)
+questTab.Button("Save recording as new macro", function()
+    if #Macro.steps == 0 then notify("Macro", "Nothing recorded.", "err") return end
+    local n = 1
+    while Macro.saved["Macro " .. n] do n = n + 1 end
+    local name = "Macro " .. n
+    Macro.saved[name] = Macro.steps
+    Macro.steps = {}
+    Macro.saveFile()
+    macroDD.SetOptions(Macro.names())
+    macroDD.Set(name, true)
+    notify("Macro", "Saved " .. name .. (Cap.files and "" or " (memory only, no file API)"), "ok")
+end)
+questTab.Button("Play selected macro", function()
+    local name = macroDD.Get()
+    if not name or not Macro.saved[name] then notify("Macro", "Select a macro first.", "err") return end
+    Macro.play(name)
+end)
+questTab.Button("Stop macro", function() Macro.stop() end)
+questTab.Button("Delete selected macro", function()
+    local name = macroDD.Get()
+    if not name or not Macro.saved[name] then notify("Macro", "Select a macro first.", "err") return end
+    Macro.saved[name] = nil
+    Macro.saveFile()
+    macroDD.SetOptions(Macro.names())
+    macroDD.Set(nil, true)
+end)
+
+do
+    questTab.Section("Tuning")
+    questTab.Slider("Quest level offset", -50, 50, State.questOffset, function(v) State.questOffset = v end, 1)
+    questTab.Slider("Re-request quest after", 5, 120, State.questRefire, function(v) State.questRefire = v end, 1, " s")
+    questTab.Button("Accept current quest now", function()
+        local level = Res.Level()
+        local q = level and QuestDB.pick(level)
+        if not q then notify("Quests", "No quest data for your level.", "err") return end
+        local function fire()
+            local ok, res = invokeCommF(Config.Commands.StartQuest, q.quest, q.index)
+            Log.add("cmd", "StartQuest " .. q.quest .. " #" .. tostring(q.index) .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+            notify("Quest", q.quest .. " #" .. tostring(q.index) .. " requested, see Console.")
+        end
+        local giver = QuestDB.giverFor(q)
+        local hrp = getHRP()
+        if giver and hrp and (hrp.Position - giver).Magnitude > 20 then travelTo(CFrame.new(giver), fire) else fire() end
+    end)
+    questTab.Button("Skip current quest (use the next lower one)", function()
+        local level = Res.Level()
+        local q = level and QuestDB.pick(level)
+        if not q then return end
+        Farm.skip[q.quest .. ":" .. tostring(q.index)] = true
+        notify("Quests", "Skipped " .. q.quest .. " #" .. tostring(q.index) .. " (manual overrides are not skippable).")
+    end)
+    questTab.Button("Clear skipped quests", function()
+        Farm.skip = {}
+        notify("Quests", "Skip list cleared.", "ok")
+    end)
+    questTab.Button("Show next 5 quests above my level", function()
+        local level = Res.Level()
+        if not level then notify("Quests", "Data.Level not found.", "err") return end
+        local upcoming = {}
+        for _, q in ipairs(QuestDB.entries) do
+            if q.minLevel > level and mobAvailable(q.mob) then upcoming[#upcoming + 1] = q end
+        end
+        table.sort(upcoming, function(a, b) return a.minLevel < b.minLevel end)
+        for i = 1, math.min(5, #upcoming) do
+            local q = upcoming[i]
+            Log.add("quest", string.format("req %.0f  %s #%s  mob %s", q.minLevel, q.quest, tostring(q.index), q.mob))
+        end
+        notify("Quests", math.min(5, #upcoming) .. " entries printed to Console.")
+    end)
+    local searchTB = questTab.TextBox("Search quests by mob", "e.g. Bandit", function() end)
+    questTab.Button("Search", function()
+        local pat = string.lower(searchTB.Get())
+        if pat == "" then return end
+        local n = 0
+        for _, q in ipairs(QuestDB.entries) do
+            if string.find(string.lower(q.mob), pat, 1, true) then
+                n = n + 1
+                if n <= 15 then Log.add("quest", string.format("req %.0f  %s #%s  mob %s", q.minLevel, q.quest, tostring(q.index), q.mob)) end
+            end
+        end
+        notify("Quests", n .. " match(es), details in Console.")
+    end)
+    questTab.Button("Copy learned givers (JSON)", function()
+        local obj = {}
+        for k, p in pairs(QuestDB.givers) do obj[k] = { x = p.X, y = p.Y, z = p.Z } end
+        if copyText(HttpService:JSONEncode(obj)) then notify("Quests", "Copied.", "ok") else notify("Quests", "No clipboard API.", "err") end
+    end)
+    questTab.Section("Macro options")
+    questTab.Slider("Repeat macro", 1, 50, State.macroLoops, function(v) State.macroLoops = v end, 1, "x")
+    questTab.Slider("Macro speed", 0.5, 4, State.macroSpeed, function(v) State.macroSpeed = v end, 0.1, "x")
+    questTab.Button("Copy selected macro (JSON)", function()
+        local steps = macroDD.Get() and Macro.saved[macroDD.Get()]
+        if not steps then notify("Macro", "Select a macro first.", "err") return end
+        if copyText(HttpService:JSONEncode(steps)) then notify("Macro", "Copied.", "ok") else notify("Macro", "No clipboard API.", "err") end
+    end)
+    local importTB = questTab.TextBox("Import macro JSON", "paste here", function() end)
+    questTab.Button("Import pasted macro", function()
+        local ok, data = pcall(function() return HttpService:JSONDecode(importTB.Get()) end)
+        if not ok or type(data) ~= "table" or #data == 0 then notify("Macro", "That is not a macro JSON array.", "err") return end
+        for _, st in ipairs(data) do
+            if not validMacroStep(st) then notify("Macro", "A step failed validation; nothing imported.", "err") return end
+        end
+        local n = 1
+        while Macro.saved["Macro " .. n] do n = n + 1 end
+        Macro.saved["Macro " .. n] = data
+        Macro.saveFile()
+        macroDD.SetOptions(Macro.names())
+        macroDD.Set("Macro " .. n, true)
+        notify("Macro", "Imported as Macro " .. n, "ok")
+    end)
+end
+
+do
+    questTab.Section("Quest helpers")
+    questTab.Button("Teleport to current quest giver", function()
+        local level = Res.Level()
+        local q = level and QuestDB.pick(level)
+        local giver = q and QuestDB.giverFor(q)
+        if not giver then notify("Quests", "Giver position unknown. Turn on 'Learn giver positions' and accept the quest by hand.", "err") return end
+        travelTo(CFrame.new(giver))
+    end)
+    questTab.Button("Forget the giver of the current quest", function()
+        local level = Res.Level()
+        local q = level and QuestDB.pick(level)
+        if not q then notify("Quests", "No quest data for your level.", "err") return end
+        QuestDB.givers[q.quest .. ":" .. tostring(q.index)] = nil
+        QuestDB.saveGivers()
+        notify("Quests", "Forgot the giver of " .. q.quest .. " #" .. tostring(q.index), "ok")
+    end)
+    questTab.Button("Is the current quest's mob spawned?", function()
+        local level = Res.Level()
+        local q = level and QuestDB.pick(level)
+        if not q then notify("Quests", "No quest data for your level.", "err") return end
+        QuestDB.avail = {}
+        notify("Quests", q.mob .. (mobAvailable(q.mob) and " exists in Enemies or EnemySpawns." or " was not found in this sea."), mobAvailable(q.mob) and "ok" or "err")
+    end)
+    local renameTB = questTab.TextBox("New macro name", "My quest", function() end)
+    questTab.Button("Rename selected macro", function()
+        local old = macroDD.Get()
+        local new_name = string.sub(renameTB.Get(), 1, 40)
+        if not old or not Macro.saved[old] then notify("Macro", "Select a macro first.", "err") return end
+        if new_name == "" or Macro.saved[new_name] then notify("Macro", "Type a name that is not used yet.", "err") return end
+        Macro.saved[new_name] = Macro.saved[old]
+        Macro.saved[old] = nil
+        Macro.saveFile()
+        macroDD.SetOptions(Macro.names())
+        macroDD.Set(new_name, true)
+    end)
+    questTab.TextBox("Record only remotes named", "empty = all", function(text)
+        State.macroFilter = string.lower(text)
+    end)
+end
+
+do
+    questTab.Section("Quest tools")
+    questTab.Button("Print quests I accepted this session", function()
+        for _, h in ipairs(X.questHistory) do Log.add("quest", h) end
+        notify("Quests", #X.questHistory .. " accepted, details in Console.")
+    end)
+    questTab.Button("Copy quest database (CSV)", function()
+        local rows = { "minLevel,quest,index,mob" }
+        for _, q in ipairs(QuestDB.entries) do
+            rows[#rows + 1] = string.format("%.0f,%s,%s,%s", q.minLevel, q.quest, tostring(q.index), q.mob)
+        end
+        if #rows == 1 then notify("Quests", "The quest database is empty.", "err") return end
+        if copyText(table.concat(rows, "\n")) then notify("Quests", (#rows - 1) .. " rows copied.", "ok") else notify("Quests", "No clipboard API.", "err") end
+    end)
+    questTab.Button("Print quests available in this sea", function()
+        local n = 0
+        for _, q in ipairs(QuestDB.entries) do
+            if mobAvailable(q.mob) then
+                n = n + 1
+                if n <= 25 then Log.add("quest", string.format("req %.0f  %s #%s  mob %s", q.minLevel, q.quest, tostring(q.index), q.mob)) end
+            end
+        end
+        notify("Quests", n .. " quest(s) have their mob here (first 25 in Console).")
+    end)
+    questTab.Slider("Re-accept the quest every (0 = off)", 0, 60, State.questForce, function(v) State.questForce = v end, 1, " min")
+end
+
+-- First Sea Island Secrets tracker and boss helper
+local secretTab = win.Tab("First Sea Secrets")
+do
+    local secretTasks = {
+        {"Middle Town", "Early Access", "Find the tester-house route, wait for Janus, then retrieve the Sea Animation System."},
+        {"Middle Town", "Lookout Duty", "Keep lookout with the Experienced Captain and answer all four ship-wave questions correctly."},
+        {"Middle Town", "X Marks the Spot", "Collect map pieces around town, follow the map, dig up the treasure and defeat the skeletons."},
+        {"Middle Town", "The Finale", "After the other secrets, use the Middle Town teleporter and complete its island sequence."},
+        {"Jungle", "Zipline Repair", "Find and use the grappling hook to repair the zipline route."},
+        {"Jungle", "The Thieving Monkey", "Wait for footprints, reveal the monkey at the marked tree, defeat it and return the hat."},
+        {"Jungle", "Awakened Gorilla King", "Wait for the banana event, gather bananas at the marked tree and defeat the awakened boss."},
+        {"Pirate Village", "Free the Windmill", "Reach the windmill blades and cut their ropes with a sword; Air Jump helps."},
+        {"Pirate Village", "Tavern Brawl", "Wait for the tavern trouble event, open the blocked entrance, defeat the pirates and speak to the owner."},
+        {"Pirate Village", "Awakened Chef", "Use the upstairs cauldron and gather the recipe materials it requests, then defeat the boss."},
+        {"Desert", "Save Hasan", "Open the hidden passage by the pyramid, defeat the attackers and speak with Hasan and the merchant."},
+        {"Desert", "Rune Cleanup", "Clean the eight monoliths beside the temple using melee or sword attacks."},
+        {"Desert", "Prickly Harvest", "Collect ten cactus petals and deliver them to the Desert Merchant."},
+        {"Frozen Village", "Breaking the Ice", "Break the ice trapping the Ability Teacher inside the cave."},
+        {"Frozen Village", "Build a Snowman", "During heavy snow, gather three snow piles and roll them together."},
+        {"Frozen Village", "Awakened Yeti", "Destroy the three green ice blocks with Aura active, then defeat the awakened boss."},
+        {"Marine Fortress", "Raise the Flag", "Reach the flag and raise it; Air Jump is useful."},
+        {"Marine Fortress", "Pirate Raid", "Defend the fortress against the pirate ship raid and complete the cannon objective."},
+        {"Marine Fortress", "Awakened Vice Admiral", "Find and defeat the awakened Vice Admiral."},
+        {"Lower Skylands", "Missing Lightning Bolt", "Find the missing lightning bolt and return it to the quest NPC."},
+        {"Lower Skylands", "Return the Treasure", "Locate the misplaced treasure and return it."},
+        {"Lower Skylands", "Unexpected Guest", "Wait for the island event and deal with the unexpected visitor."},
+        {"Prison", "Prison Break", "Find the three escaping prisoners and stop their escape."},
+        {"Prison", "Mysterious Key", "Find the key and complete the locked-room objective."},
+        {"Prison", "Awakened Warden", "Find and defeat the awakened Warden."},
+        {"Colosseum", "Gladiatorial Combat", "Complete the Colosseum combat challenge."},
+        {"Colosseum", "Previous Champions", "Find the previous champions and complete their challenge."},
+        {"Colosseum", "Crowded Colosseum", "Complete the crowd-related Colosseum objective."},
+        {"Magma Village", "Magma Nest", "Investigate and clear the Magma Nest objective."},
+        {"Magma Village", "Magma Ore Extraction", "Collect the required Magma Ore and deliver it."},
+        {"Magma Village", "Awakened Magma General", "Find and defeat the awakened Magma General."},
+        {"Underwater City", "Ride the Bubble", "Use the bubble route to complete the underwater travel objective."},
+        {"Underwater City", "Scattered Light", "Find and restore the scattered light sources."},
+        {"Underwater City", "Awakened Fishman Lord", "Find and defeat the awakened Fishman Lord."},
+        {"Upper Skylands", "The Old Temple", "Explore the old temple and complete its hidden objective."},
+        {"Upper Skylands", "Awakened Sky Warlord", "Find and defeat the awakened Sky Warlord."},
+        {"Upper Skylands", "Awakened Lightning God", "Find and defeat the awakened Lightning God."},
+        {"Fountain City", "Pipe Repairs", "Locate and repair the broken pipes around Fountain City."},
+        {"Fountain City", "Sewer Gang", "Find and defeat the sewer gang."},
+        {"Fountain City", "Awakened Cyborg", "Wait for the junkyard event, repair its wires with attacks and defeat the awakened Cyborg."},
+    }
+    local secretDone, secretLabels = {}, {}
+    local secretStatus = secretTab.Label("Progress: 0 / 40 marked complete")
+    local function updateSecretProgress()
+        local n = 0
+        for i = 1, #secretTasks do if secretDone[i] then n = n + 1 end end
+        secretStatus.Set("Progress: " .. n .. " / " .. #secretTasks .. " marked complete")
+    end
+    secretTab.Section("All 40 First Sea secrets")
+    secretTab.Label("Use the toggles to track completed secrets. Puzzle, waiting-event and item tasks still require their in-game steps.")
+    for i, taskInfo in ipairs(secretTasks) do
+        local taskIndex = i
+        local island, taskName = taskInfo[1], taskInfo[2]
+        secretTab.Toggle(string.format("%02d. %s — %s", taskIndex, island, taskName), false, function(v)
+            secretDone[taskIndex] = v
+            updateSecretProgress()
+        end, taskInfo[3])
+    end
+    secretTab.Section("Travel and boss assistance")
+    local islandNames = { "Middle Town", "Jungle", "Pirate Village", "Desert", "Frozen Village", "Marine Fortress", "Lower Skylands", "Prison", "Colosseum", "Magma Village", "Underwater City", "Upper Skylands", "Fountain City" }
+    local secretIsland = secretTab.Dropdown("Island", islandNames, "Middle Town", function() end)
+    secretTab.Button("Travel to selected island", function()
+        local name = secretIsland.Get()
+        local cf = pivotOf(Res.Map(), name)
+        if not cf then notify("First Sea Secrets", name .. " was not found in the current map. Make sure you are in the First Sea.", "err") return end
+        travelTo(CFrame.new(cf.Position + Vector3.new(0, 80, 0)))
+    end)
+    local awakenedBosses = { "Awakened Gorilla King", "Awakened Chef", "Awakened Yeti", "Awakened Vice Admiral", "Awakened Warden", "Awakened Magma General", "Awakened Fishman Lord", "Awakened Sky Warlord", "Awakened Lightning God", "Awakened Cyborg" }
+
+    -- Select one of the 40 secrets. The helper can route to its island and
+    -- automatically engage the matching awakened boss where that is supported.
+    local secretOptions, secretByOption = {}, {}
+    for i, taskInfo in ipairs(secretTasks) do
+        local option = string.format("%02d | %s — %s", i, taskInfo[1], taskInfo[2])
+        secretOptions[#secretOptions + 1] = option
+        secretByOption[option] = i
+    end
+    local selectedSecretDD = secretTab.Dropdown("Select First Sea secret", secretOptions, secretOptions[1], function() end)
+    local selectedSecretGuide = secretTab.Label("Select a secret, then press Show steps or Start selected secret.")
+    secretTab.Button("Show selected secret steps", function()
+        local option = selectedSecretDD.Get()
+        local index = secretByOption[option]
+        local taskInfo = index and secretTasks[index]
+        if not taskInfo then notify("First Sea Secrets", "Select a secret first.", "err") return end
+        selectedSecretGuide.Set(string.format("%s — %s\n\n%s\n\nThe script can travel to the island. Event timing, dialogue choices, puzzles and item collection may still need your input.", taskInfo[1], taskInfo[2], taskInfo[3]))
+    end)
+    secretTab.Button("Start selected secret", function()
+        if Config.Places[game.PlaceId] ~= "Sea 1" then
+            notify("First Sea Secrets", "Travel to the First Sea before starting a secret.", "err")
+            return
+        end
+        local option = selectedSecretDD.Get()
+        local index = secretByOption[option]
+        local taskInfo = index and secretTasks[index]
+        if not taskInfo then notify("First Sea Secrets", "Select a secret first.", "err") return end
+
+        selectedSecretGuide.Set(string.format("%s — %s\n\n%s", taskInfo[1], taskInfo[2], taskInfo[3]))
+        local islandCF = pivotOf(Res.Map(), taskInfo[1])
+        if not islandCF then
+            notify("First Sea Secrets", taskInfo[1] .. " was not found in the current map.", "err")
+            return
+        end
+        travelTo(CFrame.new(islandCF.Position + Vector3.new(0, 80, 0)))
+
+        local bossName
+        for _, candidate in ipairs(awakenedBosses) do
+            if taskInfo[2] == candidate then bossName = candidate break end
+        end
+        if bossName then
+            local mobEntry = X.regFind("Farm/Mob")
+            local farmEntry = X.regFind("Farm/Auto farm selected mob")
+            if mobEntry and farmEntry then
+                mobEntry.obj.Set(bossName)
+                farmEntry.obj.Set(true)
+                notify("First Sea Secrets", "Travelled to " .. taskInfo[1] .. " and set the farm target to " .. bossName .. ". Wait for its event/spawn if it is not present yet.", "ok")
+            else
+                notify("First Sea Secrets", "Travelled to " .. taskInfo[1] .. ". Farm controls were unavailable, so use the guide steps.", "err")
+            end
+        else
+            notify("First Sea Secrets", "Travelled to " .. taskInfo[1] .. ". Follow the displayed steps; this secret needs its own event, puzzle, item or interaction.", "ok")
+        end
+    end)
+
+    local awakenedDD = secretTab.Dropdown("Awakened boss", awakenedBosses, awakenedBosses[1], function() end)
+    secretTab.Button("Auto farm selected awakened boss", function()
+        if Config.Places[game.PlaceId] ~= "Sea 1" then notify("First Sea Secrets", "Travel to the First Sea before farming its awakened bosses.", "err") return end
+        local mobEntry = X.regFind("Farm/Mob")
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        local name = awakenedDD.Get()
+        if not mobEntry or not farmEntry or not name then notify("First Sea Secrets", "Farm controls are unavailable.", "err") return end
+        mobEntry.obj.Set(name)
+        farmEntry.obj.Set(true)
+        notify("First Sea Secrets", "Farm target set to " .. name .. ". It will attack when that boss is present.", "ok")
+    end)
+    secretTab.Button("Stop selected boss farm", function()
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if farmEntry then farmEntry.obj.Set(false) end
+    end)
+    secretTab.Button("Print all secret task hints to Console", function()
+        for i, t in ipairs(secretTasks) do Log.add("secret", string.format("%02d | %s | %s — %s", i, t[1], t[2], t[3])) end
+        notify("First Sea Secrets", "All 40 task hints printed to Console.", "ok")
+    end)
+end
+
+-- World tab
+local worldTab = win.Tab("World")
+worldTab.Section("Islands (workspace.Map)")
+local islandDD = worldTab.Dropdown("Island", listIslands(), nil, function() end, listIslands)
+worldTab.Slider("Arrival height", 20, 300, State.islandHeight, function(v) State.islandHeight = v end, 5, " st")
+worldTab.Button("Teleport to island", function()
+    local cf = pivotOf(Res.Map(), islandDD.Get())
+    if not cf then notify("Islands", "Pick an island (workspace.Map missing or empty).", "err") return end
+    teleportTo(CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0)))
+end)
+worldTab.Section("NPCs (workspace.NPCs)")
+local npcDD = worldTab.Dropdown("NPC", listNPCs(), nil, function() end, listNPCs)
+worldTab.Button("Teleport to NPC", function()
+    local cf = pivotOf(Res.NPCs(), npcDD.Get())
+    if not cf then notify("NPCs", "Pick an NPC (workspace.NPCs missing or empty).", "err") return end
+    teleportTo(cf * CFrame.new(0, 3, 6))
+end)
+worldTab.Section("Chests")
+worldTab.Toggle("Auto collect chests", false, function(v)
+    State.chestCollect = v
+    if not v then clearGoal("fruit") end
+    refreshChestLoop()
+end, "Only runs while auto farm is off")
+worldTab.Button("Log chest candidates", function()
+    local list = scanChests()
+    Log.add("chest", #list .. " matching object(s)")
+    for i, f in ipairs(list) do
+        if i > 40 then break end
+        Log.add("chest", f.inst.ClassName .. " " .. f.inst:GetFullName())
+    end
+    notify("Chests", #list .. " match(es), details in Console.")
+end)
+worldTab.Section("Account actions (recalled commands)")
+local teamDD = worldTab.Dropdown("Team", { "Pirates", "Marines" }, "Pirates", function() end)
+worldTab.Button("Join selected team", function()
+    local ok, res = invokeCommF(Config.Commands.SetTeam, teamDD.Get())
+    Log.add("cmd", "SetTeam " .. tostring(teamDD.Get()) .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+    notify("Team", ok and "Request sent, see Console." or tostring(res), (not ok) and "err" or nil)
+end)
+worldTab.Button("Buy random fruit", function()
+    local ok, res = invokeCommF(table.unpack(Config.Commands.RandomFruit))
+    Log.add("cmd", "RandomFruit -> " .. tostring(ok) .. " / " .. tostring(res))
+    notify("Random fruit", ok and "Request sent, see Console." or tostring(res), (not ok) and "err" or nil)
+end)
+
+do
+    worldTab.Section("Nearest and labels")
+    worldTab.Button("Teleport to nearest island", function()
+        local cf = X.nearestPivot(Res.Map())
+        if not cf then notify("Islands", "workspace.Map missing or empty.", "err") return end
+        teleportTo(CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0)))
+    end)
+    worldTab.Button("Teleport to nearest NPC", function()
+        local cf = X.nearestPivot(Res.NPCs())
+        if not cf then notify("NPCs", "workspace.NPCs missing or empty.", "err") return end
+        teleportTo(cf * CFrame.new(0, 3, 6))
+    end)
+    worldTab.Button("Teleport to nearest chest", function()
+        local f = nearestFruit(scanChests())
+        if not f then notify("Chests", "No chest matched Config.ChestPattern.", "err") return end
+        goToFruit(f)
+    end)
+    worldTab.Section("Codes")
+    local codeTB = worldTab.TextBox("Code", "type a code", function() end)
+    worldTab.Button("Redeem code", function()
+        local code = codeTB.Get()
+        if code == "" then notify("Redeem", "Type a code first.", "err") return end
+        local ok, res = X.redeem(code)
+        Log.add("cmd", "Redeem " .. code .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+        notify("Redeem", ok and "Request sent, see Console." or tostring(res), (not ok) and "err" or nil)
+    end)
+end
+
+do
+    worldTab.Section("Travel between seas (recalled commands)")
+    for _, name in ipairs({ "Sea 1", "Sea 2", "Sea 3" }) do
+        worldTab.Button("Travel to " .. name, function()
+            local ok, res = invokeCommF(table.unpack(Config.Commands.Travel[name]))
+            Log.add("cmd", "Travel " .. name .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+            notify("Travel", ok and "Request sent, see Console." or tostring(res), (not ok) and "err" or nil)
+        end)
+    end
+end
+
+do
+    worldTab.Section("Exploring")
+    worldTab.Button("Teleport to a random island", function()
+        local names = listIslands()
+        if #names == 0 then notify("Islands", "workspace.Map missing or empty.", "err") return end
+        local cf = pivotOf(Res.Map(), names[math.random(1, #names)])
+        if cf then teleportTo(CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0))) end
+    end)
+    worldTab.Toggle("Island tour", false, function(v)
+        State.islandTour = v
+        X.refreshTour()
+    end, "Visits every island in turn; not while auto farm runs")
+    worldTab.Slider("Tour stays on each island", 5, 120, State.tourDelay, function(v)
+        State.tourDelay = v
+        if State.islandTour then X.refreshTour() end
+    end, 5, " s")
+    local npcSearchTB = worldTab.TextBox("Find NPC named", "e.g. dealer", function() end)
+    worldTab.Button("Teleport to that NPC", function()
+        local text = string.lower(npcSearchTB.Get())
+        if text == "" then notify("NPCs", "Type part of an NPC name first.", "err") return end
+        local it = X.nearestItem(X.findNPCs(text))
+        if not it then notify("NPCs", "No NPC name contains '" .. text .. "'.", "err") return end
+        travelTo(CFrame.new(it.part.Position + Vector3.new(0, 3, 6)))
+    end)
+    UI.worldLbl = worldTab.Label("Islands ? | NPCs ? | Chests ?")
+    worldTab.Button("Copy island names", function()
+        local names = listIslands()
+        if #names == 0 then notify("Islands", "workspace.Map missing or empty.", "err") return end
+        if copyText(table.concat(names, "\n")) then notify("Islands", #names .. " names copied.", "ok") else notify("Islands", "No clipboard API.", "err") end
+    end)
+end
+
+do
+    worldTab.Section("Search and spawns")
+    worldTab.Button("Teleport to nearest enemy spawn", function()
+        local cf = X.nearestPivot(Res.EnemySpawns())
+        if not cf then notify("Spawns", "workspace._WorldOrigin.EnemySpawns not found.", "err") return end
+        teleportTo(CFrame.new(cf.Position + Vector3.new(0, State.height + 5, 0)))
+    end)
+    worldTab.Button("Log enemy spawn names", function()
+        local spawns = Res.EnemySpawns()
+        if not spawns then notify("Spawns", "workspace._WorldOrigin.EnemySpawns not found.", "err") return end
+        local seen, n = {}, 0
+        for _, c in ipairs(spawns:GetChildren()) do
+            if not seen[c.Name] then
+                seen[c.Name] = true
+                n = n + 1
+                if n <= 80 then Log.add("spawn", c.Name) end
+            end
+        end
+        notify("Spawns", n .. " distinct spawn name(s), details in Console.")
+    end)
+    local wsTB = worldTab.TextBox("Search Workspace", "object name", function() end)
+    worldTab.Button("Search and teleport to the first match", function()
+        task.spawn(function()
+            local text = string.lower(wsTB.Get())
+            if text == "" then notify("Search", "Type part of an object name first.", "err") return end
+            local results = X.bfs(function(inst)
+                return inst:IsA("PVInstance") and string.find(string.lower(inst.Name), text, 1, true) ~= nil
+            end, 4, 25)
+            for _, r in ipairs(results) do Log.add("search", r:GetFullName()) end
+            if #results == 0 then notify("Search", "Nothing matched (searched 4 levels deep).", "err") return end
+            local ok, cf = pcall(function() return results[1]:GetPivot() end)
+            if ok and isFiniteVec(cf.Position) then travelTo(CFrame.new(cf.Position + Vector3.new(0, 5, 0))) end
+            notify("Search", #results .. " match(es), paths in Console.", "ok")
+        end)
+    end)
+    worldTab.Button("Teleport to a spawn point", function()
+        task.spawn(function()
+            local results = X.bfs(function(inst) return inst:IsA("SpawnLocation") end, 4, 10)
+            if #results == 0 then notify("Spawn point", "No SpawnLocation found within 4 levels.", "err") return end
+            travelTo(CFrame.new(results[1].Position + Vector3.new(0, 5, 0)))
+        end)
+    end)
+end
+
+-- Sea tab
+local seaTab = win.Tab("Sea")
+seaTab.Section("Boat speed")
+local boostToggle
+boostToggle = seaTab.Toggle("Boat speed multiplier", false, function(v)
+    State.boatBoost = v
+    if not v then restoreSeats() end
+end, "Adaptive mode also assists with velocity when updated boat controllers ignore seat speed properties")
+seaTab.Slider("Multiplier", 1, 5, State.boatMult, function(v) State.boatMult = v end, 0.1, "x")
+seaTab.Dropdown("Boost mode", { "Adaptive", "Seat properties", "Velocity push" }, State.boatMode, function(v)
+    State.boatMode = v
+    restoreSeats()
+end)
+seaTab.Slider("Fallback speed for velocity assist (uncalibrated)", 20, 300, State.boatBase, function(v) State.boatBase = v end, 5, " st/s")
+seaTab.Section("Auto drive")
+driveToggle = seaTab.Toggle("Auto drive", false, function(v)
+    State.autoDrive = v
+    if v then Sea.patrolIdx = 1 end
+end, "Automatically boards the nearest free boat and drives it; no obstacle avoidance")
+seaTab.Dropdown("Drive mode", { "Hold heading", "Spot", "Patrol spots" }, State.driveMode, function(v) State.driveMode = v end)
+UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
+seaTab.Slider("Drive speed (uncalibrated)", 20, 400, State.driveSpeed, function(v) State.driveSpeed = v end, 5, " st/s")
+seaTab.Slider("Turn rate (uncalibrated)", 0.5, 6, State.turnRate, function(v) State.turnRate = v end, 0.1)
+seaTab.Slider("Arrival radius", 10, 150, State.driveArrive, function(v) State.driveArrive = v end, 5, " st")
+seaTab.Section("Sea events")
+local beastToggle, autoSeaToggle
+beastToggle = seaTab.Toggle("Auto sea beast", false, function(v)
+    if v and farmActive() then
+        notify("Sea", "Turn auto farm off first; both drive your movement.", "err")
+        beastToggle.Set(false, true)
+        return
+    end
+    State.seaBeast = v
+    refreshSeaLoop()
+end, "Hovers over the nearest target and attacks")
+autoSeaToggle = seaTab.Toggle("Auto sea event", false, function(v)
+    if v and farmActive() then
+        notify("Sea", "Turn auto farm off first; both drive your movement.", "err")
+        autoSeaToggle.Set(false, true)
+        return
+    end
+    State.seaAuto = v
+    if v then Sea.patrolIdx = 1 end
+    refreshSeaLoop()
+end, "Patrols your saved spots by boat, fights targets, returns to the boat")
+seaTab.Slider("Hover height over target", 10, 150, State.seaHeight, function(v) State.seaHeight = v end, 5, " st")
+seaTab.Button("Log sea target candidates", function()
+    local list = scanSeaTargets()
+    Log.add("sea", #list .. " target(s) matched Config.SeaFolders / SeaEnemyPatterns")
+    for i, t in ipairs(list) do
+        if i > 30 then break end
+        Log.add("sea", t.inst.ClassName .. " " .. t.inst:GetFullName())
+    end
+    notify("Sea", #list .. " target(s), details in Console.")
+end)
+seaTab.Button("Log Workspace objects named sea/boat", function()
+    local n = 0
+    for _, c in ipairs(Workspace:GetChildren()) do
+        local l = string.lower(c.Name)
+        if string.find(l, "sea", 1, true) or string.find(l, "boat", 1, true) then
+            n = n + 1
+            if n <= 40 then Log.add("sea", c.ClassName .. " " .. c.Name .. " (" .. #c:GetChildren() .. " children)") end
+        end
+    end
+    notify("Sea", n .. " object(s), details in Console.")
+end)
+do
+    seaTab.Section("Boat tools")
+    seaTab.Toggle("Boat noclip", false, function(v) State.boatNoclip = v end, "Always on while seated, not only when driving")
+    seaTab.Toggle("Noclip during auto drive", true, function(v) State.driveNoclip = v end, "Holds boat height so it cannot sink")
+    seaTab.Toggle("Anti-flip (keep boat upright)", false, function(v) State.antiFlip = v end)
+    seaTab.Button("Sit on nearest free boat", X.sitNearestBoat)
+    seaTab.Button("Stop boat", function()
+        local seat = getHum() and getHum().SeatPart
+        local root = seat and (seat.AssemblyRootPart or seat)
+        if not root then notify("Boat", "Sit on a boat first.", "err") return end
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end)
+    seaTab.Button("Leave boat", function()
+        local h = getHum()
+        if h then
+            h.Sit = false
+            h.Jump = true
+        end
+    end)
+    seaTab.Button("Save boat position as spot", function()
+        local seat = getHum() and getHum().SeatPart
+        if not seat then notify("Boat", "Sit on a boat first.", "err") return end
+        X.addSpot("Boat", seat.Position)
+    end)
+    UI.boatLbl = seaTab.Label("Not seated on a boat")
+end
+
+-- Stats tab
+do
+    local waterToggle
+    waterToggle = seaTab.Toggle("Walk on water", false, function(v)
+        if not X.setWalkOnWater(v) and v then waterToggle.Set(false, true) end
+    end, "Creates an invisible moving platform at the water surface")
+end
+
+do
+    seaTab.Section("More sea controls")
+    seaTab.Toggle("Hold boat in place (anchor)", false, function(v)
+        State.boatHold = v
+        if v then startLoop("boathold", 0.03, X.boatHoldTick) else stopLoop("boathold") end
+    end, "Cancels drift while seated and not driving")
+    UI.seaTargetLbl = seaTab.Label("Nearest sea target: none")
+    seaTab.Slider("Only engage targets within (0 = any)", 0, 3000, State.seaRange, function(v) State.seaRange = v end, 50, " st")
+    seaTab.Toggle("Patrol spots in reverse order", false, function(v) State.patrolReverse = v end)
+    seaTab.Button("Teleport to my last boat seat", function()
+        local seat = Sea.boatSeat
+        if not (seat and seat.Parent) then notify("Boat", "No boat seat remembered yet; sit on a boat once.", "err") return end
+        teleportTo(CFrame.new(seat.Position + Vector3.new(0, 4, 0)))
+    end)
+end
+
+do
+    seaTab.Section("Boat comfort")
+    seaTab.Slider("Drive acceleration time (0 = instant)", 0, 15, State.driveRamp, function(v) State.driveRamp = v end, 0.5, " s")
+    seaTab.Toggle("Pause driving while a sea target exists", false, function(v) State.driveStopOnTarget = v end)
+    seaTab.Toggle("Record my route as spots while seated", false, function(v)
+        State.routeRecord = v
+        if v then startLoop("route", State.routeEvery, X.routeTick) else stopLoop("route") end
+    end, "Spots named Route, usable for patrol")
+    seaTab.Slider("Route point every", 2, 60, State.routeEvery, function(v)
+        State.routeEvery = v
+        if State.routeRecord then startLoop("route", v, X.routeTick) end
+    end, 1, " s")
+    seaTab.Toggle("Get back on my boat if I fall off", false, function(v)
+        State.autoResit = v
+        if v then startLoop("resit", 1, X.resitTick) else stopLoop("resit") end
+    end, "Only when the seat is within 80 studs")
+end
+
+-- Stats tab
+local statsTab = win.Tab("Stats")
+statsTab.Section("Auto allocate points")
+statsTab.Dropdown("Stat", Config.Stats, State.stat, function(v) State.stat = v end)
+statsTab.Slider("Points per call", 1, 50, State.statAmount, function(v) State.statAmount = v end, 1)
+statsToggle = statsTab.Toggle("Auto add points", false, function(v)
+    if v and not Res.CommF() then
+        notify("Auto stats", "CommF_ remote not found.", "err")
+        statsToggle.Set(false, true)
+        return
+    end
+    State.autoStats = v
+    Stats.lastPts, Stats.stuck = nil, 0
+    if v then startLoop("stats", State.statInterval, statsTick) else stopLoop("stats") end
+end, "AddPoint arguments are unverified")
+
+do
+    statsTab.Section("Split points across stats")
+    for _, name in ipairs(Config.Stats) do
+        statsTab.Toggle("Include " .. name, false, function(v) State.statSplit[name] = v end)
+    end
+    statsTab.Slider("Keep this many points unspent", 0, 500, State.statReserve, function(v) State.statReserve = v end, 5)
+    UI.statsLbl = statsTab.Label("Stats unknown")
+    statsTab.Button("Print my Data values", function()
+        local data = LocalPlayer:FindFirstChild("Data")
+        if not data then notify("Data", "LocalPlayer.Data not found.", "err") return end
+        local n = 0
+        for _, c in ipairs(data:GetChildren()) do
+            local ok, v = pcall(function() return c.Value end)
+            if ok and (type(v) == "number" or type(v) == "string" or type(v) == "boolean") then
+                n = n + 1
+                if n <= 60 then Log.add("data", c.Name .. " = " .. tostring(v)) end
+            end
+        end
+        notify("Data", n .. " value(s), details in Console.")
+    end)
+end
+
+do
+    statsTab.Section("Presets and tools")
+    local presets = {
+        ["Melee + Defense"] = { Melee = true, Defense = true },
+        ["Sword + Defense"] = { Sword = true, Defense = true },
+        ["Gun + Defense"] = { Gun = true, Defense = true },
+        ["Fruit + Defense"] = { ["Demon Fruit"] = true, Defense = true },
+        ["Balanced (all five)"] = { Melee = true, Defense = true, Sword = true, Gun = true, ["Demon Fruit"] = true },
+    }
+    local function applySplit(want)
+        for _, name in ipairs(Config.Stats) do
+            for _, e in ipairs(win.Registry) do
+                if e.key == "Stats/Include " .. name then e.obj.Set(want[name] == true) end
+            end
+        end
+    end
+    statsTab.Dropdown("Preset", X.sortedKeys(presets), nil, function(v) applySplit(presets[v] or {}) end)
+    statsTab.Button("Clear split selection", function() applySplit({}) end)
+    statsTab.Button("Add all points to the primary stat now", function()
+        local pts = Res.Points()
+        if not pts or pts <= 0 then notify("Stats", "No unspent points (or Data.Points missing).", "err") return end
+        local ok, res = invokeCommF(Config.Commands.AddPoint, State.stat, pts)
+        Log.add("cmd", "AddPoint " .. State.stat .. " x" .. string.format("%.0f", pts) .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+        notify("Stats", ok and "Request sent, see Console." or tostring(res), (not ok) and "err" or nil)
+    end)
+    statsTab.Slider("Auto stats interval", 0.5, 10, State.statInterval, function(v)
+        State.statInterval = v
+        if State.autoStats then startLoop("stats", v, statsTick) end
+    end, 0.5, " s")
+    statsTab.Toggle("Notify when points are available", false, function(v) State.statNotify = v end)
+end
+
+do
+    statsTab.Section("Stats extras")
+    statsTab.Slider("Level milestone alert every (0 = off)", 0, 500, State.statMilestone, function(v)
+        State.statMilestone = v
+        X.lastMilestone = nil
+    end, 10)
+    statsTab.Toggle("Only auto-spend when I am not fighting", false, function(v) State.statIdleOnly = v end)
+    statsTab.Button("Copy my Data values", function()
+        local data = LocalPlayer:FindFirstChild("Data")
+        if not data then notify("Data", "LocalPlayer.Data not found.", "err") return end
+        local rows = {}
+        for _, c in ipairs(data:GetChildren()) do
+            local ok, v = pcall(function() return c.Value end)
+            if ok and (type(v) == "number" or type(v) == "string" or type(v) == "boolean") then rows[#rows + 1] = c.Name .. " = " .. tostring(v) end
+        end
+        if copyText(table.concat(rows, "\n")) then notify("Data", #rows .. " value(s) copied.", "ok") else notify("Data", "No clipboard API.", "err") end
+    end)
+    statsTab.Button("Preview the next spend", function()
+        local pts = Res.Points()
+        if not pts then notify("Stats", "Data.Points not found.", "err") return end
+        local chosen = {}
+        for _, name in ipairs(Config.Stats) do
+            if State.statSplit[name] then chosen[#chosen + 1] = name end
+        end
+        if #chosen == 0 then chosen[1] = State.stat end
+        local usable = math.max(0, pts - State.statReserve)
+        local per = math.max(1, math.floor(math.min(usable, State.statAmount * #chosen) / #chosen))
+        Log.add("stats", string.format("%.0f points, reserve %.0f: %d call(s) of %d to %s", pts, State.statReserve, #chosen, per, table.concat(chosen, ", ")))
+        notify("Stats", "Plan printed to Console.")
+    end)
+end
+
+-- PvP tab
+local pvpTab = win.Tab("PvP")
+do
+    UI.fovCircle = new("Frame", {
+        Parent = win.gui, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(State.aimFov * 2, State.aimFov * 2), Position = UDim2.fromScale(0.5, 0.5), Visible = false,
+    })
+    new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = UI.fovCircle })
+    stroke(UI.fovCircle, Theme.Accent, 1.5)
+
+    pvpTab.Section("Aim lock")
+    pvpTab.Toggle("Aim lock (camera)", false, function(v) State.aimLock = v end, "Locks onto the best player inside the circle")
+    pvpTab.Toggle("Hold right mouse to aim (PC)", false, function(v) State.aimHoldRMB = v end, Platform.mobile and "PC only" or "Otherwise always on")
+    pvpTab.Slider("Smoothing (0 = snap)", 0, 0.95, State.aimSmooth, function(v) State.aimSmooth = v end, 0.05)
+    pvpTab.Section("Silent aim")
+    local silentToggle
+    silentToggle = pvpTab.Toggle("Silent aim", false, function(v)
+        if v and not X.installIndexHook() then
+            notify("Silent aim", "hookmetamethod is not available in this executor.", "err")
+            silentToggle.Set(false, true)
+            return
+        end
+        State.silentAim = v
+        if not v then HookState.silent = false end
+    end, "Redirects Mouse.Hit / Mouse.Target for the game's scripts")
+    pvpTab.Slider("Hit chance", 1, 100, State.silentChance, function(v) State.silentChance = v end, 1, "%")
+    pvpTab.Section("Targeting")
+    pvpTab.Dropdown("Target part", { "HumanoidRootPart", "Head", "UpperTorso" }, State.aimPart, function(v) State.aimPart = v end)
+    pvpTab.Slider("FOV radius", 30, 600, State.aimFov, function(v)
+        State.aimFov = v
+        UI.fovCircle.Size = UDim2.fromOffset(v * 2, v * 2)
+    end, 5, " px")
+    pvpTab.Toggle("Show FOV circle", false, function(v) State.showFov = v end)
+    pvpTab.Slider("Max distance", 100, 5000, State.aimMaxDist, function(v) State.aimMaxDist = v end, 50, " st")
+    pvpTab.Slider("Prediction", 0, 0.5, State.aimPredict, function(v) State.aimPredict = v end, 0.01, " s")
+    pvpTab.Toggle("Team check (skip my team)", false, function(v) State.aimTeamCheck = v end)
+    pvpTab.Toggle("Wall check", true, function(v) State.aimWallCheck = v end)
+    pvpTab.Toggle("Also target NPC enemies", false, function(v) State.aimNPC = v end)
+    UI.pvpLbl = pvpTab.Label("No target")
+    pvpTab.Section("Target tools")
+    pvpTab.Button("Teleport to nearest player", function()
+        local r = X.nearestPlayerRoot()
+        if not r then notify("PvP", "No other player is spawned in.", "err") return end
+        teleportTo(r.CFrame * CFrame.new(0, 0, 4))
+    end)
+    pvpTab.Toggle("Orbit nearest player", false, function(v) X.setOrbit(v) end, "Not while auto farm runs")
+    pvpTab.Slider("Orbit radius", 5, 60, State.orbitRadius, function(v) State.orbitRadius = v end, 1, " st")
+    pvpTab.Slider("Orbit speed", 0.5, 8, State.orbitSpeed, function(v) State.orbitSpeed = v end, 0.1)
+end
+
+do
+    pvpTab.Section("More aim options")
+    pvpTab.Toggle("Sticky target", false, function(v) State.aimSticky = v end, "Keeps the same target until it dies or leaves range")
+    pvpTab.Dropdown("Target priority", { "Closest to aim", "Nearest player", "Lowest HP" }, State.aimPriority, function(v) State.aimPriority = v end)
+    pvpTab.TextBox("Never target (names)", "Friend1, Friend2", function(text)
+        State.aimIgnore = {}
+        for name in string.gmatch(text, "[^,]+") do
+            local n = string.lower((string.gsub(name, "^%s*(.-)%s*$", "%1")))
+            if n ~= "" then State.aimIgnore[n] = true end
+        end
+    end)
+    pvpTab.Toggle("Highlight my target", false, function(v) State.aimHighlight = v end)
+    pvpTab.Toggle("Q toggles aim lock (PC)", false, function(v) State.aimHotkey = v end, Platform.mobile and "PC only" or "Press Q in game")
+    maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or not State.aimHotkey or Platform.mobile then return end
+        if input.KeyCode == Enum.KeyCode.Q then
+            for _, e in ipairs(win.Registry) do
+                if e.key == "PvP/Aim lock (camera)" then e.obj.Set(not e.obj.Get()) end
+            end
+        end
+    end))
+end
+
+do
+    pvpTab.Section("PvP extras")
+    pvpTab.Toggle("Triggerbot (attack the locked target when close)", false, function(v) State.pvpTrigger = v end, "Needs aim lock or silent aim on")
+    pvpTab.Slider("Trigger range", 5, 200, State.triggerRange, function(v) State.triggerRange = v end, 1, " st")
+    pvpTab.Toggle("Notify when my target goes down", false, function(v) State.pvpKillNotify = v end)
+    pvpTab.Button("Teleport behind the current target", function()
+        local part = X.pvp.part
+        if not part then notify("PvP", "No locked target. Turn on aim lock and aim near a player.", "err") return end
+        teleportTo(part.CFrame * CFrame.new(0, 0, 4))
+    end)
+    local specToggle
+    specToggle = pvpTab.Toggle("Spectate the current target", false, function(v)
+        if v then
+            local pl = X.pvp.target and Players:GetPlayerFromCharacter(X.pvp.target)
+            if not pl then
+                notify("PvP", "Lock onto a player first.", "err")
+                specToggle.Set(false, true)
+                return
+            end
+            State.followName = pl.Name
+        end
+        X.setSpectate(v)
+    end)
+end
+
+-- ESP tab
+local espTab = win.Tab("ESP")
+do
+    espTab.Section("Players and enemies")
+    espTab.Toggle("Player ESP", false, function(v)
+        State.playerESP = v
+        if v then
+            startLoop("playerESP", State.espRate, playerESPTick)
+        else
+            stopLoop("playerESP")
+            clearPlayerESP()
+        end
+    end)
+    espTab.Toggle("Mob ESP (nearest 20)", false, function(v)
+        State.mobESP = v
+        if v then
+            startLoop("mobESP", 0.5, mobESPTick)
+        else
+            stopLoop("mobESP")
+            clearMobESP()
+        end
+    end)
+    espTab.Section("Dealers and berries")
+    espTab.Toggle("Legendary Sword Dealer ESP", false, function(v) State.lsdESP = v X.refreshFinderLoop() end, "Matches NPC names containing 'legendary sword dealer'")
+    espTab.Toggle("Legendary Sword Dealer notifier", false, function(v) State.lsdNotify = v X.refreshFinderLoop() end)
+    espTab.Button("Teleport to Legendary Sword Dealer", function()
+        X.goToItem(X.nearestItem(X.findNPCs("legendary sword dealer")), "Legendary Sword Dealer")
+    end)
+    espTab.Toggle("Barista Cousin ESP", false, function(v) State.baristaESP = v X.refreshFinderLoop() end, "Matches NPC names containing 'barista'")
+    espTab.Button("Teleport to Barista Cousin", function()
+        X.goToItem(X.nearestItem(X.findNPCs("barista")), "Barista Cousin")
+    end)
+    espTab.Toggle("Berry ESP", false, function(v) State.berryESP = v X.refreshFinderLoop() end, "Bushes tagged BerryBush (recalled)")
+    espTab.Toggle("Only bushes that show berries", true, function(v) State.berryOnlyRipe = v end, "Bushes with attributes set (guess)")
+    espTab.Toggle("Auto collect berries", false, function(v)
+        State.berryCollect = v
+        if v then startLoop("berryCollect", 1, X.berryCollectTick) else
+            stopLoop("berryCollect")
+            clearGoal("berry")
+        end
+    end, "Walks to the nearest bush and presses its prompt")
+    espTab.Button("Teleport to nearest berry bush", function()
+        X.goToItem(X.nearestItem(X.findBerries()), "Berry")
+    end)
+    espTab.Section("Items")
+    espTab.Toggle("Fruit ESP", false, function(v) State.fruitESP = v refreshFruitLoop() end, "Matches names containing Config.FruitPattern")
+    espTab.Toggle("Fruit spawn notifier", false, function(v) State.fruitNotify = v refreshFruitLoop() end)
+    espTab.Slider("Fruit ESP max distance", 100, 10000, State.espMaxDist, function(v) State.espMaxDist = v end, 100, " st")
+    espTab.Toggle("Chest ESP", false, function(v) State.chestESP = v refreshChestLoop() end, "Names containing Config.ChestPattern")
+    espTab.Section("World labels")
+    espTab.Toggle("NPC name labels", false, function(v) State.npcESP = v X.refreshLabelLoop() end)
+    espTab.Toggle("Island name labels", false, function(v) State.islandESP = v X.refreshLabelLoop() end)
+    espTab.Toggle("Boat ESP", false, function(v)
+        State.boatESP = v
+        X.refreshBoatESP()
+    end, "Boats under workspace.Boats (recalled path)")
+    espTab.Toggle("Sea target ESP", false, function(v) State.seaESP = v refreshSeaWatch() end)
+    espTab.Toggle("Sea target notifier", false, function(v) State.seaNotify = v refreshSeaWatch() end)
+    espTab.Section("Discovery")
+    espTab.Button("Log NPC names", function()
+        local npcs = Res.NPCs()
+        if not npcs then notify("NPCs", "workspace.NPCs not found.", "err") return end
+        local n = 0
+        for _, c in ipairs(npcs:GetChildren()) do
+            n = n + 1
+            if n <= 80 then Log.add("npc", c.ClassName .. " " .. c.Name) end
+        end
+        notify("NPCs", n .. " entries, details in Console.")
+    end)
+    espTab.Button("Log berry candidates", function()
+        local list = X.findBerries()
+        for i, it in ipairs(list) do
+            if i <= 40 then Log.add("berry", it.name .. " @ " .. it.inst:GetFullName()) end
+        end
+        notify("Berries", #list .. " candidate(s), details in Console.")
+    end)
+end
+
+do
+    espTab.Section("Player ESP options")
+    espTab.Toggle("Color players by team", false, function(v) State.espTeamColor = v end)
+    espTab.Slider("Player ESP max distance", 100, 10000, State.playerESPMax, function(v) State.playerESPMax = v end, 100, " st")
+    espTab.Toggle("Show held weapon", false, function(v) State.espShowTool = v end)
+    espTab.Toggle("Outline only (no fill)", false, function(v) State.espOutlineOnly = v end)
+    espTab.Toggle("Hide text labels", false, function(v) State.espHideLabels = v end)
+end
+
+do
+    espTab.Section("ESP tuning")
+    espTab.Slider("Mob ESP: minimum max HP (0 = all)", 0, 5000000, State.mobESPMinHP, function(v) State.mobESPMinHP = v end, 1000)
+    espTab.Slider("Player ESP update interval", 0.05, 2, State.espRate, function(v)
+        State.espRate = v
+        if State.playerESP then startLoop("playerESP", v, playerESPTick) end
+    end, 0.05, " s")
+    espTab.Slider("Label text size (new labels)", 8, 24, State.espTextSize, function(v) State.espTextSize = v end, 1)
+    espTab.Toggle("Hide highlights behind walls", false, function(v) State.espOccluded = v end, "Applies to new highlights")
+    espTab.Button("Turn every ESP off", function()
+        for _, e in ipairs(win.Registry) do
+            if e.kind == "toggle" and string.sub(e.key, 1, 4) == "ESP/" then e.obj.Set(false) end
+        end
+    end)
+end
+
+-- Shop tab
+local shopTab = win.Tab("Shop")
+do
+    shopTab.Section("Shops")
+    shopTab.Button("Open advanced shop", function() X.openShop("Advanced") end)
+    shopTab.Button("Open normal shop", function() X.openShop("Normal") end)
+    shopTab.Section("Fighting styles and weapons")
+    local styleDD = shopTab.Dropdown("Fighting style", X.sortedKeys(Config.Shop.Styles), nil, function() end)
+    shopTab.Button("Buy selected fighting style", function()
+        local n = styleDD.Get()
+        X.buy(n and Config.Shop.Styles[n], n or "fighting style")
+    end)
+    local weaponShopDD = shopTab.Dropdown("Weapon", X.sortedKeys(Config.Shop.Weapons), nil, function() end)
+    shopTab.Button("Buy selected weapon", function()
+        local n = weaponShopDD.Get()
+        X.buy(n and Config.Shop.Weapons[n], n or "weapon")
+    end)
+    shopTab.Section("Abilities")
+    local abilityDD = shopTab.Dropdown("Ability", X.sortedKeys(Config.Shop.Abilities), nil, function() end)
+    shopTab.Button("Buy selected ability", function()
+        local n = abilityDD.Get()
+        X.buy(n and Config.Shop.Abilities[n], n or "ability")
+    end)
+    shopTab.Section("Batch and safety")
+    shopTab.Toggle("Confirm before buying", false, function(v) State.confirmBuy = v end, "Press a buy button twice within 5 seconds")
+    shopTab.Slider("Delay between purchases", 0.2, 3, State.buyDelay, function(v) State.buyDelay = v end, 0.1, " s")
+    shopTab.Button("Buy every fighting style in order", function() X.buyBatch(Config.Shop.Styles, "all fighting styles") end)
+    shopTab.Button("Buy every ability", function() X.buyBatch(Config.Shop.Abilities, "all abilities") end)
+    local fruitCountSlider = shopTab.Slider("Random fruits to buy", 1, 20, 3, function() end, 1, "x")
+    shopTab.Button("Buy that many random fruits", function() X.buyRandomFruits(fruitCountSlider.Get()) end)
+    shopTab.TextBox("Search item", "type a name", function(text)
+        local pat = string.lower(text)
+        if pat == "" then return end
+        local function find(group)
+            for _, k in ipairs(X.sortedKeys(group)) do
+                if string.find(string.lower(k), pat, 1, true) then return k end
+            end
+        end
+        local k = find(Config.Shop.Styles)
+        if k then styleDD.Set(k, true) notify("Shop", "Selected fighting style " .. k) return end
+        k = find(Config.Shop.Weapons)
+        if k then weaponShopDD.Set(k, true) notify("Shop", "Selected weapon " .. k) return end
+        k = find(Config.Shop.Abilities)
+        if k then abilityDD.Set(k, true) notify("Shop", "Selected ability " .. k) return end
+        notify("Shop", "Nothing matches '" .. text .. "'.", "err")
+    end)
+end
+
+do
+    shopTab.Section("Favorites and tools")
+    local function selectedOf(label)
+        local e = X.regFind("Shop/" .. label)
+        return e and e.obj.Get()
+    end
+    shopTab.Button("Add the selected items to favorites", function()
+        local added = 0
+        for _, p in ipairs({ { "Fighting style", "Styles" }, { "Weapon", "Weapons" }, { "Ability", "Abilities" } }) do
+            local name = selectedOf(p[1])
+            if name then
+                State.favorites[#State.favorites + 1] = { group = p[2], name = name }
+                added = added + 1
+            end
+        end
+        notify("Shop", added .. " item(s) added to favorites.", "ok")
+    end)
+    shopTab.Button("Buy all favorites", function()
+        if #State.favorites == 0 then notify("Shop", "No favorites yet.", "err") return end
+        if not X.confirm("all favorites") then return end
+        task.spawn(function()
+            for _, f in ipairs(State.favorites) do
+                if State.unloaded then return end
+                local entry = Config.Shop[f.group] and Config.Shop[f.group][f.name]
+                if entry then
+                    local ok, res = invokeCommF(table.unpack(entry))
+                    Log.add("cmd", "Buy " .. f.name .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+                    X.buyLog[#X.buyLog + 1] = os.date("%H:%M:%S") .. " " .. f.name .. " -> " .. tostring(ok)
+                end
+                task.wait(State.buyDelay)
+            end
+            notify("Shop", "Favorites: all requests sent.", "ok")
+        end)
+    end)
+    shopTab.Button("Clear favorites", function()
+        State.favorites = {}
+        notify("Shop", "Favorites cleared.", "ok")
+    end)
+    shopTab.Button("Print purchases this session", function()
+        for _, line in ipairs(X.buyLog) do Log.add("cmd", line) end
+        notify("Shop", #X.buyLog .. " purchase request(s), details in Console.")
+    end)
+    shopTab.Toggle("B opens the normal shop (PC)", false, function(v) State.shopHotkey = v end, Platform.mobile and "PC only" or "Press B in game")
+    maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or not State.shopHotkey or Platform.mobile then return end
+        if input.KeyCode == Enum.KeyCode.B then X.openShop("Normal") end
+    end))
+    shopTab.Button("Copy the shop item list", function()
+        local rows = {}
+        for _, group in ipairs({ "Styles", "Weapons", "Abilities" }) do
+            for _, k in ipairs(X.sortedKeys(Config.Shop[group])) do rows[#rows + 1] = group .. ": " .. k end
+        end
+        if copyText(table.concat(rows, "\n")) then notify("Shop", #rows .. " item(s) copied.", "ok") else notify("Shop", "No clipboard API.", "err") end
+    end)
+end
+
+-- Raids tab
+local raidTab = win.Tab("Raids")
+do
+    raidTab.Section("Auto raid")
+    raidTab.Toggle("Auto raid", false, function(v) X.setAutoRaid(v) end, "Fights through raid islands with fast attack and aura")
+    raidTab.Toggle("Start raids automatically", true, function(v) State.raidAutoStart = v end, "Buys a chip if needed, then presses the summon button")
+    raidTab.Toggle("Buy a chip before starting", true, function(v) State.raidBuyChip = v end)
+    raidTab.Dropdown("Chip", Config.Raid.Chips, State.raidChip, function(v) State.raidChip = v end)
+    raidTab.Slider("Wait between raid starts", 5, 60, State.raidCooldown, function(v) State.raidCooldown = v end, 5, " s")
+    raidTab.Toggle("Notify when a raid ends", true, function(v) State.raidNotify = v end)
+    UI.raidLbl = raidTab.Label("Raid: idle")
+    raidTab.Section("Manual controls")
+    raidTab.Button("Buy selected chip", function()
+        local ok = X.buyChip()
+        notify("Raid", ok and "Chip request sent, see Console." or "Chip request failed, see Console.", (not ok) and "err" or nil)
+    end)
+    raidTab.Button("Start raid now", function() X.startRaid() end)
+    raidTab.Button("Teleport to the raid summon button", function()
+        task.spawn(function()
+            local cd = X.findSummon(true)
+            local base = cd and cd.Parent and (cd.Parent:IsA("BasePart") and cd.Parent or seaPart(cd.Parent))
+            if not base then notify("Raid", "Summon button not found.", "err") return end
+            travelTo(CFrame.new(base.Position + Vector3.new(0, 3, 6)))
+        end)
+    end)
+    local islandDD = raidTab.Dropdown("Raid island", { "1", "2", "3", "4", "5" }, "1", function() end)
+    raidTab.Button("Teleport to that raid island", function()
+        local p = X.raidIslands()[tonumber(islandDD.Get())]
+        if not p then notify("Raid", "That island does not exist right now (no raid running).", "err") return end
+        teleportTo(CFrame.new(p + Vector3.new(0, State.height + 20, 0)))
+    end)
+    raidTab.Button("Awaken fruit (check, then awaken)", function()
+        local c = Config.Raid.AwakenCheck
+        local ok1, r1 = invokeCommF(c[1], c[2])
+        Log.add("cmd", "Awaken check -> " .. tostring(ok1) .. " / " .. tostring(r1))
+        local d = Config.Raid.AwakenDo
+        local ok2, r2 = invokeCommF(d[1], d[2])
+        Log.add("cmd", "Awaken -> " .. tostring(ok2) .. " / " .. tostring(r2))
+        notify("Awaken", "Requests sent, results in Console.")
+    end)
+    raidTab.Section("Discovery")
+    raidTab.Button("Log raid islands now", function()
+        local isl = X.raidIslands()
+        local n = 0
+        for i = 1, 5 do
+            if isl[i] then
+                n = n + 1
+                Log.add("raid", string.format("Island %d at %.0f, %.0f, %.0f", i, isl[i].X, isl[i].Y, isl[i].Z))
+            end
+        end
+        notify("Raid", n .. " raid island(s) found.")
+    end)
+    raidTab.Button("Log raid summon candidates", function()
+        task.spawn(function()
+            X.summonCD = nil
+            local cd = X.findSummon(true)
+            if cd then
+                Log.add("raid", "Summon ClickDetector: " .. cd:GetFullName())
+                notify("Raid", "Found " .. cd.Parent.Name .. ", path in Console.", "ok")
+            else
+                notify("Raid", "No ClickDetector with 'raidsummon' in its parents under workspace.Map.", "err")
+            end
+        end)
+    end)
+end
+
+do
+    raidTab.Section("Raid extras")
+    UI.raidStatLbl = raidTab.Label("Raids finished: 0")
+    raidTab.Button("Reset raid state (use this if a raid looks stuck)", function()
+        X.resetRaidState()
+        notify("Raid", "Raid detection and pending starts were reset.", "ok")
+    end)
+    raidTab.Toggle("Collect fruits after a raid", false, function(v) State.raidCollect = v end, "Auto collect for 90 seconds once the islands vanish")
+    raidTab.Toggle("Raid island labels", false, function(v)
+        State.raidIslandLabels = v
+        X.refreshLabelLoop()
+    end)
+    raidTab.Slider("Hop server if a raid lasts longer than (0 = off)", 0, 60, State.raidMaxMin, function(v) State.raidMaxMin = v end, 1, " min")
+end
+
+do
+    raidTab.Section("Raid island control")
+    raidTab.Dropdown("Lock to one island", { "Off", "1", "2", "3", "4", "5" }, "Off", function(v)
+        State.raidLockIdx = tonumber(v)
+        X.raidPickCache = nil
+    end)
+    raidTab.Label("Lock keeps you on that island for the whole raid.")
+end
+
+-- Islands tab
+local isleTab = win.Tab("Islands")
+do
+    isleTab.Section("Status")
+    UI.isleLbl = {}
+    for _, def in ipairs(Config.SpecialIslands) do
+        UI.isleLbl[def.key] = isleTab.Label(def.title .. ": scanning...")
+    end
+    for _, def in ipairs(Config.SpecialIslands) do
+        local key, title = def.key, def.title
+        isleTab.Section(title)
+        isleTab.Toggle("Notify when " .. title .. " spawns", false, function(v)
+            State.isleNotify[key] = v
+            X.refreshIsleLoop()
+        end)
+        isleTab.Toggle(title .. " ESP label", false, function(v)
+            State.isleESP[key] = v
+            X.refreshIsleLoop()
+        end)
+        isleTab.Toggle("Fly to " .. title .. " when it spawns", false, function(v)
+            State.isleGo[key] = v
+            X.refreshIsleLoop()
+        end)
+        isleTab.Button("Teleport to " .. title, function() X.goToIsle(key) end)
+        isleTab.Button("Copy " .. title .. " position", function()
+            local f = X.findSpecial(def)
+            if not f then notify(title, "Not found in this server.", "err") return end
+            local text = string.format("Vector3.new(%.1f, %.1f, %.1f)", f.pos.X, f.pos.Y, f.pos.Z)
+            if copyText(text) then notify(title, "Copied " .. text, "ok") else notify(title, text) end
+        end)
+        if key == "mirage" then
+            isleTab.Button("Teleport to the highest point of Mirage Island", function()
+                task.spawn(function()
+                    local f = X.findSpecial(def)
+                    if not f then notify(title, "Not found in this server.", "err") return end
+                    local part, y = X.highestPart(f.inst)
+                    if not part then notify(title, "No solid part found inside the island.", "err") return end
+                    travelTo(CFrame.new(part.Position.X, y + 6, part.Position.Z))
+                end)
+            end)
+        elseif key == "kitsune" then
+            isleTab.Button("Teleport to the Kitsune Shrine", function()
+                task.spawn(function()
+                    local f = X.findSpecial(def)
+                    if not f then notify(title, "Not found in this server.", "err") return end
+                    local shrine = X.findInside(f.inst, "shrine")
+                    if not shrine then notify(title, "No object named like 'shrine' inside the island.", "err") return end
+                    local ok, cf = pcall(function() return shrine:GetPivot() end)
+                    if ok then travelTo(CFrame.new(cf.Position + Vector3.new(0, 8, 0))) end
+                end)
+            end)
+        elseif key == "prehistoric" then
+            isleTab.Button("Teleport to the volcano", function()
+                task.spawn(function()
+                    local f = X.findSpecial(def)
+                    if not f then notify(title, "Not found in this server.", "err") return end
+                    local volcano = X.findInside(f.inst, "volcano")
+                    if not volcano then notify(title, "No object named like 'volcano' inside the island.", "err") return end
+                    local ok, cf = pcall(function() return volcano:GetPivot() end)
+                    if ok then travelTo(CFrame.new(cf.Position + Vector3.new(0, 60, 0))) end
+                end)
+            end)
+        end
+    end
+    isleTab.Section("Island hunter")
+    isleTab.Toggle("Island hunter (hop servers until found)", false, function(v)
+        State.isleHunt = v
+        X.huntEmptySince = nil
+        if v then
+            if Config.Places[game.PlaceId] ~= "Sea 3" then
+                notify("Island hunter", "These islands are recalled as Sea 3 events; this server is " .. (Config.Places[game.PlaceId] or "an unknown place") .. ".", "err")
+            end
+            if not State.reexec then
+                notify("Island hunter", "Turn on Misc > Re-execute after teleport, or the hunt stops after the first hop.", "err")
+            end
+        end
+        X.refreshIsleLoop()
+    end, "Needs Misc > Re-execute after teleport and saved settings to continue after hops")
+    for _, def in ipairs(Config.SpecialIslands) do
+        isleTab.Toggle("Hunt " .. def.title, true, function(v) State.isleHuntKeys[def.key] = v end)
+    end
+    isleTab.Slider("Wait this long before hopping", 5, 60, State.isleHuntDelay, function(v) State.isleHuntDelay = v end, 1, " s")
+    isleTab.Toggle("Fly to the island once it is found", true, function(v) State.isleHuntGo = v end)
+    isleTab.Toggle("Play a sound on notifications", false, function(v) State.isleSound = v end)
+    isleTab.Slider("Arrival height above the island", 50, 600, State.isleHeight, function(v) State.isleHeight = v end, 10, " st")
+    isleTab.Section("Discovery")
+    isleTab.Button("Log island candidates", function()
+        local n = 0
+        for _, def in ipairs(Config.SpecialIslands) do
+            local f = X.findSpecial(def)
+            if f then
+                n = n + 1
+                Log.add("island", def.title .. " -> " .. f.inst:GetFullName())
+            else
+                Log.add("island", def.title .. " -> not found")
+            end
+        end
+        notify("Islands", n .. " of " .. #Config.SpecialIslands .. " found, details in Console.")
+    end)
+    isleTab.Button("Log every child of workspace.Map", function()
+        local map = Res.Map()
+        if not map then notify("Islands", "workspace.Map not found.", "err") return end
+        local n = 0
+        for _, c in ipairs(map:GetChildren()) do
+            n = n + 1
+            if n <= 120 then Log.add("island", c.ClassName .. " " .. c.Name) end
+        end
+        notify("Islands", n .. " children, first 120 in Console.")
+    end)
+end
+
+-- Bosses tab
+local bossTab = win.Tab("Bosses")
+do
+    bossTab.Section("Boss finder")
+    bossTab.Slider("Boss minimum max HP (uncalibrated)", 1000, 5000000, State.bossMinHP, function(v) State.bossMinHP = v end, 1000)
+    local bossDD = bossTab.Dropdown("Boss", X.bossOptions(), nil, function() end, X.bossOptions)
+    UI.bossLbl = bossTab.Label("Bosses: scanning...")
+    bossTab.Button("Teleport to the selected boss", function()
+        local b = X.bossMap[bossDD.Get()]
+        if not (b and enemyOk(b.inst)) then notify("Bosses", "Pick a boss (refresh with R) that is still alive.", "err") return end
+        travelTo(hoverCF(b.inst.HumanoidRootPart))
+    end)
+    bossTab.Button("Teleport to the strongest enemy alive", function()
+        local m = findNearestEnemy(nil, true)
+        if not m then notify("Bosses", "No enemy is alive in workspace.Enemies.", "err") return end
+        travelTo(hoverCF(m.HumanoidRootPart))
+    end)
+    local bossFarmToggle
+    bossFarmToggle = bossTab.Toggle("Auto farm the selected boss", false, function(v)
+        local farmTg = X.regFind("Farm/Auto farm selected mob")
+        if v then
+            local b = X.bossMap[bossDD.Get()]
+            if not b then
+                notify("Bosses", "Pick a boss first.", "err")
+                bossFarmToggle.Set(false, true)
+                return
+            end
+            local mobE = X.regFind("Farm/Mob")
+            if mobE then mobE.obj.Set(b.name) end
+            if farmTg then farmTg.obj.Set(true) end
+        elseif farmTg then
+            farmTg.obj.Set(false)
+        end
+    end, "Uses the Farm tab's mob farm with that boss name")
+    bossTab.Toggle("Boss ESP", false, function(v) State.bossESP = v X.refreshBossLoop() end)
+    bossTab.Toggle("Notify when a boss spawns", false, function(v) State.bossNotify = v X.refreshBossLoop() end)
+    bossTab.Toggle("Boss hunter (hop servers until one spawns)", false, function(v)
+        State.bossHunt = v
+        X.bossEmptySince = nil
+        if v and not State.reexec then notify("Boss hunter", "Turn on Misc > Re-execute after teleport, or the hunt stops after the first hop.", "err") end
+        X.refreshBossLoop()
+    end)
+    bossTab.Slider("Wait before hopping", 5, 60, State.bossHuntDelay, function(v) State.bossHuntDelay = v end, 1, " s")
+end
+
+-- Dedicated raid boss tab
+local raidBossTab = win.Tab("Raid Bosses")
+do
+    raidBossTab.Section("Tyrant of the Skies — Tiki Outpost")
+    local tyrantStatus = raidBossTab.Label("Status: idle. Requires Third Sea.")
+    raidBossTab.Label("Spawn route: defeat 300 Tiki Outpost enemies, then break the pots in the statue area three times.")
+    raidBossTab.Button("Teleport to Tiki Outpost", function()
+        local cf = pivotOf(Res.Map(), "Tiki Outpost")
+        if not cf then notify("Tyrant", "Tiki Outpost was not found in workspace.Map. Travel there normally first.", "err") return end
+        travelTo(CFrame.new(cf.Position + Vector3.new(0, 80, 0)))
+    end)
+    local tyrantNames = { "Isle Outlaw", "Island Boy", "Isle Champion", "Sun-kissed Warrior", "Serpent Hunter", "Skull Slayer" }
+    local tyrantAuto = false
+    local function setFarmMob(name)
+        local mobEntry = X.regFind("Farm/Mob")
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if not mobEntry or not farmEntry then return false end
+        mobEntry.obj.Set(name)
+        if not farmEntry.obj.Get() then farmEntry.obj.Set(true) end
+        return true
+    end
+    local function tyrantTick()
+        if not tyrantAuto then return end
+        if Config.Places[game.PlaceId] ~= "Sea 3" then
+            tyrantStatus.Set("Status: go to the Third Sea to use Tyrant automation.")
+            return
+        end
+        local folder = Res.Enemies()
+        local bossFound = false
+        if folder then
+            for _, mob in ipairs(folder:GetChildren()) do
+                if mob.Name == "Tyrant of the Skies" and enemyOk(mob) then bossFound = true break end
+            end
+        end
+        if bossFound then
+            if setFarmMob("Tyrant of the Skies") then
+                tyrantStatus.Set("Status: Tyrant found — farming the boss.")
+            else
+                tyrantStatus.Set("Status: boss found, but Farm tab controls were not found.")
+            end
+            return
+        end
+        local selected = nil
+        if folder then
+            for _, wanted in ipairs(tyrantNames) do
+                for _, mob in ipairs(folder:GetChildren()) do
+                    if mob.Name == wanted and enemyOk(mob) then selected = wanted break end
+                end
+                if selected then break end
+            end
+        end
+        selected = selected or "Isle Outlaw"
+        if setFarmMob(selected) then
+            tyrantStatus.Set("Status: preparing the summon — farming " .. selected .. ". Break the pots after the statue eyes glow.")
+        else
+            tyrantStatus.Set("Status: Farm tab controls unavailable. Open the Farm tab once and retry.")
+        end
+    end
+    local tyrantToggle
+    tyrantToggle = raidBossTab.Toggle("Auto summon and farm Tyrant", false, function(v)
+        tyrantAuto = v
+        if v then
+            if Config.Places[game.PlaceId] ~= "Sea 3" then
+                notify("Tyrant", "This automation only works in the Third Sea.", "err")
+            end
+            startLoop("tyrantAuto", 1, tyrantTick)
+            notify("Tyrant", "Automation enabled. It farms Tiki enemies and switches to the Tyrant when detected.", "ok")
+        else
+            stopLoop("tyrantAuto")
+            local farmEntry = X.regFind("Farm/Auto farm selected mob")
+            if farmEntry then farmEntry.obj.Set(false) end
+            tyrantStatus.Set("Status: stopped.")
+        end
+    end, "Uses the existing Farm system; the pot-breaking step may still need your input.")
+    raidBossTab.Button("Stop Tyrant automation", function() tyrantToggle.Set(false) end)
+    raidBossTab.Button("Refresh boss list", function()
+        local list = X.bossOptions()
+        notify("Raid Bosses", #list .. " boss(es) currently detected.", #list > 0 and "ok" or "err")
+        for _, b in ipairs(X.bossList()) do Log.add("boss", string.format("%s — %.0f / %.0f HP", b.name, b.inst:FindFirstChildOfClass("Humanoid").Health, b.maxhp)) end
+    end)
+end
+
+
+-- Mastery finisher tab
+local masteryTab = win.Tab("Mastery")
+do
+    masteryTab.Section("NPC mastery finisher")
+    masteryTab.Label("Farm normally, then switch to your chosen tool category when the NPC is low enough to finish for mastery.")
+    masteryTab.Toggle("Enable mastery finisher", State.masteryFinish, function(v) State.masteryFinish = v end)
+    masteryTab.Slider("Switch at NPC remaining HP (%)", 1, 50, State.masteryHPPercent, function(v) State.masteryHPPercent = v end, 1, "%")
+    masteryTab.Dropdown("Mastery with", WeaponTypes, State.masteryType, function(v) State.masteryType = v end)
+    masteryTab.Label("Choose Devil Fruit, Sword, Gun or Melee. The matching tool must be in your inventory; NPC health checks are client-side.")
+end
+
+-- Materials farming tab
+local materialsTab = win.Tab("Materials")
+do
+    materialsTab.Section("Choose a material to farm")
+    local materialTargets = {
+        ["Leather"] = {"Pirate", "Brute", "Desert Bandit", "Desert Officer"},
+        ["Scrap Metal"] = {"Pirate", "Brute", "Marine", "Marine Captain"},
+        ["Angel Wings"] = {"God's Guard"},
+        ["Magma Ore"] = {"Military Soldier", "Military Spy"},
+        ["Fish Tail"] = {"Fishman Warrior", "Fishman Commando"},
+        ["Mystic Droplet"] = {"Sea Soldier", "Water Fighter"},
+        ["Vampire Fang"] = {"Vampire"},
+        ["Radioactive Material"] = {"Factory Staff"},
+        ["Dragon Scale"] = {"Dragon Crew Warrior", "Dragon Crew Archer"},
+        ["Conjured Cocoa"] = {"Cocoa Warrior", "Chocolate Bar Battler"},
+        ["Demonic Wisp"] = {"Demonic Soul"},
+        ["Gunpowder"] = {"Pistol Billionaire"},
+        ["Mini Tusk"] = {"Mythological Pirate"},
+        ["Bones"] = {"Reborn Skeleton", "Living Zombie", "Demonic Soul", "Possessed Mummy"},
+    }
+    local materialNames = {"Leather", "Scrap Metal", "Angel Wings", "Magma Ore", "Fish Tail", "Mystic Droplet", "Vampire Fang", "Radioactive Material", "Dragon Scale", "Conjured Cocoa", "Demonic Wisp", "Gunpowder", "Mini Tusk", "Bones"}
+    local materialDD = materialsTab.Dropdown("Material", materialNames, "Leather", function(v) end)
+    materialsTab.Label("Uses the Farm tab's selected-mob system. Pick a material, then start; choose a mob that exists in your current sea if the default isn't available.")
+    local materialStatus = materialsTab.Label("Status: idle")
+    local function startMaterialFarm()
+        local material = materialDD.Get()
+        local targets = materialTargets[material]
+        if not targets or #targets == 0 then notify("Materials", "No target list for that material.", "err") return end
+        local mobEntry = X.regFind("Farm/Mob")
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if not mobEntry or not farmEntry then notify("Materials", "Farm controls unavailable. Open Farm tab once and retry.", "err") return end
+        local chosen = targets[1]
+        for _, targetName in ipairs(targets) do
+            if mobAvailable(targetName) then chosen = targetName break end
+        end
+        mobEntry.obj.Set(chosen)
+        if not farmEntry.obj.Get() then farmEntry.obj.Set(true) end
+        materialStatus.Set("Status: farming " .. chosen .. " for " .. material .. ".")
+        notify("Materials", "Farm started: " .. chosen .. " for " .. material .. ".", "ok")
+    end
+    materialsTab.Button("Start farming selected material", startMaterialFarm)
+    materialsTab.Button("Stop material farming", function()
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if farmEntry then farmEntry.obj.Set(false) end
+        materialStatus.Set("Status: stopped")
+        notify("Materials", "Selected-mob farm stopped.", "ok")
+    end)
+    materialsTab.Section("Material target guide")
+    materialsTab.Button("Print selected material's mob targets", function()
+        local targets = materialTargets[materialDD.Get()] or {}
+        Log.add("materials", materialDD.Get() .. " targets: " .. table.concat(targets, ", "))
+        notify("Materials", "Target names printed to Console.", "ok")
+    end)
+end
+
+-- Christmas event tools (Update 31). All game paths are discovered at runtime;
+-- no guessed CommF_ commands or automatic prompt/remote firing are used.
+local christmasTab = win.Tab("Christmas")
+do
+    christmasTab.Section("Update 31 — Christmas event")
+    christmasTab.Label("Find the North Pole, locate live Elf/Krampus targets, and use the existing Farm system.")
+    local eventStatus = christmasTab.Label("Status: not scanned")
+    local candyStatus = christmasTab.Label("Candy: not found")
+    local eventMobOptions = { "Scan the event first" }
+    local eventMobDD = christmasTab.Dropdown("Event enemy", eventMobOptions, eventMobOptions[1], function() end)
+
+    local function getInstanceCFrame(inst)
+        if not inst then return nil end
+        if inst:IsA("BasePart") then return inst.CFrame end
+        if inst:IsA("Model") then
+            local ok, cf = pcall(function() return inst:GetPivot() end)
+            if ok and typeof(cf) == "CFrame" then return cf end
+        end
+        local part = inst:FindFirstChildWhichIsA("BasePart", true)
+        return part and part.CFrame or nil
+    end
+
+    -- Map, _WorldOrigin and NPCs are all under Workspace, so one yielding pass over Workspace covers them.
+    local function eachWorkspaceDescendant(fn)
+        local n = 0
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            n = n + 1
+            if n % 4000 == 0 then task.wait() end
+            if fn(inst) then return end
+        end
+    end
+
+    local function findNorthPole()
+        local wanted = { northpole = true, ["north pole"] = true, ["christmas island"] = true, christmasisland = true }
+        local foundInst, foundCf
+        eachWorkspaceDescendant(function(inst)
+            if inst.Parent and wanted[string.lower(inst.Name)] then
+                local cf = getInstanceCFrame(inst)
+                if cf then
+                    foundInst, foundCf = inst, cf
+                    return true
+                end
+            end
+            return false
+        end)
+        return foundInst, foundCf
+    end
+
+    local function readCandy()
+        local data = LocalPlayer:FindFirstChild("Data")
+        if not data then return nil end
+        local value = data:FindFirstChild("Candy", true)
+        if value and (value:IsA("IntValue") or value:IsA("NumberValue")) then return value.Value end
+        return nil
+    end
+
+    local function refreshEvent()
+        local names, seen = {}, {}
+        local enemies = Res.Enemies()
+        if enemies then
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local lower = string.lower(mob.Name)
+                if enemyOk(mob) and (string.find(lower, "elf", 1, true) or string.find(lower, "krampus", 1, true)) then
+                    if not seen[mob.Name] then seen[mob.Name] = true names[#names + 1] = mob.Name end
+                end
+            end
+        end
+        table.sort(names)
+        eventMobOptions = #names > 0 and names or { "No live Elf/Krampus found" }
+        eventMobDD.SetOptions(eventMobOptions)
+        eventMobDD.Set(eventMobOptions[1], true)
+
+        local northPole, northCf = findNorthPole()
+        local candy = readCandy()
+        candyStatus.Set(candy ~= nil and ("Candy: " .. tostring(candy)) or "Candy: not found in player Data")
+        eventStatus.Set(string.format("Sea: %s | Event enemies: %d | North Pole: %s",
+            tostring(Config.Places[game.PlaceId] or "unknown"), #names, northPole and northPole:GetFullName() or "not detected"))
+        Log.add("christmas", "scan: " .. #names .. " live event enemy type(s); North Pole=" .. (northPole and northPole:GetFullName() or "missing") .. "; Candy=" .. tostring(candy or "unknown"))
+        for _, name in ipairs(names) do Log.add("christmas", "live target: " .. name) end
+        notify("Christmas", "Scan complete. Details are in Console.", (#names > 0 or northCf ~= nil) and "ok" or "err")
+        return northPole, northCf
+    end
+
+    christmasTab.Button("Scan Christmas event", refreshEvent)
+    christmasTab.Button("Travel to North Pole (if detected)", function()
+        local inst, cf = findNorthPole()
+        if not cf then
+            notify("Christmas", "North Pole object not found in this server. Use the in-game compass/event teleport, then scan again.", "err")
+            return
+        end
+        teleportTo(CFrame.new(cf.Position + Vector3.new(0, 12, 0)))
+        notify("Christmas", "Travelling to detected event location: " .. inst.Name, "ok")
+    end)
+
+    christmasTab.Section("Candy farming")
+    christmasTab.Label("The event's Candy sources include Elf enemies and Krampus. Farm only a target currently detected in workspace.Enemies.")
+    christmasTab.Button("Start farming selected event enemy", function()
+        local name = eventMobDD.Get()
+        if not name or name == "No live Elf/Krampus found" or name == "Scan the event first" then
+            notify("Christmas", "Run Scan Christmas event and wait until an Elf/Krampus is alive.", "err")
+            return
+        end
+        local folder = Res.Enemies()
+        local found = false
+        if folder then
+            for _, mob in ipairs(folder:GetChildren()) do
+                if mob.Name == name and enemyOk(mob) then found = true break end
+            end
+        end
+        if not found then notify("Christmas", "That event enemy is no longer alive. Scan again.", "err") return end
+        local mobEntry = X.regFind("Farm/Mob")
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if not mobEntry or not farmEntry then
+            notify("Christmas", "Farm controls unavailable. Open the Farm tab once, then retry.", "err")
+            return
+        end
+        mobEntry.obj.Set(name)
+        if not farmEntry.obj.Get() then farmEntry.obj.Set(true) end
+        eventStatus.Set("Status: farming " .. name .. " — Candy is awarded by the game on eligible kills.")
+        notify("Christmas", "Farm target set to " .. name .. ".", "ok")
+    end)
+    local christmasMobAuto = false
+    christmasTab.Button("Stop Christmas farming", function()
+        christmasMobAuto = false
+        stopLoop("christmasMobFarm")
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if farmEntry then farmEntry.obj.Set(false) end
+        eventStatus.Set("Status: Christmas farming stopped")
+        notify("Christmas", "Farm stopped.", "ok")
+    end)
+    local function christmasMobFarmTick()
+        if not christmasMobAuto then return end
+        local enemies = Res.Enemies()
+        local hrp = getHRP()
+        local bestName, bestDistance
+        if enemies and hrp then
+            for _, mob in ipairs(enemies:GetChildren()) do
+                local lower = string.lower(mob.Name)
+                if enemyOk(mob) and (string.find(lower, "elf", 1, true) or string.find(lower, "krampus", 1, true)) then
+                    local root = mob:FindFirstChild("HumanoidRootPart")
+                    local distance = root and (root.Position - hrp.Position).Magnitude or math.huge
+                    if not bestDistance or distance < bestDistance then bestName, bestDistance = mob.Name, distance end
+                end
+            end
+        end
+        if bestName then
+            local mobEntry = X.regFind("Farm/Mob")
+            local farmEntry = X.regFind("Farm/Auto farm selected mob")
+            if mobEntry and farmEntry then
+                if mobEntry.obj.Get() ~= bestName then mobEntry.obj.Set(bestName) end
+                if not farmEntry.obj.Get() then farmEntry.obj.Set(true) end
+                eventStatus.Set("Status: auto-farming nearest event enemy " .. bestName)
+            end
+        else
+            eventStatus.Set("Status: waiting for a live Elf/Krampus spawn")
+        end
+    end
+    christmasTab.Button("Start auto-farm all Elf/Krampus spawns", function()
+        if farmActive() and not State.farmMob then
+            notify("Christmas", "Another movement/farm mode is active. Stop it before starting Christmas mob automation.", "err")
+            return
+        end
+        christmasMobAuto = true
+        startLoop("christmasMobFarm", 1, christmasMobFarmTick)
+        notify("Christmas", "Auto-farm will target the nearest live Elf/Krampus and switch as spawns change.", "ok")
+    end)
+    christmasTab.Button("Stop auto-farm all event mobs", function()
+        christmasMobAuto = false
+        stopLoop("christmasMobFarm")
+        local farmEntry = X.regFind("Farm/Auto farm selected mob")
+        if farmEntry then farmEntry.obj.Set(false) end
+        eventStatus.Set("Status: event mob auto-farm stopped")
+        notify("Christmas", "Event mob auto-farm stopped.", "ok")
+    end)
+
+    christmasTab.Section("Presents, deliveries and rewards")
+    christmasTab.Label("Use Santa's in-game delivery interaction and chimney route manually. This hub does not guess event remotes or auto-claim rewards.")
+    christmasTab.Button("Find Christmas NPCs and present objects", function()
+        local found = 0
+        local tokens = { "santa", "elf", "krampus", "present", "gift", "christmas", "northpole" }
+        eachWorkspaceDescendant(function(inst)
+            local lower = string.lower(inst.Name)
+            for _, token in ipairs(tokens) do
+                if string.find(lower, token, 1, true) then
+                    local cf = getInstanceCFrame(inst)
+                    if cf then
+                        found = found + 1
+                        if found <= 80 then
+                            Log.add("christmas", string.format("%s | %s | %.0f, %.0f, %.0f", inst.ClassName, inst:GetFullName(), cf.Position.X, cf.Position.Y, cf.Position.Z))
+                        end
+                    end
+                    break
+                end
+            end
+            return false
+        end)
+        notify("Christmas", found .. " matching object(s) logged to Console.", found > 0 and "ok" or "err")
+    end)
+    christmasTab.Button("Refresh Candy count", function()
+        local candy = readCandy()
+        candyStatus.Set(candy ~= nil and ("Candy: " .. tostring(candy)) or "Candy: not found in player Data")
+        if candy == nil then notify("Christmas", "Candy value was not found under LocalPlayer.Data.", "err")
+        else notify("Christmas", "Candy: " .. tostring(candy), "ok") end
+    end)
+    christmasTab.Section("Christmas quest automation")
+    christmasTab.Label("Uses the hub's live quest database and existing level-farm engine. This is general level-quest automation, not a claim that a special event delivery quest was accepted.")
+    christmasTab.Button("Start auto quest + kill quest mobs", function()
+        QuestDB.rebuild()
+        if not levelToggle then notify("Christmas", "Level quest control is unavailable.", "err") return end
+        levelToggle.Set(true)
+        if State.levelFarm then
+            eventStatus.Set("Status: auto quest and quest-mob farming enabled")
+            notify("Christmas", "Level quest automation started. It will accept available quests and farm their mobs.", "ok")
+        end
+    end)
+    christmasTab.Button("Stop auto quest + mob farming", function()
+        if levelToggle then levelToggle.Set(false) end
+        if State.farmMob then
+            local farmEntry = X.regFind("Farm/Auto farm selected mob")
+            if farmEntry then farmEntry.obj.Set(false) end
+        end
+        eventStatus.Set("Status: quest and mob automation stopped")
+        notify("Christmas", "Quest and mob automation stopped.", "ok")
+    end)
+
+    christmasTab.Section("Find islands and auto-drive")
+    local christmasIslandOptions = listIslands()
+    local christmasIslandDD = christmasTab.Dropdown("Island destination", christmasIslandOptions, christmasIslandOptions[1], function() end, listIslands)
+    christmasTab.Button("Refresh island destinations", function()
+        christmasIslandOptions = listIslands()
+        christmasIslandDD.SetOptions(christmasIslandOptions)
+        christmasIslandDD.Set(christmasIslandOptions[1], true)
+        notify("Christmas", #christmasIslandOptions .. " map island(s) found.", #christmasIslandOptions > 0 and "ok" or "err")
+    end)
+    christmasTab.Button("Auto-find Christmas island", function()
+        local inst, cf = findNorthPole()
+        if not cf then
+            local map = Res.Map()
+            if map then
+                for _, candidate in ipairs(map:GetChildren()) do
+                    local n = string.lower(candidate.Name)
+                    if string.find(n, "christmas", 1, true) or string.find(n, "north pole", 1, true) or n == "northpole" then
+                        cf = getInstanceCFrame(candidate)
+                        if cf then inst = candidate break end
+                    end
+                end
+            end
+        end
+        if not cf then notify("Christmas", "No Christmas island location is exposed in the current workspace. Refresh/scan after using the in-game event compass.", "err") return end
+        local spot = X.addSpot("Christmas " .. inst.Name, cf.Position, true)
+        if not spot then notify("Christmas", "Could not save the island route point.", "err") return end
+        State.driveMode = "Spot"
+        State.driveSpot = spot.name
+        State.autoDrive = true
+        if UI.driveSpotDD then UI.driveSpotDD.SetOptions(spotNames()) UI.driveSpotDD.Set(spot.name, true) end
+        if driveToggle then driveToggle.Set(true, true) end
+        eventStatus.Set("Status: boat auto-drive targeting " .. inst.Name)
+        notify("Christmas", "Boat auto-drive target set to " .. inst.Name .. ". It will board the nearest free boat.", "ok")
+    end)
+    christmasTab.Button("Auto-drive to selected island", function()
+        local name = christmasIslandDD.Get()
+        local cf = name and pivotOf(Res.Map(), name)
+        if not cf then notify("Christmas", "Selected island is not available in workspace.Map. Refresh the list.", "err") return end
+        local spot = X.addSpot("Christmas " .. name, cf.Position, true)
+        if not spot then notify("Christmas", "Could not save the island route point.", "err") return end
+        State.driveMode = "Spot"
+        State.driveSpot = spot.name
+        State.autoDrive = true
+        if UI.driveSpotDD then UI.driveSpotDD.SetOptions(spotNames()) UI.driveSpotDD.Set(spot.name, true) end
+        if driveToggle then driveToggle.Set(true, true) end
+        eventStatus.Set("Status: boat auto-drive targeting " .. name)
+        notify("Christmas", "Boat auto-drive started for " .. name .. ". Obstacle avoidance is not available.", "ok")
+    end)
+    christmasTab.Button("Stop Christmas auto-drive", function()
+        State.autoDrive = false
+        if driveToggle then driveToggle.Set(false, true) end
+        local hum = getHum()
+        local seat = hum and hum.SeatPart
+        local root = seat and (seat.AssemblyRootPart or seat)
+        if root then root.AssemblyLinearVelocity = Vector3.zero end
+        eventStatus.Set("Status: Christmas auto-drive stopped")
+        notify("Christmas", "Boat auto-drive stopped.", "ok")
+    end)
+
+    christmasTab.Section("Event objective automation")
+    christmasTab.Label("Scans Christmas-named objects for ProximityPrompts, travels to the nearest detected objective and activates only that prompt. It cannot complete objectives that require an undiscovered GUI choice or server-side step.")
+    local christmasAutoObjectives = false
+    local christmasObjectiveBusy = false
+    local christmasPromptCooldown = setmetatable({}, { __mode = "k" })
+    -- One yielding pass over Workspace, looking only at ProximityPrompts and walking up to 8 ancestors for a
+    -- Christmas-named owner. The result is cached for 10 s so the 1 s objective loop does not rescan the map.
+    local promptScan = { t = -1e9, list = {} }
+    local function findChristmasPrompts(force)
+        if not force and os.clock() - promptScan.t < 10 then return promptScan.list end
+        local found = {}
+        local tokens = { "santa", "elf", "krampus", "present", "gift", "christmas", "northpole", "chimney", "tree", "delivery", "snowman", "butler", "inspector", "bandit" }
+        local function relevant(name)
+            local lower = string.lower(name)
+            for _, token in ipairs(tokens) do
+                if string.find(lower, token, 1, true) then return true end
+            end
+            return false
+        end
+        eachWorkspaceDescendant(function(inst)
+            if inst:IsA("ProximityPrompt") then
+                if relevant(inst.Name) then
+                    found[#found + 1] = { prompt = inst, owner = inst.Parent }
+                else
+                    local p = inst.Parent
+                    for _ = 1, 8 do
+                        if not p or p == Workspace then break end
+                        if relevant(p.Name) then
+                            found[#found + 1] = { prompt = inst, owner = p }
+                            break
+                        end
+                        p = p.Parent
+                    end
+                end
+            end
+            return false
+        end)
+        promptScan.t, promptScan.list = os.clock(), found
+        return found
+    end
+    local function christmasObjectiveTick()
+        if not christmasAutoObjectives then return end
+        -- the busy flag is cleared in the arrival callback; if another goal replaced the travel, that never runs
+        if christmasObjectiveBusy then
+            if os.clock() - (christmasObjectiveBusy) < 20 then return end
+            christmasObjectiveBusy = false
+        end
+        local hrp = getHRP()
+        if not hrp then return end
+        local best, bestPart, bestDistance
+        for _, item in ipairs(findChristmasPrompts()) do
+            local prompt = item.prompt
+            local owner = item.owner
+            local cf = getInstanceCFrame(owner)
+            local part = owner and (owner:IsA("BasePart") and owner or owner:FindFirstChildWhichIsA("BasePart", true))
+            if prompt.Parent and prompt.Enabled and cf and part then
+                local distance = (hrp.Position - cf.Position).Magnitude
+                local last = christmasPromptCooldown[prompt] or 0
+                if os.clock() - last > 12 and (not bestDistance or distance < bestDistance) then
+                    best, bestPart, bestDistance = prompt, part, distance
+                end
+            end
+        end
+        if not best then return end
+        christmasObjectiveBusy = os.clock()
+        local target = best
+        local maxDistance = tonumber(target.MaxActivationDistance) or 10
+        if bestDistance > math.max(maxDistance - 1, 4) then
+            travelTo(CFrame.new(bestPart.Position + Vector3.new(0, 3, 0)), function()
+                task.delay(0.4, function()
+                    if christmasAutoObjectives and target.Parent and target.Enabled then
+                        if type(fireproximityprompt) == "function" then
+                            pcall(fireproximityprompt, target)
+                            christmasPromptCooldown[target] = os.clock()
+                            Log.add("christmas", "activated detected objective prompt: " .. target:GetFullName())
+                        else
+                            Log.add("christmas", "executor has no fireproximityprompt for: " .. target:GetFullName())
+                        end
+                    end
+                    christmasObjectiveBusy = false
+                end)
+            end)
+        else
+            if type(fireproximityprompt) == "function" then
+                pcall(fireproximityprompt, target)
+                christmasPromptCooldown[target] = os.clock()
+                Log.add("christmas", "activated detected objective prompt: " .. target:GetFullName())
+            else
+                Log.add("christmas", "executor has no fireproximityprompt for: " .. target:GetFullName())
+            end
+            christmasObjectiveBusy = false
+        end
+    end
+    christmasTab.Button("Start auto Christmas objectives", function()
+        if farmActive() then
+            notify("Christmas", "Stop quest/event mob farming before starting objective navigation; both control movement.", "err")
+            return
+        end
+        if type(fireproximityprompt) ~= "function" then
+            notify("Christmas", "This Delta session does not expose fireproximityprompt; objective auto-activation cannot run.", "err")
+            return
+        end
+        christmasAutoObjectives = true
+        startLoop("christmasObjectives", 1, christmasObjectiveTick)
+        eventStatus.Set("Status: auto-scanning and visiting Christmas prompts")
+        notify("Christmas", "Objective automation started. It will visit detected Christmas prompts only.", "ok")
+    end)
+    christmasTab.Button("Stop auto Christmas objectives", function()
+        christmasAutoObjectives = false
+        christmasObjectiveBusy = false
+        stopLoop("christmasObjectives")
+        clearGoal("travel")
+        eventStatus.Set("Status: Christmas objective automation stopped")
+        notify("Christmas", "Objective automation stopped.", "ok")
+    end)
+    christmasTab.Button("Scan and print all Christmas prompts", function()
+        local prompts = findChristmasPrompts(true)
+        for i, item in ipairs(prompts) do
+            if i <= 100 then
+                local cf = getInstanceCFrame(item.owner)
+                Log.add("christmas", string.format("prompt %d | %s | %s", i, item.prompt:GetFullName(), cf and string.format("%.0f, %.0f, %.0f", cf.Position.X, cf.Position.Y, cf.Position.Z) or "no position"))
+            end
+        end
+        notify("Christmas", #prompts .. " Christmas-related prompt(s) found. Details in Console.", #prompts > 0 and "ok" or "err")
+    end)
+
+    christmasTab.Label("Automation uses detected live objects and existing hub systems. Delivery chains, UI-only choices, tree decoration rules and Winter Gacha purchase steps may still need manual confirmation if the game does not expose them as prompts.")
+end
+
+-- Server tab
+local serverTab = win.Tab("Server")
+do
+    serverTab.Section("Server browser")
+    UI.serverLbl = serverTab.Label("Server: ...")
+    local serverDD = serverTab.Dropdown("Server", {}, nil, function() end)
+    serverTab.Button("Fetch the server list", function()
+        task.spawn(function()
+            local list, err = X.fetchServers()
+            if not list then notify("Servers", "Could not fetch: " .. tostring(err), "err") return end
+            X.servers = list
+            serverDD.SetOptions(X.serverOptions())
+            notify("Servers", #list .. " server(s) loaded.", "ok")
+        end)
+    end)
+    serverTab.Button("Join the selected server", function()
+        local sv = X.serverMap[serverDD.Get()]
+        if not sv then notify("Servers", "Fetch the list and pick a server first.", "err") return end
+        X.joinJob(sv.id)
+    end)
+    serverTab.Slider("Hop target: minimum players", 1, 40, State.srvMin, function(v) State.srvMin = v end, 1)
+    serverTab.Slider("Hop target: maximum players", 1, 40, State.srvMax, function(v) State.srvMax = v end, 1)
+    serverTab.Button("Hop to a random server in that range", function()
+        task.spawn(function()
+            local list, err = X.fetchServers()
+            if not list then notify("Servers", "Could not fetch: " .. tostring(err), "err") return end
+            local pool = {}
+            for _, sv in ipairs(list) do
+                if sv.id ~= game.JobId and sv.playing >= State.srvMin and sv.playing <= State.srvMax and sv.playing < sv.max then pool[#pool + 1] = sv end
+            end
+            if #pool == 0 then notify("Servers", "No server has between " .. State.srvMin .. " and " .. State.srvMax .. " players.", "err") return end
+            X.joinJob(pool[math.random(1, #pool)].id)
+        end)
+    end)
+    serverTab.Button("Rejoin this exact server", rejoin)
+    serverTab.Button("Copy a join script for this server", function()
+        local text = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%d, "%s", game.Players.LocalPlayer)', game.PlaceId, game.JobId)
+        if copyText(text) then notify("Servers", "Join script copied.", "ok") else notify("Servers", "No clipboard API.", "err") end
+    end)
+end
+
+-- Join User tab: look up a Roblox username and try to join their current public game.
+local joinUserTab = win.Tab("Join User")
+do
+    joinUserTab.Section("Join a user's game")
+    local joinNameBox = joinUserTab.TextBox("Roblox username", "Enter exact username (not display name)", function() end)
+    joinUserTab.Label("Works only when Roblox presence data is accessible and the user is in a joinable game.")
+    joinUserTab.Button("Find user and join", function()
+        task.spawn(function()
+            local username = string.gsub(joinNameBox.Get() or "", "^%s*(.-)%s*$", "%1")
+            if username == "" then notify("Join User", "Enter a Roblox username first.", "err") return end
+            local okId, userId = pcall(function() return Players:GetUserIdFromNameAsync(username) end)
+            if not okId or not userId then notify("Join User", "Username not found or lookup failed.", "err") return end
+            if not Cap.http then notify("Join User", "This executor has no HTTP request support for presence lookup.", "err") return end
+            local okReq, response = pcall(Cap.http, {
+                Url = "https://presence.roblox.com/v1/presence/users",
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = HttpService:JSONEncode({ userIds = { userId } })
+            })
+            if not okReq or not response or not response.Body then
+                notify("Join User", "Could not read Roblox presence. Try joining through Roblox Friends instead.", "err") return
+            end
+            local okJson, data = pcall(function() return HttpService:JSONDecode(response.Body) end)
+            local presence = okJson and data and data.userPresences and data.userPresences[1]
+            if not presence or presence.userPresenceType ~= 2 or not presence.gameId or presence.gameId == "" then
+                notify("Join User", username .. " is not in a joinable game, or Roblox did not return their server.", "err") return
+            end
+            local placeId = tonumber(presence.placeId) or game.PlaceId
+            if placeId ~= game.PlaceId then
+                notify("Join User", "They are playing a different experience. Join them through Roblox profile/Friends.", "err") return
+            end
+            X.joinJob(tostring(presence.gameId))
+        end)
+    end)
+end
+
+-- Alerts tab
+local alertTab = win.Tab("Alerts")
+do
+    alertTab.Section("Discord webhook")
+    alertTab.TextBox("Webhook URL", "https://discord.com/api/webhooks/...", function(text) State.webhookUrl = text end)
+    alertTab.TextBox("Message prefix", "e.g. @everyone", function(text) State.alertPrefix = text ~= "" and (text .. " ") or "" end)
+    alertTab.Toggle("Put my username in alerts", true, function(v) State.alertName = v end)
+    alertTab.Button("Send a test message", function()
+        if not Cap.http then notify("Alerts", "No HTTP request function in this executor.", "err") return end
+        if string.sub((State.webhookUrl ~= "" and State.webhookUrl) or State.fruitWebhookUrl, 1, 8) ~= "https://" then notify("Alerts", "Paste an https:// webhook URL first.", "err") return end
+        X.sendWebhook((State.alertName and (LocalPlayer.Name .. ": ") or "") .. "test message from brandz hub")
+        notify("Alerts", "Test message sent.", "ok")
+    end)
+    alertTab.Section("Send an alert when")
+    alertTab.Toggle("I level up", false, function(v) State.alerts.level = v end)
+    alertTab.Toggle("A raid finishes", false, function(v) State.alerts.raid = v end)
+    alertTab.Toggle("Mirage, Kitsune or Prehistoric Island spawns", false, function(v)
+        State.alerts.island = v
+        X.refreshIsleLoop()
+    end)
+    alertTab.Toggle("A boss spawns", false, function(v)
+        State.alerts.boss = v
+        X.refreshBossLoop()
+    end)
+    alertTab.Toggle("A fruit spawns", false, function(v)
+        State.alerts.fruit = v
+        refreshFruitLoop()
+    end)
+    alertTab.Toggle("I die", false, function(v) State.alerts.death = v end)
+end
+
+-- Automation tab
+local autoTab = win.Tab("Automation")
+do
+    autoTab.Section("Timers (0 = off)")
+    autoTab.Slider("Hop server every", 0, 120, State.autoHopMin, function(v) State.autoHopMin = v X.autoLast.hop = nil end, 1, " min")
+    autoTab.Slider("Rejoin every", 0, 240, State.autoRejoinMin, function(v) State.autoRejoinMin = v X.autoLast.rejoin = nil end, 1, " min")
+    autoTab.Slider("Play the selected macro every", 0, 120, State.autoMacroMin, function(v) State.autoMacroMin = v X.autoLast.macro = nil end, 1, " min")
+    autoTab.Slider("Re-equip my weapon every", 0, 300, State.autoEquipSec, function(v) State.autoEquipSec = v X.autoLast.equip = nil end, 5, " s")
+    autoTab.Slider("Reset my character every", 0, 120, State.autoResetMin, function(v) State.autoResetMin = v X.autoLast.reset = nil end, 1, " min")
+    autoTab.Slider("Stop everything after (0 = off)", 0, 480, State.autoStopMin, function(v) State.autoStopMin = v X.autoLast.stop = nil end, 5, " min")
+    autoTab.Label("Hop and rejoin need Misc > Re-execute after teleport to keep going.")
+    startLoop("automation", 1, X.automationTick)
+end
+
+-- Misc tab
+local miscTab = win.Tab("Misc")
+miscTab.Section("Session")
+miscTab.Toggle("Anti-AFK", true, function(v) State.antiAfk = v end)
+miscTab.Toggle("Auto rejoin after disconnect", false, function(v)
+    State.autoRejoin = v
+    if v then hookAutoRejoin() end
+end)
+miscTab.Toggle("Low graphics", false, function(v)
+    State.lowGfx = v
+    setLowGfx(v)
+end, "Quality level 1 and post effects off")
+miscTab.Toggle("Disable 3D rendering (AFK saver)", false, function(v)
+    State.no3d = v
+    pcall(function() RunService:Set3dRenderingEnabled(not v) end)
+end, "Black screen, saves battery and GPU")
+miscTab.Section("Update 31 compatibility")
+miscTab.Button("Update 31 compatibility scan", function()
+    local function report(name, value, detail)
+        Log.add("u31", string.format("%-20s %s%s", name, value and "FOUND" or "MISSING", detail and (" | " .. tostring(detail)) or ""))
+    end
+    local enemies = Res.Enemies()
+    local npcs = Res.NPCs()
+    local map = Res.Map()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local level = Res.Level()
+    local fruitList = scanFruits()
+    local seaList = scanSeaTargets()
+    report("Place", Config.Places[game.PlaceId] ~= nil, tostring(game.PlaceId) .. " / " .. tostring(Config.Places[game.PlaceId] or "unknown place"))
+    report("CommF_ RemoteFunction", Res.CommF() ~= nil)
+    report("Player Data.Level", level ~= nil, level ~= nil and tostring(level) or "value unavailable")
+    report("Player Data.Points", Res.Points() ~= nil)
+    report("Workspace.Enemies", enemies ~= nil, enemies and (#enemies:GetChildren() .. " children") or nil)
+    report("Workspace.NPCs", npcs ~= nil, npcs and (#npcs:GetChildren() .. " children") or nil)
+    report("Workspace.Map", map ~= nil, map and (#map:GetChildren() .. " children") or nil)
+    report("Remotes folder", remotes ~= nil)
+    report("Redeem remote", remotes and remotes:FindFirstChild("Redeem") ~= nil)
+    report("Sea target candidates", #seaList > 0, #seaList .. " candidate(s) via current configured patterns")
+    report("Fruit candidates", #fruitList > 0, #fruitList .. " candidate(s) via current name filter")
+    report("Character", getHRP() ~= nil)
+    report("Quest module", Res.QuestModule() ~= nil)
+    Log.add("u31", "This scan is observational. FOUND means a client object exists, not that a feature or remote is confirmed compatible.")
+    notify("Update 31 scan", "Compatibility observations printed to Console.")
+end)
+miscTab.Button("Copy build fingerprint", function()
+    local sea = Config.Places[game.PlaceId] or "unknown"
+    local fingerprint = string.format("Brandz Hub | PlaceId=%s | PlaceVersion=%s | Sea=%s | JobId=%s | Executor=%s | Client=%s",
+        tostring(game.PlaceId), tostring(game.PlaceVersion), sea, string.sub(tostring(game.JobId), 1, 8),
+        tostring(Platform.executor), "2.1.0")
+    Log.add("fingerprint", fingerprint)
+    if copyText(fingerprint) then notify("Build fingerprint", "Copied to clipboard.", "ok") else notify("Build fingerprint", "Fingerprint printed to Console.") end
+end)
+miscTab.Section("Discovery tools")
+local remoteToggle
+remoteToggle = miscTab.Toggle("Remote logger", false, function(v)
+    if v and not installRemoteHook() then
+        notify("Remote logger", "hookmetamethod/getnamecallmethod not available in this executor.", "err")
+        remoteToggle.Set(false, true)
+        return
+    end
+    State.remoteLog = v
+    updateHookEnabled()
+end, "Logs FireServer/InvokeServer from game scripts to Console")
+miscTab.Button("Resolver status", function()
+    local function line(name, v, extra)
+        Log.add("probe", string.format("%-14s %s%s", name, v ~= nil and "OK" or "MISSING", extra and (" " .. extra) or ""))
+    end
+    line("Enemies", Res.Enemies())
+    line("CommF_", Res.CommF())
+    line("Data.Level", Res.Level(), tostring(Res.Level()))
+    line("Data.Points", Res.Points(), tostring(Res.Points()))
+    line("Quest gui", Res.QuestActive(), tostring(Res.QuestActive()))
+    line("HasBuso", Res.HasHaki(), tostring(Res.HasHaki()))
+    line("Quests module", Res.QuestModule() and #QuestDB.entries > 0 or nil, QuestDB.count() .. " usable entries")
+    line("EnemySpawns", Res.EnemySpawns())
+    line("Map", Res.Map())
+    line("NPCs", Res.NPCs())
+    line("SeaBeasts folder", Workspace:FindFirstChild("SeaBeasts"))
+    Log.add("probe", "Tool ToolTips you own: " .. (function() local t = listToolTips() return t ~= "" and t or "none" end)())
+    line("Boats folder", Workspace:FindFirstChild("Boats"))
+    line("Remotes.Redeem", ReplicatedStorage:FindFirstChild("Remotes") and ReplicatedStorage.Remotes:FindFirstChild("Redeem"))
+    Log.add("probe", "learned givers: " .. (function() local n = 0 for _ in pairs(QuestDB.givers) do n = n + 1 end return n end)())
+    Log.add("probe", "Place: " .. (Config.Places[game.PlaceId] or "not in Config.Places") .. ", valid quests: " .. #Farm.valid)
+    Log.add("probe", "caps: hook=" .. tostring(Cap.hook) .. " files=" .. tostring(Cap.files) .. " hiddenprop=" .. tostring(Cap.hiddenprop) .. " touch=" .. tostring(Cap.touch))
+    notify("Resolver status", "Results in Console.")
+end)
+miscTab.Button("List enemies", function()
+    local folder = Res.Enemies()
+    if not folder then notify("Enemies", "workspace.Enemies not found.", "err") return end
+    local counts, names = {}, {}
+    for _, m in ipairs(folder:GetChildren()) do
+        if not counts[m.Name] then names[#names + 1] = m.Name end
+        counts[m.Name] = (counts[m.Name] or 0) + 1
+    end
+    table.sort(names)
+    for _, n in ipairs(names) do Log.add("enemy", n .. " x" .. counts[n]) end
+    notify("Enemies", #names .. " distinct name(s), details in Console.")
+end)
+miscTab.Button("Copy position as Vector3", function()
+    local hrp = getHRP()
+    if not hrp then notify("Position", "No character.", "err") return end
+    local p = hrp.Position
+    local s = string.format("Vector3.new(%.1f, %.1f, %.1f)", p.X, p.Y, p.Z)
+    Log.add("pos", s)
+    if copyText(s) then notify("Position", "Copied " .. s, "ok") else notify("Position", s) end
+end)
+miscTab.Section("Script")
+miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() end end)
+
+do
+    miscTab.Section("HUD and interface")
+    local hudLabel = new("TextLabel", {
+        Parent = win.gui, BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.25, BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(260, 20),
+        Text = "", Font = Enum.Font.Code, TextSize = 12, TextColor3 = Theme.Text, Visible = false,
+    })
+    corner(hudLabel, 6)
+    UI.hud = hudLabel
+    miscTab.Toggle("FPS / ping HUD", false, function(v) hudLabel.Visible = v end)
+    miscTab.Toggle("Level-up notifier", true, function(v) State.levelNotify = v end)
+    miscTab.Slider("Menu scale", 0.7, 1.4, 1, function(v) win.SetScale(v) end, 0.05, "x")
+    miscTab.Button("Copy device and executor info", function()
+        local s = Platform.name .. " | " .. Platform.executor .. " | PlaceId " .. tostring(game.PlaceId)
+        if copyText(s) then notify("Device", s, "ok") else notify("Device", s) end
+    end)
+    miscTab.Section("Settings")
+    local function snapshot()
+        local values = {}
+        for _, e in ipairs(win.Registry) do
+            local ok, v = pcall(e.obj.Get)
+            if ok and (type(v) == "boolean" or type(v) == "number" or type(v) == "string") then values[e.key] = v end
+        end
+        return values
+    end
+    local function apply(values)
+        local n = 0
+        for _, e in ipairs(win.Registry) do
+            local v = values[e.key]
+            local right = (e.kind == "toggle" and type(v) == "boolean") or (e.kind == "slider" and type(v) == "number")
+                or (e.kind == "dropdown" and type(v) == "string")
+            if right and e.key ~= "Misc/Auto-load saved settings" then
+                local ok, err = pcall(e.obj.Set, v)
+                if ok then n = n + 1 else Log.add("err", "settings " .. e.key .. ": " .. tostring(err)) end
+            end
+        end
+        return n
+    end
+    function X.loadSettings(onlyIfAutoload)
+        if not Cap.files then
+            if not onlyIfAutoload then notify("Settings", "No file API in this executor.", "err") end
+            return
+        end
+        local ok, raw = pcall(function()
+            if isfile(Config.SettingsFile) then return readfile(Config.SettingsFile) end
+            return nil
+        end)
+        if not ok or type(raw) ~= "string" then
+            if not onlyIfAutoload then notify("Settings", "No saved settings file yet.", "err") end
+            return
+        end
+        local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not ok2 or type(data) ~= "table" or type(data.values) ~= "table" then
+            notify("Settings", "Settings file unreadable, ignored.", "err")
+            return
+        end
+        if onlyIfAutoload and data.autoload ~= true then return end
+        local n = apply(data.values)
+        notify("Settings", "Applied " .. n .. " value(s).", "ok")
+    end
+    miscTab.Button("Save settings", function()
+        if not Cap.files then notify("Settings", "No file API in this executor.", "err") return end
+        local payload = { autoload = State.autoload == true, values = snapshot() }
+        local ok, err = pcall(function() writefile(Config.SettingsFile, HttpService:JSONEncode(payload)) end)
+        if ok then notify("Settings", "Saved.", "ok") else notify("Settings", tostring(err), "err") end
+    end)
+    miscTab.Button("Load settings", function() X.loadSettings(false) end)
+    miscTab.Toggle("Auto-load saved settings", false, function(v) State.autoload = v end, "Applied one second after the hub starts; press Save to store")
+    local function panic()
+        for _, e in ipairs(win.Registry) do
+            if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" then pcall(e.obj.Set, false) end
+        end
+        Macro.stop()
+        clearGoal()
+        notify("Panic", "Every toggle switched off.", "err")
+    end
+    miscTab.Button("Panic: switch everything off", panic)
+    maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+        if not processed and input.KeyCode == Enum.KeyCode.End then panic() end
+    end))
+    miscTab.Section("Server")
+    miscTab.Toggle("Re-execute after teleport", false, function(v)
+        State.reexec = v
+        if v then
+            if not Cap.queue then notify("Re-execute", "queue_on_teleport is not available in this executor.", "err")
+            elseif not (Cap.files and isfile("BFHub.lua")) then notify("Re-execute", "Save this script as BFHub.lua in the executor workspace folder.", "err") end
+        end
+    end, "Needs BFHub.lua saved in the workspace folder")
+    miscTab.Button("Hop to the emptiest server", function() task.spawn(serverHop, "lowest") end)
+    local jobTB = miscTab.TextBox("Join JobId", "paste a JobId", function() end)
+    miscTab.Button("Join that server", function() X.joinJob(jobTB.Get()) end)
+    miscTab.Section("Performance")
+    miscTab.Toggle("Disable particle emitters", false, function(v)
+        State.particlesOff = v
+        X.setParticles(v)
+    end)
+    miscTab.Toggle("Disable shadows", false, function(v)
+        State.shadowsOff = v
+        X.setShadows(v)
+    end)
+end
+
+do
+    miscTab.Section("Comfort")
+    X.hideMenu = function() win.SetVisible(false) end
+    miscTab.Toggle("Mute hub pop-ups", false, function(v) State.muteToasts = v end, "Errors still show; everything stays in Console")
+    miscTab.Toggle("Hide menu when auto farm starts", false, function(v) State.hideOnFarm = v end)
+    miscTab.Button("Print players in server", function()
+        local hrp = getHRP()
+        for _, p in ipairs(Players:GetPlayers()) do
+            local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            local d = (r and hrp) and string.format("%.0f st", (r.Position - hrp.Position).Magnitude) or "?"
+            Log.add("player", p.Name .. " (" .. p.DisplayName .. ") " .. d)
+        end
+        notify("Players", #Players:GetPlayers() .. " player(s), details in Console.")
+    end)
+    miscTab.Toggle("Limit FPS", false, function(v)
+        State.fpsCapOn = v
+        if type(setfpscap) ~= "function" then notify("FPS limit", "setfpscap is not available in this executor.", "err") return end
+        pcall(setfpscap, v and State.fpsCap or 0)
+    end)
+    miscTab.Slider("FPS limit value", 15, 240, State.fpsCap, function(v)
+        State.fpsCap = v
+        if State.fpsCapOn and type(setfpscap) == "function" then pcall(setfpscap, v) end
+    end, 5)
+    miscTab.Toggle("Mute game audio", false, function(v)
+        State.muteAudio = v
+        pcall(function()
+            local gs = UserSettings():GetService("UserGameSettings")
+            if v then
+                X.audioOrig = X.audioOrig or gs.MasterVolume
+                gs.MasterVolume = 0
+            elseif X.audioOrig then
+                gs.MasterVolume = X.audioOrig
+                X.audioOrig = nil
+            end
+        end)
+    end)
+end
+
+do
+    miscTab.Section("Hub tools")
+    miscTab.Toggle("Notify when players join or leave", false, function(v) State.notifyJoins = v end)
+    maid:Give(Players.PlayerAdded:Connect(function(p)
+        if State.notifyJoins then notify("Player joined", p.DisplayName) end
+    end))
+    maid:Give(Players.PlayerRemoving:Connect(function(p)
+        if State.notifyJoins then notify("Player left", p.DisplayName) end
+    end))
+    function X.saveSettingsNow()
+        if not Cap.files then return false end
+        local values = {}
+        for _, e in ipairs(win.Registry) do
+            local ok, v = pcall(e.obj.Get)
+            if ok and (type(v) == "boolean" or type(v) == "number" or type(v) == "string") then values[e.key] = v end
+        end
+        return (pcall(function()
+            writefile(Config.SettingsFile, HttpService:JSONEncode({ autoload = State.autoload == true, values = values }))
+        end))
+    end
+    miscTab.Slider("Auto-save settings every (0 = off)", 0, 30, State.autoSaveMin, function(v)
+        State.autoSaveMin = v
+        if v > 0 then
+            startLoop("autosave", v * 60, function() X.saveSettingsNow() end)
+        else
+            stopLoop("autosave")
+        end
+    end, 1, " min")
+    miscTab.Button("Print executor capabilities", function()
+        Log.add("caps", "hookmetamethod=" .. tostring(Cap.hook) .. " checkcaller=" .. tostring(Cap.checkcaller) .. " files=" .. tostring(Cap.files)
+            .. " http=" .. tostring(Cap.http ~= nil) .. " clipboard=" .. tostring(Cap.clipboard ~= nil) .. " queue=" .. tostring(Cap.queue ~= nil)
+            .. " hiddenprop=" .. tostring(Cap.hiddenprop) .. " touch=" .. tostring(Cap.touch))
+        Log.add("caps", "fireproximityprompt=" .. tostring(type(fireproximityprompt) == "function") .. " fireclickdetector=" .. tostring(type(fireclickdetector) == "function")
+            .. " getupvalues=" .. tostring(type(getupvalues) == "function" or (type(debug) == "table" and type(debug.getupvalues) == "function"))
+            .. " setfpscap=" .. tostring(type(setfpscap) == "function"))
+        notify("Capabilities", "Printed to Console.")
+    end)
+    miscTab.Button("Copy the last error line", function()
+        for i = #Log.lines, 1, -1 do
+            if string.sub(Log.lines[i], 1, 5) == "[err]" then
+                if copyText(Log.lines[i]) then notify("Console", "Copied.", "ok") else notify("Console", Log.lines[i], "err") end
+                return
+            end
+        end
+        notify("Console", "No errors logged.", "ok")
+    end)
+    miscTab.Button("Delete the saved settings file", function()
+        if type(delfile) == "function" and Cap.files and isfile(Config.SettingsFile) then
+            pcall(delfile, Config.SettingsFile)
+            notify("Settings", "Saved settings deleted.", "ok")
+        else
+            notify("Settings", "Nothing to delete, or delfile is not available.", "err")
+        end
+    end)
+end
+
+-- Console tab
+local consoleTab = win.Tab("Console")
+consoleTab.Button("Clear log", function()
+    Log.lines = {}
+    Log.dirty = true
+end)
+consoleTab.Button("Copy log", function()
+    if copyText(table.concat(Log.lines, "\n")) then notify("Console", "Log copied.", "ok") else notify("Console", "No clipboard API.", "err") end
+end)
+consoleTab.Dropdown("Show", { "All", "err", "cmd", "remote", "macro", "quest", "probe", "farm", "sea", "fruit", "learn", "info", "warn" }, "All", function(v)
+    State.logFilter = v
+    Log.dirty = true
+end)
+consoleTab.Button("Save log to file", function()
+    if not Cap.files then notify("Console", "No file API in this executor.", "err") return end
+    local ok, err = pcall(function() writefile(Config.LogFile, table.concat(Log.lines, "\n")) end)
+    if ok then notify("Console", "Saved to " .. Config.LogFile, "ok") else notify("Console", tostring(err), "err") end
+end)
+consoleTab.Button("Copy last 20 lines", function()
+    local first = math.max(1, #Log.lines - 19)
+    if copyText(table.concat(Log.lines, "\n", first, #Log.lines)) then notify("Console", "Copied.", "ok") else notify("Console", "No clipboard API.", "err") end
+end)
+consoleTab.Section("Display")
+consoleTab.Slider("Lines shown", 20, 150, State.logLines, function(v)
+    State.logLines = v
+    Log.dirty = true
+end, 5)
+consoleTab.TextBox("Search log", "text to find", function(text)
+    State.logSearch = string.lower(text)
+    Log.dirty = true
+end)
+consoleTab.Toggle("Pause updates", false, function(v)
+    State.logPause = v
+    Log.dirty = true
+end)
+consoleTab.Toggle("Show timestamps", false, function(v) Log.showTime = v end, "Applies to new lines only")
+consoleTab.Button("Copy errors only", function()
+    local out = {}
+    for _, line in ipairs(Log.lines) do
+        if string.sub(line, 1, 5) == "[err]" then out[#out + 1] = line end
+    end
+    if #out == 0 then notify("Console", "No errors logged.", "ok") return end
+    if copyText(table.concat(out, "\n")) then notify("Console", #out .. " error line(s) copied.", "ok") else notify("Console", "No clipboard API.", "err") end
+end)
+local function filteredLog()
+    local f = State.logFilter
+    local search = State.logSearch
+    local picked = {}
+    for i = #Log.lines, 1, -1 do
+        local line = Log.lines[i]
+        local kindOk = f == "All" or string.sub(line, 1, #f + 2) == "[" .. f .. "]"
+        if kindOk and (search == "" or string.find(string.lower(line), search, 1, true)) then
+            picked[#picked + 1] = line
+            if #picked >= State.logLines then break end
+        end
+    end
+    local ordered = {}
+    for i = #picked, 1, -1 do ordered[#ordered + 1] = picked[i] end
+    return table.concat(ordered, "\n")
+end
+consoleTab.Section("Tools")
+consoleTab.TextBox("Add a note line", "type, then press enter", function(text, enter)
+    if text ~= "" and enter then Log.add("note", text) end
+end)
+consoleTab.Button("Copy the filtered view", function()
+    if copyText(filteredLog()) then notify("Console", "Copied.", "ok") else notify("Console", "No clipboard API.", "err") end
+end)
+consoleTab.Button("Clear error lines only", function()
+    local keep = {}
+    for _, line in ipairs(Log.lines) do
+        if string.sub(line, 1, 5) ~= "[err]" then keep[#keep + 1] = line end
+    end
+    Log.lines = keep
+    Log.dirty = true
+end)
+UI.logCountLbl = consoleTab.Label("0 lines stored")
+local logView = consoleTab.LogView()
+startLoop("ui", 0.5, function()
+    if Log.dirty and not State.logPause then
+        Log.dirty = false
+        logView.Set(filteredLog())
+    end
+    local level = Res.Level()
+    local sea = Config.Places[game.PlaceId] or "Unknown place"
+    win.SetStatus(sea .. "  |  Lv " .. (level and string.format("%.0f", level) or "?") .. "  |  " .. Platform.name .. "  |  " .. Platform.executor)
+    planLbl.Set(QuestDB.describe(level))
+
+    if State.levelNotify and level then
+        if X.lastLevel and level > X.lastLevel then
+            notify("Level up", "You reached level " .. string.format("%.0f", level), "ok")
+            X.alert("level", "reached level " .. string.format("%.0f", level))
+        end
+        X.lastLevel = level
+    end
+
+    if UI.farmStatLbl then
+        if Loops.farm and Farm.startedAt then
+            local el = os.clock() - Farm.startedAt
+            local perHour = el > 5 and Farm.kills / el * 3600 or 0
+            UI.farmStatLbl.Set(string.format("Kills %d | %dm %02ds | %.0f/h", Farm.kills, math.floor(el / 60), math.floor(el % 60), perHour))
+        else
+            UI.farmStatLbl.Set("Farm idle")
+        end
+    end
+
+    if UI.fruitCountLbl and os.clock() - (X.lastFruitCount or 0) > 3 then
+        X.lastFruitCount = os.clock()
+        UI.fruitCountLbl.Set("Fruits in server: " .. #scanFruits())
+    end
+
+    if UI.statsLbl then
+        local data = LocalPlayer:FindFirstChild("Data")
+        local function v(n)
+            local x = numberValue(data, n)
+            return x and string.format("%.0f", x) or "?"
+        end
+        UI.statsLbl.Set("Lv " .. v("Level") .. " | Points " .. v("Points") .. " | Beli " .. v("Beli") .. " | Frag " .. v("Fragments"))
+    end
+
+    if UI.boatLbl then
+        local hum = getHum()
+        local seat = hum and hum.SeatPart
+        if seat and (seat:IsA("VehicleSeat") or seat:IsA("Seat")) then
+            local look = seat.CFrame.LookVector
+            local heading = (math.deg(math.atan2(look.X, -look.Z)) + 360) % 360
+            local root = seat.AssemblyRootPart or seat
+            UI.boatLbl.Set(string.format("Heading %.0f | %.0f st/s | x %.0f z %.0f", heading, root.AssemblyLinearVelocity.Magnitude, seat.Position.X, seat.Position.Z))
+        else
+            UI.boatLbl.Set("Not seated on a boat")
+        end
+    end
+
+    if UI.hud and UI.hud.Visible then
+        local ping = X.pingMs()
+        UI.hud.Text = string.format("FPS %.0f | Ping %s ms | %s", X.fps, ping and string.format("%.0f", ping) or "?", Platform.name)
+    end
+
+    if X.infoUpdate then X.infoUpdate() end
+
+    if UI.fastLbl then UI.fastLbl.Set(X.fastStatus()) end
+    if UI.farmTargetLbl then
+        local ft = Farm.target
+        if ft and enemyOk(ft) then
+            local fh = ft:FindFirstChildOfClass("Humanoid")
+            UI.farmTargetLbl.Set(string.format("Target: %s | HP %.0f/%.0f", ft.Name, fh.Health, fh.MaxHealth))
+        else
+            UI.farmTargetLbl.Set("Target: none")
+        end
+    end
+    if UI.flyUp then
+        local show = State.fly and Platform.mobile
+        UI.flyUp.Visible = show
+        UI.flyDown.Visible = show
+    end
+    if State.statMilestone > 0 and level then
+        local m = math.floor(level / State.statMilestone)
+        if X.lastMilestone and m > X.lastMilestone then notify("Milestone", "Level " .. string.format("%.0f", level) .. " reached.", "ok") end
+        X.lastMilestone = m
+    end
+    do
+        local tgt = X.pvp.target
+        if tgt then X.watchT = tgt end
+        if X.watchT then
+            local wh = X.watchT:FindFirstChildOfClass("Humanoid")
+            if wh and wh.Health <= 0 then
+                if State.pvpKillNotify then notify("PvP", X.watchT.Name .. " is down.", "ok") end
+                X.watchT = nil
+            end
+        end
+    end
+    if UI.raidStatLbl then
+        UI.raidStatLbl.Set(string.format("Raids finished: %d | last took %s", X.raidsDone or 0, X.lastRaidDur and string.format("%.0f s", X.lastRaidDur) or "n/a"))
+    end
+    if UI.logCountLbl then UI.logCountLbl.Set(#Log.lines .. " lines stored") end
+    do
+        local dh = getHum()
+        local dead = dh ~= nil and dh.Health <= 0
+        if dead and not X.wasDead then X.alert("death", "died") end
+        X.wasDead = dead
+    end
+    if UI.bossLbl and os.clock() - (X.bossLabelT or 0) > 2 then
+        X.bossLabelT = os.clock()
+        local list = X.bossList()
+        if #list > 0 then
+            UI.bossLbl.Set(string.format("Bosses alive: %d | strongest %s (%.0f HP)", #list, list[1].name, list[1].maxhp))
+        else
+            UI.bossLbl.Set("Bosses alive: none above the HP limit")
+        end
+    end
+    if UI.serverLbl then
+        local age = Workspace.DistributedGameTime
+        UI.serverLbl.Set(string.format("Players %d/%d | server age %dh %02dm | %s", #Players:GetPlayers(), Players.MaxPlayers,
+            math.floor(age / 3600), math.floor(age % 3600 / 60), string.sub(game.JobId, 1, 8)))
+    end
+    if UI.isleLbl and os.clock() - (X.isleLabelT or 0) > 2 then
+        X.isleLabelT = os.clock()
+        local me = getHRP()
+        local sea3 = Config.Places[game.PlaceId] == "Sea 3"
+        for _, def in ipairs(Config.SpecialIslands) do
+            local f = X.findSpecial(def)
+            if f then
+                UI.isleLbl[def.key].Set(string.format("%s: FOUND, %.0f st away (%.0f, %.0f, %.0f)", def.title,
+                    me and (f.pos - me.Position).Magnitude or 0, f.pos.X, f.pos.Y, f.pos.Z))
+            else
+                UI.isleLbl[def.key].Set(def.title .. ": not spawned" .. (sea3 and "" or " (you are not in Sea 3)"))
+            end
+        end
+    end
+    if UI.raidLbl then
+        local isl = X.raidIslands()
+        local count = 0
+        for _ in pairs(isl) do count = count + 1 end
+        UI.raidLbl.Set(string.format("Raid: %s | islands %d | target island %d | chip in bag: %s",
+            X.raidState and "ACTIVE" or (count > 0 and "detecting" or "idle"), count, X.raidIdx, X.hasChip() and "yes" or "no"))
+    end
+
+    if UI.spotDistLbl then
+        local sp = spotDD.Get() and findSpot(spotDD.Get())
+        local hrp = getHRP()
+        if sp and hrp then
+            UI.spotDistLbl.Set(string.format("Distance to %s: %.0f st", sp.name, (sp.pos - hrp.Position).Magnitude))
+        else
+            UI.spotDistLbl.Set("Distance to selected spot: -")
+        end
+    end
+    if UI.seaTargetLbl then
+        local t = nearestSeaTarget()
+        local hrp = getHRP()
+        if t and hrp then
+            UI.seaTargetLbl.Set(string.format("Nearest sea target: %s (%.0f st)", t.inst.Name, (t.part.Position - hrp.Position).Magnitude))
+        else
+            UI.seaTargetLbl.Set("Nearest sea target: none")
+        end
+    end
+    if UI.worldLbl and os.clock() - (X.lastWorldCount or 0) > 3 then
+        X.lastWorldCount = os.clock()
+        UI.worldLbl.Set(string.format("Islands %d | NPCs %d | Chests %d", #listIslands(), #listNPCs(), #scanChests()))
+    end
+    if State.statNotify then
+        local pts = Res.Points()
+        if pts and pts > 0 and (not X.lastPts or pts > X.lastPts) then
+            notify("Stats", string.format("%.0f unspent point(s).", pts))
+        end
+        X.lastPts = pts
+    end
+
+    if UI.attackLbl then
+        if State.lastAttackAt then
+            UI.attackLbl.Set(string.format("Last attack %.1fs ago | %s | %s", os.clock() - State.lastAttackAt, tostring(State.lastAttackTool), State.attackMethod))
+        else
+            UI.attackLbl.Set("No attack sent yet")
+        end
+    end
+
+    if UI.pvpLbl then
+        local pvp = X.pvp
+        local hrp = getHRP()
+        if pvp.target and pvp.part and hrp then
+            local h = pvp.target:FindFirstChildOfClass("Humanoid")
+            UI.pvpLbl.Set(string.format("Target: %s | HP %.0f | %.0f st", pvp.target.Name, h and h.Health or 0, (pvp.part.Position - hrp.Position).Magnitude))
+        else
+            UI.pvpLbl.Set("No target")
+        end
+    end
+end)
+
+-- ============================================================================
+-- Unload and init
+-- ============================================================================
+local function unload()
+    if State.unloaded then return end
+    State.unloaded = true
+    HookState.enabled = false
+    HookState.sink = nil
+    for k in pairs(Loops) do Loops[k] = nil end
+    State.goal = nil
+    State.fly, State.noclip = false, false
+    stopFly()
+    local hum = getHum()
+    if hum and State.wsOn and Orig.ws then hum.WalkSpeed = Orig.ws end
+    if hum and State.jpOn and Orig.jp then hum.JumpPower = Orig.jp end
+    local cam = Workspace.CurrentCamera
+    if cam and State.fovOn and Orig.fov then cam.FieldOfView = Orig.fov end
+    setFullbright(false)
+    State.learnQuests = false
+    Macro.recording = false
+    Macro.playing = nil
+    setLowGfx(false)
+    pcall(function() RunService:Set3dRenderingEnabled(true) end)
+    clearPlayerESP()
+    clearFruitESP()
+    State.aura, State.autoDrive, State.seaAuto, State.seaBeast, State.boatBoost = false, false, false, false, false
+    State.boatNoclip, State.driveNoclip = false, false
+    restoreSeats()
+    restoreBoatCollision()
+    State.aimLock, State.silentAim, State.orbit = false, false, false
+    State.autoRaid, State.raidMode, State.fastAttack, State.isleHunt, State.bossHunt = false, false, false, false, false
+    HookState.silent = false
+    State.lsdESP, State.lsdNotify, State.baristaESP, State.berryESP = false, false, false, false
+    X.finderTick()
+    X.cleanup()
+    clearSeaESP()
+    clearMobESP()
+    clearChestESP()
+    maid:Clean()
+    GENV.BFHub = nil
+end
+GENV.BFHub = { Unload = unload, Version = "2.1.0" }
+
+Spots.onChange = function(selected)
+    spotDD.SetOptions(spotNames())
+    if UI.driveSpotDD then UI.driveSpotDD.SetOptions(spotNames()) end
+    if selected then spotDD.Set(selected, true) end
+end
+loadSpots()
+spotDD.SetOptions(spotNames())
+if UI.driveSpotDD then UI.driveSpotDD.SetOptions(spotNames()) end
+QuestDB.loadGivers()
+Macro.loadFile()
+macroDD.SetOptions(Macro.names())
+Log.add("info", "Quest database: " .. QuestDB.count() .. " entries (" .. QuestDB.source .. "), manual overrides: " .. #Farm.valid)
+if QuestDB.count() == 0 then
+    Log.add("warn", "No quest data readable: auto farm by level will refuse to start. Run Misc > Resolver status.")
+end
+
+task.spawn(function()
+    local done = win.RunSplash(2.5, {
+        "Detecting device: " .. Platform.name,
+        "Executor: " .. Platform.executor,
+        "Reading quest database (" .. QuestDB.count() .. " entries)",
+        "Probing game paths",
+        "Building tabs",
+        "Ready",
+    })
+    if not done or State.unloaded then return end
+    win.SetVisible(true)
+    notify("brandz hub", "Loaded on " .. Platform.name .. ". " .. (Platform.mobile and "Tap the BZ ball to minimize/restore." or "Tap the BZ ball or press RightShift to minimize/restore; End for panic stop."), "ok")
+    X.loadSettings(true)
+end)
