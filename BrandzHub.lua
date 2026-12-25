@@ -1,5 +1,5 @@
 --[[
-    Brandz Hub  -  Blox Fruits hub for Delta (single-file Luau) | Update 31 diagnostics
+    Brandz Hub  -  Blox Fruits hub for Delta (single-file Luau) | Update 31 diagnostics  (no key)
     Author : Gorilla
     Run    : paste into Delta and execute, or  loadstring(readfile("BFHub.lua"))()
 
@@ -31,11 +31,11 @@ local VirtualUser = game:GetService("VirtualUser")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 
--- Fixed access gate. Accepted keys: "brandon" and "Brandon".
--- This is a client-side gate, not secure licensing: the key is present in the script.
+-- Owner greeting: shows a short banner for the owner account. There is no key gate.
+-- Username checks are client-side; this is cosmetic only.
 ;(function()
-    -- Owner bypass: this username skips the key gate automatically.
-    -- Username checks are client-side and can be changed/spoofed; use UserId for real security.
+    -- Owner account gets a 3-second welcome banner.
+    -- (cosmetic, not access control)
     local isOwner = string.lower(LocalPlayer.Name) == "brand_fam666"
     if isOwner then
         local ownerGui = Instance.new("ScreenGui")
@@ -60,91 +60,7 @@ local CoreGui = game:GetService("CoreGui")
         task.delay(3, function()
             if ownerGui and ownerGui.Parent then ownerGui:Destroy() end
         end)
-    else
-    local acceptedKeys = { brandon = true, Brandon = true }
-    local keyReady = false
-    local gate = Instance.new("ScreenGui")
-    gate.Name = "BrandzHubKeyGate"
-    gate.ResetOnSpawn = false
-    gate.IgnoreGuiInset = true
-    local parentOk = pcall(function() gate.Parent = CoreGui end)
-    if not parentOk then gate.Parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
-
-    local frame = Instance.new("Frame")
-    frame.Name = "Gate"
-    frame.Size = UDim2.fromOffset(310, 190)
-    frame.Position = UDim2.new(0.5, -155, 0.5, -95)
-    frame.BackgroundColor3 = Color3.fromRGB(20, 20, 27)
-    frame.BorderSizePixel = 0
-    frame.Parent = gate
-    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
-
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -24, 0, 38)
-    title.Position = UDim2.fromOffset(12, 10)
-    title.BackgroundTransparency = 1
-    title.Text = "brandz hub"
-    title.TextColor3 = Color3.fromRGB(235, 235, 245)
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 17
-    title.Parent = frame
-
-    local input = Instance.new("TextBox")
-    input.Size = UDim2.new(1, -36, 0, 42)
-    input.Position = UDim2.fromOffset(18, 58)
-    input.BackgroundColor3 = Color3.fromRGB(36, 36, 47)
-    input.BorderSizePixel = 0
-    input.PlaceholderText = "Enter access key"
-    input.Text = ""
-    input.ClearTextOnFocus = false
-    input.TextColor3 = Color3.fromRGB(255, 255, 255)
-    input.PlaceholderColor3 = Color3.fromRGB(145, 145, 160)
-    input.Font = Enum.Font.Gotham
-    input.TextSize = 15
-    input.Parent = frame
-    Instance.new("UICorner", input).CornerRadius = UDim.new(0, 8)
-
-    local status = Instance.new("TextLabel")
-    status.Size = UDim2.new(1, -36, 0, 20)
-    status.Position = UDim2.fromOffset(18, 104)
-    status.BackgroundTransparency = 1
-    status.Text = ""
-    status.TextColor3 = Color3.fromRGB(255, 105, 105)
-    status.Font = Enum.Font.Gotham
-    status.TextSize = 12
-    status.Parent = frame
-
-    local submit = Instance.new("TextButton")
-    submit.Size = UDim2.new(1, -36, 0, 38)
-    submit.Position = UDim2.fromOffset(18, 132)
-    submit.BackgroundColor3 = Color3.fromRGB(115, 75, 220)
-    submit.BorderSizePixel = 0
-    submit.Text = "UNLOCK HUB"
-    submit.TextColor3 = Color3.new(1, 1, 1)
-    submit.Font = Enum.Font.GothamBold
-    submit.TextSize = 14
-    submit.Parent = frame
-    Instance.new("UICorner", submit).CornerRadius = UDim.new(0, 8)
-
-    local function checkKey()
-        if acceptedKeys[input.Text] then
-            keyReady = true
-            status.TextColor3 = Color3.fromRGB(105, 225, 145)
-            status.Text = "Access granted"
-            task.wait(0.25)
-            gate:Destroy()
-        else
-            status.TextColor3 = Color3.fromRGB(255, 105, 105)
-            status.Text = "Incorrect key"
-            input.Text = ""
-        end
     end
-    submit.Activated:Connect(checkKey)
-    input.FocusLost:Connect(function(enterPressed)
-        if enterPressed then checkKey() end
-    end)
-    repeat task.wait() until keyReady
-    end -- not owner
 end)()
 
 local GENV = (type(getgenv) == "function" and getgenv()) or _G
