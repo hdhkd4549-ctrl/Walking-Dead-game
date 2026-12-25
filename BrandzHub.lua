@@ -368,6 +368,9 @@ local Config = {
         FreeFruitEnd = 1798340400,                                -- 2026-12-27 03:00 UTC (guides)
         EventEnd = 1799020800,                                    -- 2027-01-04 00:00 UTC (date from guides, hour unknown)
         ChimneyCooldown = 45,                                     -- seconds before revisiting the same chimney (guess)
+        -- Event enemy name parts (guesses). Mobs with no quest near the North Pole also count as event mobs.
+        EnemyTokens = { "elf", "krampus", "gingerbread", "reindeer", "santa", "nutcracker", "christmas", "festive", "grinch", "jolly" },
+        QuestlessRadius = 3000,                                   -- studs around the North Pole for the questless rule
     },
 
     -- Raid data. Recalled from public scripts, unverified on a live build.
@@ -514,7 +517,7 @@ local State = {
     muteToasts = false, hideOnFarm = false, fpsCap = 60, fpsCapOn = false, muteAudio = false,
     logLines = 60, logSearch = "", logPause = false,
     -- v1.6 fast attack + raids
-    fastAttack = true, fastMulti = 4, fastMode = "Auto", fastBurst = 4, fastHitbox = 60, fastInterval = 0.015, fastPerFrame = 15,
+    fastAttack = true, fastMulti = 6, netInterval = 0.03, fastMode = "Auto", fastBurst = 4, fastHitbox = 60, fastInterval = 0.015, fastPerFrame = 15,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
     -- v1.7
@@ -674,6 +677,29 @@ local function stepToward(hrp, goalCF, speed, dt)
     return false
 end
 
+X.rb = { snaps = {} }
+-- Called when the server pulls us back. First drop to 300, then 25 lower per 3 snaps in 10 s (floor 150).
+function X.onSnapBack(g)
+    local rb, now = X.rb, os.clock()
+    local keep = {}
+    for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
+    keep[#keep + 1] = now
+    rb.snaps = keep
+    local newSpeed
+    if State.speed > 300 then
+        newSpeed = 300
+    elseif #keep >= 3 and State.speed > 150 then
+        newSpeed = math.max(150, State.speed - 25)
+        rb.snaps = {}
+    end
+    if newSpeed then
+        State.speed = newSpeed
+        local e = X.regFind and X.regFind("Farm/Travel speed (uncalibrated)")
+        if e then pcall(e.obj.Set, newSpeed, true) end
+        notify("Anti snap-back", "The server pulled you back. Travel speed lowered to " .. newSpeed .. ".", "err")
+    end
+    g.speed = math.min(g.speed, State.speed)
+end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
 end
@@ -706,7 +732,18 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         State.goal = nil
         return
     end
+    -- snap-back detection: the server teleported us backwards since our last step
+    local rb = X.rb
+    if rb.hrp ~= hrp or rb.goal ~= g then rb.hrp, rb.goal, rb.last, rb.dir = hrp, g, nil, nil end
+    if rb.last and rb.dir then
+        local moved = hrp.Position - rb.last
+        if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then X.onSnapBack(g) end
+    end
+    local before = hrp.Position
     local arrived = stepToward(hrp, cf, g.speed, dt)
+    local after = hrp.Position
+    rb.last = after
+    rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
     if arrived and g.once then
         State.goal = nil
         if g.onArrive then task.spawn(g.onArrive) end
@@ -3585,6 +3622,59 @@ function X.replayFire(target)
     fire(f.hit)
     return true
 end
+-- Net method: the RegisterAttack / RegisterHit remotes under ReplicatedStorage.Modules.Net.
+-- Names and arguments are recalled from public scripts (UNVERIFIED). Used only if both remotes exist,
+-- and dropped automatically by the HP check below if they do no damage.
+function X.netRemotes()
+    local f = X.fast
+    if f.netT and os.clock() - f.netT < 10 then return f.netA, f.netH end
+    f.netT = os.clock()
+    local mods = ReplicatedStorage:FindFirstChild("Modules")
+    local net = mods and mods:FindFirstChild("Net")
+    local a = net and net:FindFirstChild("RE/RegisterAttack")
+    local h = net and net:FindFirstChild("RE/RegisterHit")
+    f.netA = (a and a:IsA("RemoteEvent")) and a or nil
+    f.netH = (h and h:IsA("RemoteEvent")) and h or nil
+    return f.netA, f.netH
+end
+function X.netAttack(target)
+    local a, h = X.netRemotes()
+    if not (a and h) then return false end
+    local f, now = X.fast, os.clock()
+    if now - (f.netLast or 0) < State.netInterval then return true end
+    f.netLast = now
+    local hrp = getHRP()
+    if not hrp then return false end
+    if not f.netNearT or now - f.netNearT > 0.2 then
+        f.netNearT, f.netNear = now, {}
+        local folder = Res.Enemies()
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if enemyOk(m) and (m.HumanoidRootPart.Position - hrp.Position).Magnitude <= State.fastHitbox then
+                    f.netNear[#f.netNear + 1] = m
+                    if #f.netNear >= 12 then break end
+                end
+            end
+        end
+    end
+    local list, seen = {}, {}
+    local function add(m)
+        if seen[m] or not enemyOk(m) or #list >= math.max(1, State.fastMulti) then return end
+        local part = m:FindFirstChild("Head") or m:FindFirstChild("HumanoidRootPart")
+        if part then
+            seen[m] = true
+            list[#list + 1] = { m, part }
+        end
+    end
+    if target then add(target) end
+    for _, m in ipairs(f.netNear) do add(m) end
+    if #list == 0 then return false end
+    return (pcall(function()
+        a:FireServer(0)
+        h:FireServer(list[1][2], list)
+    end))
+end
+
 -- extra replay hits on other enemies near the main target (list cached for 0.25 s)
 function X.replayExtra(target)
     local f = X.fast
@@ -3648,7 +3738,9 @@ function X.attackStep(target, light)
     end
     local mode = State.fastMode
     local used = "burst"
-    if (mode == "Auto" and not f.failed.controller or mode == "Controller") and X.controllerAttack() then
+    if not light and (mode == "Auto" and not f.failed.net or mode == "Net") and X.netAttack(target) then
+        used = "net"
+    elseif (mode == "Auto" and not f.failed.controller or mode == "Controller") and X.controllerAttack() then
         used = "controller"
     elseif (mode == "Auto" and not f.failed.replay or mode == "Replay") and f.hit and target and X.replayFire(target) then
         used = "replay"
@@ -3696,8 +3788,8 @@ function X.fastStatus()
     local f = X.fast
     local failed = {}
     for k in pairs(f.failed) do failed[#failed + 1] = k end
-    return string.format("Fast attack: %s | controller %s | learned hit %s | failed: %s",
-        f.method, f.ctrl and "found" or "no", f.hit and f.hit.remote.Name or "not yet", #failed > 0 and table.concat(failed, ",") or "none")
+    return string.format("Fast attack: %s | net %s | controller %s | learned hit %s | failed: %s",
+        f.method, f.netH and "found" or "no", f.ctrl and "found" or "no", f.hit and f.hit.remote.Name or "not yet", #failed > 0 and table.concat(failed, ",") or "none")
 end
 
 -- ============================================================================
@@ -5448,12 +5540,13 @@ end, "Needs network ownership of mobs")
     farmTab.Section("Fast attack")
     farmTab.Toggle("Fast attack", true, function(v) X.enableFast(v) end, "Controller, replay or burst, whichever damages the target")
     X.enableFast(true)
-    farmTab.Dropdown("Fast attack mode", { "Auto", "Controller", "Replay", "Burst" }, State.fastMode, function(v) State.fastMode = v end)
+    farmTab.Dropdown("Fast attack mode", { "Auto", "Net", "Controller", "Replay", "Burst" }, State.fastMode, function(v) State.fastMode = v end)
+    farmTab.Slider("Net hit interval", 0.01, 0.2, State.netInterval, function(v) State.netInterval = v end, 0.01, " s")
     farmTab.Slider("Burst clicks per tick", 1, 6, State.fastBurst, function(v) State.fastBurst = v end, 1, "x")
     farmTab.Slider("Controller hitbox", 20, 120, State.fastHitbox, function(v) State.fastHitbox = v end, 5, " st")
     farmTab.Slider("Fast attack interval", 0.005, 0.2, State.fastInterval, function(v) State.fastInterval = v end, 0.005, " s")
     farmTab.Slider("Attacks per frame", 1, 15, State.fastPerFrame, function(v) State.fastPerFrame = v end, 1, "x")
-    farmTab.Slider("Multi-target hits", 1, 8, State.fastMulti, function(v) State.fastMulti = v end, 1, " mobs")
+    farmTab.Slider("Multi-target hits", 1, 12, State.fastMulti, function(v) State.fastMulti = v end, 1, " mobs")
     UI.fastLbl = farmTab.Label("Fast attack: idle")
     farmTab.Button("Test fast attack on nearest enemy", function()
         local m = findNearestEnemy(nil)
@@ -7967,34 +8060,74 @@ local christmasTab = win.Tab("Christmas")
         return nil
     end
 
-    local function refreshEvent()
+    -- Event-mob detection: name tokens first, then "no quest uses this mob and it stands near the North Pole".
+    local XM = { npT = -1e9, np = nil, npCf = nil, questMobs = nil, questN = -1 }
+    function XM.northPole(force)
+        if force or os.clock() - XM.npT > 60 then
+            XM.np, XM.npCf = findNorthPole()
+            XM.npT = os.clock()
+        end
+        return XM.np, XM.npCf
+    end
+    function XM.isQuestMob(name)
+        if not XM.questMobs or XM.questN ~= #QuestDB.entries + #Farm.valid then
+            XM.questMobs, XM.questN = {}, #QuestDB.entries + #Farm.valid
+            for _, q in ipairs(QuestDB.entries) do if q.mob then XM.questMobs[q.mob] = true end end
+            for _, q in ipairs(Farm.valid) do if q.mob then XM.questMobs[q.mob] = true end end
+        end
+        return XM.questMobs[name] == true
+    end
+    function XM.isEventMob(mob)
+        local lower = string.lower(mob.Name)
+        for _, t in ipairs(Config.ChristmasEvent.EnemyTokens) do
+            if string.find(lower, t, 1, true) then return true end
+        end
+        if XM.npCf and next(XM.questMobs or {}) and not XM.isQuestMob(mob.Name) then
+            local root = mob:FindFirstChild("HumanoidRootPart")
+            if root and (root.Position - XM.npCf.Position).Magnitude <= Config.ChristmasEvent.QuestlessRadius then return true end
+        end
+        return false
+    end
+
+    local function refreshEvent(silent)
         local names, seen = {}, {}
+        local northPole, northCf = XM.northPole(silent ~= true)
+        XM.isQuestMob("")
         local enemies = Res.Enemies()
         if enemies then
             for _, mob in ipairs(enemies:GetChildren()) do
-                local lower = string.lower(mob.Name)
-                if enemyOk(mob) and (string.find(lower, "elf", 1, true) or string.find(lower, "krampus", 1, true)) then
+                if enemyOk(mob) and XM.isEventMob(mob) then
                     if not seen[mob.Name] then seen[mob.Name] = true names[#names + 1] = mob.Name end
                 end
             end
         end
         table.sort(names)
+        local current = eventMobDD.Get()
         eventMobOptions = #names > 0 and names or { "No live Elf/Krampus found" }
         eventMobDD.SetOptions(eventMobOptions)
-        eventMobDD.Set(eventMobOptions[1], true)
+        if not (current and seen[current]) then eventMobDD.Set(eventMobOptions[1], true) end
 
-        local northPole, northCf = findNorthPole()
         local candy = readCandy()
         candyStatus.Set(candy ~= nil and ("Candy: " .. tostring(candy)) or "Candy: not found in player Data")
         eventStatus.Set(string.format("Sea: %s | Event enemies: %d | North Pole: %s",
             tostring(Config.Places[game.PlaceId] or "unknown"), #names, northPole and northPole:GetFullName() or "not detected"))
+        if silent == true then return northPole, northCf end
         Log.add("christmas", "scan: " .. #names .. " live event enemy type(s); North Pole=" .. (northPole and northPole:GetFullName() or "missing") .. "; Candy=" .. tostring(candy or "unknown"))
         for _, name in ipairs(names) do Log.add("christmas", "live target: " .. name) end
-        notify("Christmas", "Scan complete. Details are in Console.", (#names > 0 or northCf ~= nil) and "ok" or "err")
+        notify("Christmas", "Scan complete: " .. #names .. " event enemy type(s). Details are in Console.", (#names > 0 or northCf ~= nil) and "ok" or "err")
         return northPole, northCf
     end
 
     christmasTab.Button("Scan Christmas event", refreshEvent)
+    christmasTab.Toggle("Auto scan every 10 s", true, function(v)
+        if v then startLoop("christmasAutoScan", 10, function() refreshEvent(true) end) else stopLoop("christmasAutoScan") end
+    end, "Keeps the enemy list, Candy and North Pole status fresh")
+    startLoop("christmasAutoScan", 10, function() refreshEvent(true) end)
+    christmasTab.Button("Print every enemy name in this server", function()
+        local names = listEnemyNames()
+        for _, n in ipairs(names) do Log.add("christmas", "enemy: " .. n .. (XM.isQuestMob(n) and " (quest mob)" or " (NO quest)")) end
+        notify("Christmas", #names .. " enemy name(s) printed to Console. Screenshot them for a name fix.", "ok")
+    end)
     christmasTab.Button("Travel to North Pole (if detected)", function()
         local inst, cf = findNorthPole()
         if not cf then
@@ -8047,9 +8180,10 @@ local christmasTab = win.Tab("Christmas")
         local hrp = getHRP()
         local bestName, bestDistance
         if enemies and hrp then
+            XM.northPole(false)
+            XM.isQuestMob("")
             for _, mob in ipairs(enemies:GetChildren()) do
-                local lower = string.lower(mob.Name)
-                if enemyOk(mob) and (string.find(lower, "elf", 1, true) or string.find(lower, "krampus", 1, true)) then
+                if enemyOk(mob) and XM.isEventMob(mob) then
                     local root = mob:FindFirstChild("HumanoidRootPart")
                     local distance = root and (root.Position - hrp.Position).Magnitude or math.huge
                     if not bestDistance or distance < bestDistance then bestName, bestDistance = mob.Name, distance end
@@ -8065,7 +8199,16 @@ local christmasTab = win.Tab("Christmas")
                 eventStatus.Set("Status: auto-farming nearest event enemy " .. bestName)
             end
         else
-            eventStatus.Set("Status: waiting for a live Elf/Krampus spawn")
+            local farmEntry = X.regFind("Farm/Auto farm selected mob")
+            if farmEntry and farmEntry.obj.Get() then farmEntry.obj.Set(false) end
+            local _, npCf = XM.northPole(false)
+            local hrp2 = getHRP()
+            if npCf and hrp2 and (hrp2.Position - npCf.Position).Magnitude > 300 and not State.goal then
+                eventStatus.Set("Status: no event mobs here, flying to the North Pole to wait for spawns")
+                travelTo(npCf + Vector3.new(0, 40, 0))
+            else
+                eventStatus.Set("Status: waiting for event mobs to spawn" .. (npCf and "" or " (North Pole not detected: go to the event island)"))
+            end
         end
     end
     christmasTab.Button("Start auto-farm all Elf/Krampus spawns", function()
