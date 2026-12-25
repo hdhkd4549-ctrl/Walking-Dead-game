@@ -339,6 +339,25 @@ local Config = {
         { key = "prehistoric", title = "Prehistoric Island", patterns = { "prehistoric" } },
     },
 
+    -- Server Finder. Every name below is recalled from public scripts and UNVERIFIED on a live build.
+    -- Matching is a case-insensitive substring of the model/NPC name, so if a target never matches,
+    -- stand next to it, run Misc > Copy nearby names (or Dex) and fix the text here.
+    FinderBosses = {
+        "Dough King", "Cake Prince", "rip_indra True Form", "Soul Reaper", "Darkbeard", "Cursed Captain",
+        "Tyrant of the Skies", "Order", "Don Swan", "Greybeard", "Beautiful Pirate", "Island Empress",
+        "Kilo Admiral", "Captain Elephant", "Diablo", "Deandre", "Urban",
+    },
+    -- NPCs that only exist in some servers. Searched under workspace.NPCs only.
+    FinderNpcs = {
+        { key = "swords", title = "Legendary Sword Dealer (Shisui / Wando / Saddi)", patterns = { "legendary sword" } },
+        { key = "auras", title = "Master of Auras (Haki colors)", patterns = { "master of auras", "barista cousin" } },
+    },
+    -- Lighting.Sky.MoonTextureId asset id(s) shown on a full moon. Unverified; add ids if it never triggers.
+    FullMoonTextures = { "9709149431" },
+    TempleOfTimePatterns = { "temple of time", "templeoftime" },
+    PresentPatterns = { "present", "gift" },
+    FinderFile = "BFHub_finder.json",
+
     -- Raid data. Recalled from public scripts, unverified on a live build.
     Raid = {
         Chips = { "Flame", "Ice", "Quake", "Light", "Dark", "String", "Rumble", "Magma", "Human: Buddha", "Sand", "Bird: Phoenix", "Dough" },
@@ -429,11 +448,11 @@ local State = {
     -- farm
     mob = nil, weapon = nil, attackMethod = "All",
     farmMob = false, levelFarm = false,
-    height = 8, speed = 200,
+    height = 8, speed = 300,
     autoEquip = true, autoHaki = false, bring = false,
     -- movement / player
     goal = nil, noclip = false, smooth = true,
-    wsOn = false, ws = 50, jpOn = false, jp = 80,
+    wsOn = false, ws = 300, jpOn = false, jp = 80,
     infJump = false, fly = false, flySpeed = 80,
     fovOn = false, fov = 90, fullbright = false,
     -- esp / fruits
@@ -4575,43 +4594,169 @@ local function buildUI()
         return scr / 2
     end
 
-    -- loading screen: the menu stays hidden until RunSplash finishes
+    -- loading screen: the menu stays hidden until RunSplash finishes.
+    -- Everything lives in SP to keep this function under Luau's 200-local limit.
     main.Visible = false
-    local splash = new("Frame", {
-        Parent = gui, BackgroundColor3 = Theme.Bg, BackgroundTransparency = 0.18, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(300, 120),
+    local SP = { snow = {}, conns = {}, dotList = {} }
+    SP.purple = Color3.fromRGB(168, 112, 255)
+    SP.backdrop = new("Frame", {
+        Parent = gui, BackgroundColor3 = Color3.fromRGB(4, 6, 12), BackgroundTransparency = 1, BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1), ZIndex = 50,
     })
-    corner(splash, 12)
-    stroke(splash, Theme.Stroke, 1)
+    SP.blur = Instance.new("BlurEffect")
+    SP.blur.Size = 0
+    pcall(function() SP.blur.Parent = Lighting end)
+    for i = 1, 26 do
+        local s = 2 + (i % 3) * 2
+        local flake = new("Frame", {
+            Parent = SP.backdrop, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.25 + (i % 4) * 0.15,
+            BorderSizePixel = 0, Size = UDim2.fromOffset(s, s), Position = UDim2.fromScale(math.random(), math.random()), ZIndex = 51,
+        })
+        corner(flake, s)
+        SP.snow[i] = { f = flake, x = math.random(), y = math.random(), v = 0.05 + math.random() * 0.09, sway = math.random() * 6.28 }
+    end
+    SP.card = new("Frame", {
+        Parent = SP.backdrop, BackgroundColor3 = Theme.Bg, BackgroundTransparency = 0.04, BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(340, 214), ZIndex = 52,
+    })
+    corner(SP.card, 16)
+    SP.scale = new("UIScale", { Parent = SP.card, Scale = 0.82 })
+    SP.border = new("UIStroke", { Parent = SP.card, Thickness = 2, Color = Color3.new(1, 1, 1), ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+    SP.borderGrad = new("UIGradient", {
+        Parent = SP.border,
+        Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.5, SP.purple), ColorSequenceKeypoint.new(1, Theme.Accent) }),
+    })
+    new("UIGradient", {
+        Parent = SP.card, Rotation = 90,
+        Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(200, 205, 230)),
+    })
+    -- logo: gradient disc with a spinning gradient ring
+    SP.logo = new("Frame", {
+        Parent = SP.card, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Position = UDim2.fromOffset(20, 20),
+        Size = UDim2.fromOffset(56, 56), ZIndex = 53,
+    })
+    corner(SP.logo, 28)
+    new("UIGradient", { Parent = SP.logo, Rotation = 45, Color = ColorSequence.new(Theme.Accent, SP.purple) })
+    SP.ring = new("UIStroke", { Parent = SP.logo, Thickness = 3, Color = Color3.new(1, 1, 1) })
+    SP.ringGrad = new("UIGradient", {
+        Parent = SP.ring,
+        Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(0.5, Theme.Bg), ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)) }),
+    })
     new("TextLabel", {
-        Parent = splash, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -32, 0, 26),
-        Text = "brandz hub", Font = Enum.Font.GothamBold, TextSize = 20, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = SP.logo, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Text = "BZ", Font = Enum.Font.GothamBlack,
+        TextSize = 22, TextColor3 = Color3.new(1, 1, 1), ZIndex = 54,
     })
-    local splashStatus = new("TextLabel", {
-        Parent = splash, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 46), Size = UDim2.new(1, -80, 0, 20),
-        Text = "", Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.SubText, TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
+    SP.title = new("TextLabel", {
+        Parent = SP.card, BackgroundTransparency = 1, Position = UDim2.fromOffset(90, 22), Size = UDim2.new(1, -106, 0, 28),
+        Text = "BRANDZ HUB", Font = Enum.Font.GothamBlack, TextSize = 24, TextColor3 = Color3.new(1, 1, 1),
+        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 53,
     })
-    local splashPct = new("TextLabel", {
-        Parent = splash, BackgroundTransparency = 1, Position = UDim2.new(1, -64, 0, 46), Size = UDim2.fromOffset(48, 20),
-        Text = "0%", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, TextXAlignment = Enum.TextXAlignment.Right,
+    SP.titleGrad = new("UIGradient", {
+        Parent = SP.title,
+        Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Theme.Accent), ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 1)), ColorSequenceKeypoint.new(1, SP.purple) }),
     })
-    local barBg = new("Frame", { Parent = splash, BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Position = UDim2.fromOffset(16, 80), Size = UDim2.new(1, -32, 0, 8) })
-    corner(barBg, 4)
-    local barFill = new("Frame", { Parent = barBg, BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) })
-    corner(barFill, 4)
+    new("TextLabel", {
+        Parent = SP.card, BackgroundTransparency = 1, Position = UDim2.fromOffset(90, 52), Size = UDim2.new(1, -106, 0, 18),
+        Text = "Blox Fruits  •  Update 31  •  Christmas edition", Font = Enum.Font.GothamMedium, TextSize = 12,
+        TextColor3 = Theme.SubText, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 53,
+    })
+    SP.status = new("TextLabel", {
+        Parent = SP.card, BackgroundTransparency = 1, Position = UDim2.fromOffset(20, 98), Size = UDim2.new(1, -90, 0, 18),
+        Text = "", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 53,
+    })
+    SP.pct = new("TextLabel", {
+        Parent = SP.card, BackgroundTransparency = 1, Position = UDim2.new(1, -70, 0, 98), Size = UDim2.fromOffset(50, 18),
+        Text = "0%", Font = Enum.Font.GothamBlack, TextSize = 14, TextColor3 = Theme.Accent, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 53,
+    })
+    SP.barBg = new("Frame", {
+        Parent = SP.card, BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Position = UDim2.fromOffset(20, 124),
+        Size = UDim2.new(1, -40, 0, 10), ClipsDescendants = true, ZIndex = 53,
+    })
+    corner(SP.barBg, 5)
+    SP.barFill = new("Frame", { Parent = SP.barBg, BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0), ZIndex = 54 })
+    corner(SP.barFill, 5)
+    new("UIGradient", { Parent = SP.barFill, Color = ColorSequence.new(Theme.Accent, SP.purple) })
+    SP.shine = new("Frame", {
+        Parent = SP.barBg, BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.55, BorderSizePixel = 0,
+        Size = UDim2.new(0.18, 0, 1, 0), ZIndex = 55,
+    })
+    new("UIGradient", {
+        Parent = SP.shine,
+        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }),
+    })
+    SP.dots = new("Frame", { Parent = SP.card, BackgroundTransparency = 1, Position = UDim2.fromOffset(20, 146), Size = UDim2.new(1, -40, 0, 8), ZIndex = 53 })
+    new("UIListLayout", { Parent = SP.dots, FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder })
+    SP.tip = new("TextLabel", {
+        Parent = SP.card, BackgroundTransparency = 1, Position = UDim2.fromOffset(20, 166), Size = UDim2.new(1, -40, 0, 32),
+        Text = "", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.SubText, TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, ZIndex = 53,
+    })
+    SP.tips = {
+        "Tip: Misc > Server Finder hops until it finds Mirage, Kitsune, bosses or fruits.",
+        "Tip: tap the BZ ball to hide or show the hub.",
+        "Tip: turn on Misc > Re-execute after teleport so hunts keep going after a hop.",
+        "Tip: the Christmas tab farms Elf and Krampus spawns for Candy.",
+    }
+    local function splashCleanup()
+        for _, c in ipairs(SP.conns) do pcall(function() c:Disconnect() end) end
+        pcall(function() SP.blur:Destroy() end)
+        pcall(function() SP.backdrop:Destroy() end)
+    end
     function win.RunSplash(seconds, steps)
-        local t0 = os.clock()
+        for i = 1, #steps do
+            local d = new("Frame", { Parent = SP.dots, BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Size = UDim2.fromOffset(8, 8), LayoutOrder = i, ZIndex = 54 })
+            corner(d, 4)
+            SP.dotList[i] = d
+        end
+        SP.tip.Text = SP.tips[math.random(1, #SP.tips)]
+        local inInfo = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        TweenService:Create(SP.backdrop, TweenInfo.new(0.3), { BackgroundTransparency = 0.35 }):Play()
+        TweenService:Create(SP.scale, inInfo, { Scale = 1 }):Play()
+        TweenService:Create(SP.blur, TweenInfo.new(0.3), { Size = 14 }):Play()
+        local t0, last = os.clock(), os.clock()
         while true do
-            if State.unloaded then return false end
-            local p = math.min((os.clock() - t0) / seconds, 1)
-            barFill.Size = UDim2.new(p, 0, 1, 0)
-            splashPct.Text = string.format("%d%%", math.floor(p * 100))
-            splashStatus.Text = steps[math.min(#steps, math.floor(p * #steps) + 1)]
+            if State.unloaded then splashCleanup() return false end
+            local now = os.clock()
+            local dt = math.min(now - last, 0.1)
+            last = now
+            local p = math.min((now - t0) / seconds, 1)
+            local eased = 1 - (1 - p) ^ 3
+            SP.barFill.Size = UDim2.new(eased, 0, 1, 0)
+            SP.shine.Position = UDim2.new(((now - t0) * 0.9) % 1.3 - 0.2, 0, 0, 0)
+            SP.pct.Text = string.format("%d%%", math.floor(eased * 100))
+            local stepIdx = math.min(#steps, math.floor(p * #steps) + 1)
+            SP.status.Text = steps[stepIdx]
+            for i = 1, #steps do
+                local d = SP.dotList[i]
+                if d then d.BackgroundColor3 = (i < stepIdx and Theme.Accent) or (i == stepIdx and SP.purple) or Theme.Stroke end
+            end
+            SP.borderGrad.Rotation = (SP.borderGrad.Rotation + dt * 140) % 360
+            SP.ringGrad.Rotation = (SP.ringGrad.Rotation + dt * 300) % 360
+            SP.titleGrad.Offset = Vector2.new(math.sin(now * 2) * 0.35, 0)
+            for _, s in ipairs(SP.snow) do
+                s.y = s.y + s.v * dt
+                if s.y > 1.05 then s.y, s.x = -0.05, math.random() end
+                s.f.Position = UDim2.new(s.x, math.sin(now * 1.5 + s.sway) * 10, s.y, 0)
+            end
             if p >= 1 then break end
             RunService.RenderStepped:Wait()
         end
-        splash:Destroy()
+        SP.status.Text = "Welcome, " .. LocalPlayer.DisplayName
+        local outInfo = TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        TweenService:Create(SP.scale, outInfo, { Scale = 0.9 }):Play()
+        TweenService:Create(SP.backdrop, outInfo, { BackgroundTransparency = 1 }):Play()
+        TweenService:Create(SP.card, outInfo, { BackgroundTransparency = 1 }):Play()
+        TweenService:Create(SP.blur, outInfo, { Size = 0 }):Play()
+        task.wait(0.3)
+        splashCleanup()
+        if State.unloaded then return false end
+        -- pop the main window in
+        local pop = main:FindFirstChild("OpenScale") or new("UIScale", { Parent = main, Name = "OpenScale" })
+        pop.Scale = 0.85
+        task.defer(function()
+            TweenService:Create(pop, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+        end)
         return true
     end
 
@@ -4670,8 +4815,7 @@ local function buildUI()
         statusLbl.Size = UDim2.new(1, -160, 0, 38)
         toastHolder.Size = UDim2.fromOffset(math.max(180, math.min(250, viewport.X - 24)), math.min(400, viewport.Y - 24))
         toastHolder.Position = UDim2.new(1, -10, 0, 10)
-        splash.Position = UDim2.fromScale(0.5, 0.5)
-        splash.Size = UDim2.fromOffset(math.max(220, math.min(300, viewport.X - 24)), 120)
+        if SP.card.Parent then SP.card.Size = UDim2.fromOffset(math.max(240, math.min(340, viewport.X - 24)), 214) end
         local ballSize = Platform.mobile and 54 or 44
         local bx = clampNum(floatBtn.Position.X.Offset, 4, math.max(4, viewport.X - ballSize - 4))
         local by = clampNum(floatBtn.Position.Y.Offset, 4, math.max(4, viewport.Y - ballSize - 4))
@@ -5005,6 +5149,16 @@ local function buildUI()
         maid:Give(tapSignal(btn, tabList):Connect(function() selectTab(t) end))
         if #tabs == 1 then selectTab(t) end
         return makePage(pageFrame, name)
+    end
+    function win.SelectTab(name)
+        for _, o in ipairs(tabs) do
+            if o.btn.Text == name then
+                win.SetVisible(true)
+                selectTab(o)
+                return true
+            end
+        end
+        return false
     end
 
     return win
@@ -5544,7 +5698,7 @@ playerTab.Toggle("Walk speed", false, function(v)
         hum.WalkSpeed = Orig.ws
     end
 end)
-playerTab.Slider("Walk speed value", 16, 200, State.ws, function(v) State.ws = v end, 1)
+playerTab.Slider("Walk speed value", 16, 350, State.ws, function(v) State.ws = v end, 1)
 playerTab.Toggle("Jump power", false, function(v)
     State.jpOn = v
     local hum = getHum()
@@ -7368,6 +7522,329 @@ end)()
 
 -- Christmas event tools (Update 31). All game paths are discovered at runtime;
 -- no guessed CommF_ commands or automatic prompt/remote firing are used.
+-- ============================================================================
+-- Server Finder: checks each server you are in for the selected targets and hops until one is found.
+-- Roblox's public server list only reports player counts, so the only way to know what a server has is to join it.
+-- ============================================================================
+;(function()
+    local F = { sel = {}, fruitName = "", delay = 6, goTo = true, active = false, visited = {}, since = nil, lastHop = 0 }
+    X.finder = F
+
+    local function lowerHasAny(name, patterns)
+        local l = string.lower(name)
+        for _, p in ipairs(patterns) do
+            if string.find(l, string.lower(p), 1, true) then return true end
+        end
+        return false
+    end
+    local function pivotPos(inst)
+        local ok, cf = pcall(function()
+            if inst:IsA("BasePart") then return inst.CFrame end
+            return inst:GetPivot()
+        end)
+        if ok and typeof(cf) == "CFrame" and isFiniteVec(cf.Position) then return cf.Position end
+        return nil
+    end
+
+    function X.findPresents(limit)
+        local out = {}
+        local n = 0
+        for _, inst in ipairs(Workspace:GetDescendants()) do
+            n = n + 1
+            if n % 4000 == 0 then task.wait() end
+            if (inst:IsA("Model") or inst:IsA("BasePart")) and lowerHasAny(inst.Name, Config.PresentPatterns)
+                and not Players:GetPlayerFromCharacter(inst:FindFirstAncestorOfClass("Model") or inst) then
+                local pos = pivotPos(inst)
+                if pos then
+                    out[#out + 1] = { inst = inst, pos = pos }
+                    if #out >= (limit or 60) then break end
+                end
+            end
+        end
+        return out
+    end
+    function X.isFullMoon()
+        local sky = Lighting:FindFirstChildOfClass("Sky")
+        if not sky then return false end
+        local tex = tostring(sky.MoonTextureId)
+        for _, id in ipairs(Config.FullMoonTextures) do
+            if string.find(tex, id, 1, true) then return true end
+        end
+        return false
+    end
+    function X.findTempleOfTime()
+        local map = Workspace:FindFirstChild("Map")
+        for _, root in ipairs({ map, Workspace }) do
+            if root then
+                for _, c in ipairs(root:GetChildren()) do
+                    if lowerHasAny(c.Name, Config.TempleOfTimePatterns) then return c, pivotPos(c) end
+                end
+            end
+        end
+        return nil
+    end
+
+    -- Target list: each check returns { text = "...", pos = Vector3 or nil } when present, nil otherwise.
+    F.targets = {}
+    local function addTarget(group, key, title, check)
+        F.targets[#F.targets + 1] = { group = group, key = key, title = title, check = check }
+    end
+    for _, def in ipairs(Config.SpecialIslands) do
+        addTarget("Islands and moon", "isle:" .. def.key, def.title, function()
+            local f = X.findSpecial(def)
+            return f and { text = def.title, pos = f.pos } or nil
+        end)
+    end
+    addTarget("Islands and moon", "fullmoon", "Full moon", function()
+        return X.isFullMoon() and { text = "Full moon" } or nil
+    end)
+    addTarget("Islands and moon", "v4", "V4 trial ready (Mirage + full moon)", function()
+        if not X.isFullMoon() then return nil end
+        local f = X.findSpecial(X.specialDef("mirage"))
+        return f and { text = "Mirage Island during a full moon", pos = f.pos } or nil
+    end)
+    addTarget("Fruits", "fruit:any", "Any fruit on the ground", function()
+        local list = scanFruits()
+        return list[1] and { text = list[1].inst.Name, pos = list[1].part.Position } or nil
+    end)
+    addTarget("Fruits", "fruit:named", "The fruit typed below", function()
+        if F.fruitName == "" then return nil end
+        for _, f in ipairs(scanFruits()) do
+            if lowerHasAny(f.inst.Name, { F.fruitName }) then return { text = f.inst.Name, pos = f.part.Position } end
+        end
+        return nil
+    end)
+    for _, npc in ipairs(Config.FinderNpcs) do
+        addTarget("NPCs and dealers", "npc:" .. npc.key, npc.title, function()
+            local folder = Workspace:FindFirstChild("NPCs")
+            if not folder then return nil end
+            for _, c in ipairs(folder:GetChildren()) do
+                if lowerHasAny(c.Name, npc.patterns) then return { text = c.Name, pos = pivotPos(c) } end
+            end
+            return nil
+        end)
+    end
+    for _, boss in ipairs(Config.FinderBosses) do
+        addTarget("Bosses", "boss:" .. boss, boss, function(cache)
+            local m = cache.bosses[string.lower(boss)]
+            return m and { text = m.Name, pos = pivotPos(m) } or nil
+        end)
+    end
+    addTarget("Christmas", "presents", "Christmas presents in the server", function(cache)
+        cache.presents = cache.presents or X.findPresents(20)
+        local p = cache.presents[1]
+        return p and { text = #cache.presents .. " present object(s)", pos = p.pos } or nil
+    end)
+
+    -- one pass per scan: living boss models from the Enemies folder, by lowercased name
+    local function buildCache()
+        local cache = { bosses = {} }
+        local folder = Res.Enemies()
+        if folder then
+            for _, m in ipairs(folder:GetChildren()) do
+                if enemyOk(m) then
+                    local l = string.lower(m.Name)
+                    for _, boss in ipairs(Config.FinderBosses) do
+                        local bl = string.lower(boss)
+                        if not cache.bosses[bl] and string.find(l, bl, 1, true) then cache.bosses[bl] = m end
+                    end
+                end
+            end
+        end
+        return cache
+    end
+    function X.finderScan(onlySelected)
+        local cache = buildCache()
+        local found = {}
+        for _, t in ipairs(F.targets) do
+            if not onlySelected or F.sel[t.key] then
+                local ok, r = pcall(t.check, cache)
+                if ok and r then found[#found + 1] = { target = t, hit = r } end
+            end
+        end
+        return found
+    end
+
+    local function saveFinder()
+        if not Cap.files then return end
+        local keys = {}
+        for k, v in pairs(F.sel) do if v then keys[#keys + 1] = k end end
+        local visited = {}
+        for id in pairs(F.visited) do
+            visited[#visited + 1] = id
+            if #visited >= 150 then break end
+        end
+        local data = { active = F.active, sel = keys, fruitName = F.fruitName, delay = F.delay, goTo = F.goTo, visited = visited }
+        pcall(writefile, Config.FinderFile, HttpService:JSONEncode(data))
+    end
+    local function loadFinder()
+        if not Cap.files then return nil end
+        local ok, raw = pcall(function() return isfile(Config.FinderFile) and readfile(Config.FinderFile) or nil end)
+        if not ok or type(raw) ~= "string" then return nil end
+        local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not ok2 or type(data) ~= "table" then return nil end
+        return data
+    end
+
+    function X.finderHop()
+        F.visited[game.JobId] = true
+        local list, err = X.fetchServers()
+        if not list then notify("Server Finder", "Server list failed: " .. tostring(err), "err") return end
+        local pool = {}
+        for _, sv in ipairs(list) do
+            if sv.id ~= game.JobId and not F.visited[sv.id] and sv.playing < sv.max - 1 then pool[#pool + 1] = sv end
+        end
+        if #pool == 0 then
+            F.visited = { [game.JobId] = true }
+            for _, sv in ipairs(list) do
+                if sv.id ~= game.JobId and sv.playing < sv.max - 1 then pool[#pool + 1] = sv end
+            end
+        end
+        if #pool == 0 then notify("Server Finder", "No joinable server in the list right now.", "err") return end
+        local pick = pool[math.random(1, #pool)]
+        F.visited[pick.id] = true
+        saveFinder()
+        if Cap.queue then queueReexec() end
+        notify("Server Finder", string.format("Nothing here, hopping (%d/%d players)...", pick.playing, pick.max))
+        local ok, e = pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, pick.id, LocalPlayer) end)
+        if not ok then notify("Server Finder", tostring(e), "err") end
+    end
+
+    function X.finderStop(reason)
+        F.active = false
+        F.since = nil
+        stopLoop("finder")
+        saveFinder()
+        if UI.finderHunt then UI.finderHunt.Set(false, true) end
+        if UI.finderStatus then UI.finderStatus.Set("Status: " .. (reason or "stopped")) end
+    end
+    function X.finderTick()
+        if not F.active then return end
+        local any = false
+        for _, v in pairs(F.sel) do if v then any = true break end end
+        if not any then
+            notify("Server Finder", "Select at least one target first.", "err")
+            X.finderStop("no target selected")
+            return
+        end
+        local found = X.finderScan(true)
+        if #found > 0 then
+            local f = found[1]
+            notify("Server Finder", "FOUND: " .. f.hit.text, "ok")
+            X.ping()
+            if State.webhookUrl ~= "" then
+                X.sendWebhook((State.alertName and (LocalPlayer.Name .. ": ") or "") .. "Server Finder found " .. f.hit.text
+                    .. " | join: game:GetService(\"TeleportService\"):TeleportToPlaceInstance(" .. game.PlaceId .. ", \"" .. game.JobId .. "\")")
+            end
+            X.finderStop("found " .. f.hit.text)
+            if F.goTo and f.hit.pos then travelTo(CFrame.new(f.hit.pos + Vector3.new(0, 40, 0))) end
+            return
+        end
+        local now = os.clock()
+        F.since = F.since or now
+        local left = math.max(0, F.delay - (now - F.since))
+        if UI.finderStatus then UI.finderStatus.Set(string.format("Status: hunting, nothing here, hop in %.0fs", left)) end
+        if left <= 0 and now - F.lastHop > 15 then
+            F.lastHop = now
+            task.spawn(X.finderHop)
+        end
+    end
+    function X.finderStart()
+        F.active = true
+        F.since = nil
+        F.visited[game.JobId] = true
+        saveFinder()
+        if not Cap.queue then
+            notify("Server Finder", "No queue_on_teleport: the hunt stops after the first hop. Re-run the loadstring after each hop.", "err")
+        end
+        startLoop("finder", 2, X.finderTick)
+    end
+
+    -- UI
+    local tab = win.Tab("Server Finder")
+    tab.Section("Find a server that has...")
+    tab.Label("Pick what you want, then turn on the hunt. It checks each server you join and hops until it finds one. It also keeps hunting after each hop.")
+    UI.finderStatus = tab.Label("Status: idle")
+    local report = tab.Label("This server: not scanned")
+    tab.Button("Scan THIS server for everything", function()
+        task.spawn(function()
+            report.Set("This server: scanning...")
+            local found = X.finderScan(false)
+            if #found == 0 then report.Set("This server: none of the targets found") return end
+            local parts = {}
+            for _, f in ipairs(found) do parts[#parts + 1] = f.hit.text end
+            report.Set("This server has: " .. table.concat(parts, ", "))
+            notify("Server Finder", #found .. " target(s) here, see the list.", "ok")
+        end)
+    end)
+    UI.finderHunt = tab.Toggle("HUNT: hop servers until a selected target is found", false, function(v)
+        if v then X.finderStart() else X.finderStop("stopped") end
+    end)
+    F.goToToggle = tab.Toggle("Fly to the target when found", true, function(v) F.goTo = v saveFinder() end)
+    F.delaySlider = tab.Slider("Wait in each server before hopping", 3, 30, F.delay, function(v) F.delay = v saveFinder() end, 1, " s")
+    tab.Button("Forget visited servers", function()
+        F.visited = {}
+        saveFinder()
+        notify("Server Finder", "Visited list cleared.", "ok")
+    end)
+
+    F.toggles = {}
+    local lastGroup
+    for _, t in ipairs(F.targets) do
+        if t.group ~= lastGroup then
+            tab.Section(t.group)
+            lastGroup = t.group
+            if t.group == "Fruits" then
+                F.fruitBox = tab.TextBox("Fruit name", "e.g. Kitsune, Dragon, Leopard", function(text)
+                    F.fruitName = string.gsub(text, "^%s*(.-)%s*$", "%1")
+                    saveFinder()
+                end)
+            end
+        end
+        F.toggles[t.key] = tab.Toggle(t.title, false, function(v)
+            F.sel[t.key] = v or nil
+            saveFinder()
+        end)
+    end
+
+    tab.Section("Temple of Time (V4 race)")
+    tab.Label("V4 trials need a full moon and Mirage Island, so hunt for \"V4 trial ready\" above. The Temple of Time itself is in every Third Sea server.")
+    tab.Button("Teleport to the Temple of Time (if loaded)", function()
+        local inst, pos = X.findTempleOfTime()
+        if not (inst and pos) then
+            notify("Temple of Time", "Not found in workspace.Map. Go to the Great Tree area first, or it is named differently on this build.", "err")
+            return
+        end
+        travelTo(CFrame.new(pos + Vector3.new(0, 20, 0)))
+    end)
+
+    -- resume a hunt that was running before the last hop
+    local saved = loadFinder()
+    if saved then
+        if type(saved.visited) == "table" then
+            for _, id in ipairs(saved.visited) do if type(id) == "string" then F.visited[id] = true end end
+        end
+        if type(saved.delay) == "number" then F.delay = math.clamp(saved.delay, 3, 30) end
+        if type(saved.goTo) == "boolean" then F.goTo = saved.goTo end
+        if type(saved.fruitName) == "string" then F.fruitName = saved.fruitName end
+        F.delaySlider.Set(F.delay, true)
+        F.goToToggle.Set(F.goTo, true)
+        if F.fruitBox then F.fruitBox.Set(F.fruitName) end
+        if type(saved.sel) == "table" then
+            for _, k in ipairs(saved.sel) do
+                if type(k) == "string" and F.toggles[k] then F.toggles[k].Set(true) end
+            end
+        end
+        if saved.active == true then
+            task.delay(8, function()
+                if State.unloaded then return end
+                notify("Server Finder", "Resuming the hunt from the last server.", "ok")
+                UI.finderHunt.Set(true)
+            end)
+        end
+    end
+end)()
+
 local christmasTab = win.Tab("Christmas")
 ;(function()
     christmasTab.Section("Update 31 — Christmas event")
@@ -7777,6 +8254,115 @@ local christmasTab = win.Tab("Christmas")
     end)
 
     christmasTab.Label("Automation uses detected live objects and existing hub systems. Delivery chains, UI-only choices, tree decoration rules and Winter Gacha purchase steps may still need manual confirmation if the game does not expose them as prompts.")
+
+    christmasTab.Section("Christmas extras: presents")
+    local presentStatus = christmasTab.Label("Presents: not scanned")
+    local presentLabels = {}
+    local function presentPart(inst)
+        if inst:IsA("BasePart") then return inst end
+        return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+    end
+    local function clearPresentLabels()
+        for inst, lbl in pairs(presentLabels) do
+            destroyESPEntry(lbl)
+            presentLabels[inst] = nil
+        end
+    end
+    local function nearestPresent(list)
+        local hrp = getHRP()
+        if not hrp then return nil end
+        local best, bestD
+        for _, p in ipairs(list) do
+            local d = (p.pos - hrp.Position).Magnitude
+            if not bestD or d < bestD then best, bestD = p, d end
+        end
+        return best, bestD
+    end
+    local function collectPresent(p)
+        local part = presentPart(p.inst)
+        if not part then return false end
+        local prompt = p.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and type(fireproximityprompt) == "function" then
+            pcall(fireproximityprompt, prompt)
+            return true
+        end
+        local hrp = getHRP()
+        if hrp and Cap.touch and part:FindFirstChildOfClass("TouchTransmitter") then
+            pcall(firetouchinterest, hrp, part, 0)
+            task.wait()
+            pcall(firetouchinterest, hrp, part, 1)
+            return true
+        end
+        return false
+    end
+    local presentState = { esp = false, auto = false }
+    local function presentTick()
+        local list = X.findPresents(40)
+        presentStatus.Set("Presents: " .. #list .. " found" .. (#list >= 40 and "+" or ""))
+        local seen = {}
+        if presentState.esp then
+            local hrp = getHRP()
+            for _, p in ipairs(list) do
+                local part = presentPart(p.inst)
+                if part then
+                    seen[p.inst] = true
+                    local lbl = presentLabels[p.inst]
+                    if not (lbl and lbl.bb.Parent) then
+                        lbl = X.newLabel(part, Color3.fromRGB(255, 90, 110), "Present")
+                        presentLabels[p.inst] = lbl
+                    end
+                    local t = lbl.bb:FindFirstChildOfClass("TextLabel")
+                    if t then t.Text = string.format("%s  %.0fm", p.inst.Name, hrp and (p.pos - hrp.Position).Magnitude or 0) end
+                end
+            end
+        end
+        for inst, lbl in pairs(presentLabels) do
+            if not seen[inst] then
+                destroyESPEntry(lbl)
+                presentLabels[inst] = nil
+            end
+        end
+        if presentState.auto then
+            local p, d = nearestPresent(list)
+            if p then
+                if d > 12 then
+                    travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 0)))
+                elseif not collectPresent(p) then
+                    notifyOnce("presentcollect", "Presents", "Present has no prompt or touch part this hub can use; collect it manually.", "err")
+                end
+            end
+        end
+    end
+    local function refreshPresentLoop()
+        if presentState.esp or presentState.auto then
+            startLoop("xmasPresents", 3, presentTick)
+        else
+            stopLoop("xmasPresents")
+            clearPresentLabels()
+        end
+    end
+    christmasTab.Toggle("Present ESP", false, function(v)
+        presentState.esp = v
+        refreshPresentLoop()
+    end, "Labels objects whose name contains present or gift (Config.PresentPatterns)")
+    christmasTab.Toggle("Auto collect presents", false, function(v)
+        presentState.auto = v
+        if not v then clearGoal() end
+        refreshPresentLoop()
+    end, "Flies to the nearest present, then uses its prompt or touch part")
+    christmasTab.Button("Fly to the nearest present", function()
+        task.spawn(function()
+            local p = nearestPresent(X.findPresents(40))
+            if not p then notify("Presents", "No present objects found in this server.", "err") return end
+            travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 0)), function() collectPresent(p) end)
+        end)
+    end)
+    christmasTab.Button("Hunt servers that have presents", function()
+        if not (X.finder and X.finder.toggles.presents and UI.finderHunt) then return end
+        X.finder.toggles.presents.Set(true)
+        UI.finderHunt.Set(true)
+        notify("Presents", "Server Finder hunting for presents. Stop it in the Server Finder tab.", "ok")
+    end)
 end)()
 
 -- Server tab
@@ -7903,6 +8489,10 @@ end)()
 
 -- Misc tab
 local miscTab = win.Tab("Misc")
+miscTab.Section("Servers")
+miscTab.Button("SERVER FINDER: Mirage, Kitsune, full moon, bosses, fruits, swords...", function()
+    if not win.SelectTab("Server Finder") then notify("Server Finder", "Tab not found.", "err") end
+end)
 miscTab.Section("Session")
 miscTab.Toggle("Anti-AFK", true, function(v) State.antiAfk = v end)
 miscTab.Toggle("Auto rejoin after disconnect", false, function(v)
