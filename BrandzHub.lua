@@ -461,7 +461,7 @@ local maid = Maid.new()
 local State = {
     unloaded = false,
     -- farm
-    mob = nil, weapon = nil, attackMethod = "All",
+    mob = nil, weapon = nil, attackMethod = "Silent (no taps)", allowTaps = false,
     farmMob = false, levelFarm = false,
     height = 8, speed = 350,
     autoEquip = true, autoHaki = false, bring = false,
@@ -486,7 +486,7 @@ local State = {
     aura = false, auraRange = 40, auraPull = false, auraPullDist = 6,
     -- v1.3
     weaponType = "Melee", weaponRotate = false, rotateEvery = 20,
-    auraFace = true, farmBoss = false, maxTargetDist = 0, hoverMode = "Above", targetPriority = "Nearest",
+    auraFace = false, farmBoss = false, maxTargetDist = 0, hoverMode = "Above", targetPriority = "Nearest",
     safeHP = 0, pauseNearPlayers = 0, farmTimer = 0,
     skillZ = false, skillX = false, skillC = false, skillV = false, skillF = false, skillEvery = 1.5, skillHold = 0.15,
     gravityOn = false, gravityValue = 100, antiVoid = false, autoJump = false, zoomUnlimited = false,
@@ -902,9 +902,11 @@ local function attackOnce()
     local point = (X.clickPoint and X.clickPoint()) or (cam and (cam.ViewportSize / 2)) or Vector2.new(0, 0)
     State.lastAttackTool = tool and tool.Name or "(no tool held)"
     State.lastAttackAt = os.clock()
-    if (m == "Tool:Activate" or m == "Both" or m == "All") and tool then
+    if (m == "Silent (no taps)" or m == "Tool:Activate" or m == "Both" or m == "All" or not State.allowTaps) and tool then
         pcall(function() tool:Activate() end)
     end
+    -- synthetic screen clicks steal real touches on phones, so they only run when explicitly allowed
+    if not State.allowTaps then return end
     if m == "VirtualUser click" or m == "Both" or m == "All" then
         pcall(function()
             VirtualUser:CaptureController()
@@ -5434,7 +5436,8 @@ local farmTab = win.Tab("Farm")
 farmTab.Section("Target")
 local mobDD = farmTab.Dropdown("Mob", listEnemyNames(), nil, function(v) State.mob = v end, listEnemyNames)
 farmTab.Dropdown("Weapon", WeaponTypes, State.weaponType, function(v) State.weaponType = v end)
-farmTab.Dropdown("Attack method", { "All", "Both", "Tool:Activate", "VirtualUser click", "VirtualInput click" }, "All", function(v) State.attackMethod = v end)
+farmTab.Dropdown("Attack method", { "Silent (no taps)", "All", "Both", "Tool:Activate", "VirtualUser click", "VirtualInput click" }, "Silent (no taps)", function(v) State.attackMethod = v end)
+farmTab.Toggle("Allow screen taps for attacks", false, function(v) State.allowTaps = v end, "Off: attacks never touch your screen, so you can still tap and open things")
 farmTab.Section("Auto farm")
 local farmMobToggle = farmTab.Toggle("Auto farm selected mob", false, function(v)
     State.farmMob = v
@@ -5523,7 +5526,7 @@ end, "Needs network ownership of mobs")
         if e then e.obj.Set(true) end
     end
     farmTab.Slider("Aura range (uncalibrated)", 10, 150, State.auraRange, function(v) State.auraRange = v end, 5, " st")
-    farmTab.Toggle("Face nearest enemy (when standing still)", true, function(v) State.auraFace = v end)
+    farmTab.Toggle("Face nearest enemy (when standing still)", false, function(v) State.auraFace = v end)
     farmTab.Toggle("Pull enemies in front of me", false, function(v)
         State.auraPull = v
         if v and State.aura and Cap.hiddenprop then
@@ -8053,10 +8056,17 @@ local christmasTab = win.Tab("Christmas")
     end
 
     local function readCandy()
-        local data = LocalPlayer:FindFirstChild("Data")
-        if not data then return nil end
-        local value = data:FindFirstChild("Candy", true)
-        if value and (value:IsA("IntValue") or value:IsA("NumberValue")) then return value.Value end
+        local roots = { LocalPlayer:FindFirstChild("Data"), LocalPlayer:FindFirstChild("leaderstats"), LocalPlayer }
+        for _, root in ipairs(roots) do
+            if root then
+                for name, v in pairs(root:GetAttributes()) do
+                    if type(v) == "number" and string.find(string.lower(name), "candy", 1, true) then return v end
+                end
+                for _, d in ipairs(root:GetDescendants()) do
+                    if (d:IsA("IntValue") or d:IsA("NumberValue")) and string.find(string.lower(d.Name), "candy", 1, true) then return d.Value end
+                end
+            end
+        end
         return nil
     end
 
@@ -8479,32 +8489,55 @@ local christmasTab = win.Tab("Christmas")
             presentLabels[inst] = nil
         end
     end
+    local presentSkip = setmetatable({}, { __mode = "k" })
     local function nearestPresent(list)
         local hrp = getHRP()
         if not hrp then return nil end
         local best, bestD
         for _, p in ipairs(list) do
-            local d = (p.pos - hrp.Position).Magnitude
+            local d = (presentSkip[p.inst] == math.huge) and math.huge or (p.pos - hrp.Position).Magnitude
             if not bestD or d < bestD then best, bestD = p, d end
         end
         return best, bestD
     end
-    local function collectPresent(p)
+    -- Presents have no prompt (measured): they are broken open by attacking them.
+    local function hitPresent(p)
         local part = presentPart(p.inst)
-        if not part then return false end
-        local prompt = p.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if prompt and type(fireproximityprompt) == "function" then
-            pcall(fireproximityprompt, prompt)
-            return true
-        end
         local hrp = getHRP()
-        if hrp and Cap.touch and part:FindFirstChildOfClass("TouchTransmitter") then
-            pcall(firetouchinterest, hrp, part, 0)
-            task.wait()
-            pcall(firetouchinterest, hrp, part, 1)
-            return true
+        if not (part and hrp) then return false end
+        hrp.CFrame = CFrame.lookAt(part.Position + Vector3.new(0, 1, 4), part.Position)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        if State.autoEquip then pcall(equipSelected) end
+        local char = LocalPlayer.Character
+        local tool = char and char:FindFirstChildOfClass("Tool")
+        if tool then pcall(function() tool:Activate() end) end
+        pcall(function() X.controllerAttack() end)
+        local a, h = X.netRemotes()
+        if a and h then
+            pcall(function()
+                a:FireServer(0)
+                h:FireServer(part, { { p.inst, part } })
+            end)
         end
-        return false
+        local prompt = p.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+        if Cap.touch then
+            pcall(firetouchinterest, hrp, part, 0)
+            pcall(firetouchinterest, hrp, part, 1)
+        end
+        return true
+    end
+    local function collectPresent(p)
+        presentSkip[p.inst] = presentSkip[p.inst] or os.clock()
+        local t0 = os.clock()
+        while p.inst.Parent and os.clock() - t0 < 4 and not State.unloaded do
+            hitPresent(p)
+            task.wait(0.08)
+        end
+        if p.inst.Parent and os.clock() - presentSkip[p.inst] > 8 then
+            presentSkip[p.inst] = math.huge   -- did not open after 8 s of hits: decoration, skip it
+        end
+        return not p.inst.Parent
     end
     local presentState = { esp = false, auto = false }
     local function presentTick()
@@ -8535,11 +8568,11 @@ local christmasTab = win.Tab("Christmas")
         end
         if presentState.auto then
             local p, d = nearestPresent(list)
-            if p then
+            if p and d < math.huge and not State.goal then
                 if d > 12 then
-                    travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 0)))
-                elseif not collectPresent(p) then
-                    notifyOnce("presentcollect", "Presents", "Present has no prompt or touch part this hub can use; collect it manually.", "err")
+                    travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 4)))
+                elseif collectPresent(p) then
+                    presentStatus.Set("Presents: opened one, moving to the next")
                 end
             end
         end
