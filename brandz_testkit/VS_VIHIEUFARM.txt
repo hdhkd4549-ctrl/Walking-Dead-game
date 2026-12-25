@@ -1,0 +1,13 @@
+server                          | vihieufarm loops                 | hub Auto                         | hub God mode
+easy, extra calls ignored       | kills = 246 dmg_per_s = 82.0     | kills = 234 dmg_per_s = 78.5     | kills = 240 dmg_per_s = 80.0 
+key, extra calls ignored        | kills = 254 dmg_per_s = 86.8     | kills = 246 dmg_per_s = 84.3     | kills = 252 dmg_per_s = 85.7 
+click, extra calls ignored      | kills = 188 dmg_per_s = 64.0     | kills = 178 dmg_per_s = 60.8     | kills = 172 dmg_per_s = 58.7 
+only_m1, extra calls ignored    | kills = 0 dmg_per_s = 0.0        | kills = 65 dmg_per_s = 22.3      | kills = 65 dmg_per_s = 22.3 
+token, extra calls ignored      | kills = 0 dmg_per_s = 0.0        | kills = 213 dmg_per_s = 71.2     | kills = 197 dmg_per_s = 65.8 
+shield, extra calls ignored     | kills = 84 dmg_per_s = 28.0      | kills = 82 dmg_per_s = 27.9      | kills = 78 dmg_per_s = 26.3 
+easy, spam punished             | kills = 0 dmg_per_s = 0.1        | kills = 234 dmg_per_s = 78.2     | kills = 226 dmg_per_s = 75.8 
+key, spam punished              | kills = 0 dmg_per_s = 0.0        | kills = 246 dmg_per_s = 83.6     | kills = 238 dmg_per_s = 81.3 
+click, spam punished            | kills = 0 dmg_per_s = 0.0        | kills = 154 dmg_per_s = 52.5     | kills = 168 dmg_per_s = 57.4 
+only_m1, spam punished          | kills = 0 dmg_per_s = 0.0        | kills = 65 dmg_per_s = 22.3      | kills = 65 dmg_per_s = 22.3 
+token, spam punished            | kills = 0 dmg_per_s = 0.0        | kills = 196 dmg_per_s = 65.8     | kills = 175 dmg_per_s = 58.5 
+shield, spam punished           | kills = 0 dmg_per_s = 0.1        | kills = 83 dmg_per_s = 27.9      | kills = 78 dmg_per_s = 26.2 

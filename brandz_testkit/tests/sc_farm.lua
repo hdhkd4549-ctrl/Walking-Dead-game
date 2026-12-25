@@ -26,6 +26,8 @@ do
     local orig = HWin.Notify
     HWin.Notify = function(title, text, kind) toasts[#toasts + 1] = title .. ": " .. text return orig(title, text, kind) end
 end
+if MULTI then MOCK.reg("Farm/Multi-target hits").Set(MULTI) end
+if HITSPEED then MOCK.reg("Farm/Hit speed").Set(HITSPEED) end
 MOCK.reg("Farm/Mob").Set("Bandit")
 MOCK.set("Farm/Auto farm selected mob", true)
 local T = DURATION or 300

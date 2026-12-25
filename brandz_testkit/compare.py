@@ -45,8 +45,8 @@ for key in sorted(set(old_m) | set(new_m)):
     o, n = old_m.get(key, "-"), new_m.get(key, "-")
     flag = ""
     a, b = num(o), num(n)
-    lower_is_better = key[1] in ("deaths", "done_after_s", "commf_calls", "popups", "farm_tick_waits", "objects_per_s_farming", "objects_per_s_gifts")
-    judged = key[1] in ("kills", "quests_done", "level", "opened", "killed", "dmg_per_s", "dmg_per_s_fighting", "deaths", "done_after_s", "oneclick_quests", "popups", "farm_tick_waits", "objects_per_s_farming", "objects_per_s_gifts")
+    lower_is_better = key[1] in ("deaths", "done_after_s", "commf_calls", "popups", "farm_tick_waits", "objects_per_s_farming", "objects_per_s_gifts", "inside_box_pct")
+    judged = key[1] in ("kills", "quests_done", "level", "opened", "killed", "dmg_per_s", "dmg_per_s_fighting", "deaths", "done_after_s", "oneclick_quests", "popups", "farm_tick_waits", "objects_per_s_farming", "objects_per_s_gifts", "inside_box_pct", "closest_surface")
     if judged and a is not None and b is not None and a > 0:
         if (not lower_is_better and b < a * 0.95) or (lower_is_better and b > a * 1.05 + 1):
             flag = "  <-- worse"

@@ -32,5 +32,5 @@ check("sea hint: the report names the missing mob", (function()
     MOCK.step(1)
     return string.find(MOCK.clip or "", "quest mobs not in this server: Sweet Thief", 1, true) ~= nil
 end)())
-check("sea hint: report says hub 7.0", string.find(MOCK.clip or "", "hub 7.0", 1, true) ~= nil)
+check("sea hint: report names the hub version", string.find(MOCK.clip or "", "hub " .. tostring(getgenv().BFHub and getgenv().BFHub.Version), 1, true) ~= nil)
 MOCK.report("new_sea_hint")

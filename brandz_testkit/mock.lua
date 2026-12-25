@@ -1133,8 +1133,28 @@ method("PivotTo", function(self, cf)
 end)
 method("SetPrimaryPartCFrame", function(self, cf) self:PivotTo(cf) end)
 method("GetPrimaryPartCFrame", function(self) return self:GetPivot() end)
-method("GetBoundingBox", function(self) return self:GetPivot(), v3new(4, 4, 4) end)
-method("GetExtentsSize", function(self) return v3new(4, 4, 4) end)
+-- axis-aligned box around the parts of a model (rotation ignored, enough for the tests)
+local function partsBox(self)
+    local lo, hi
+    for _, d in ipairs(self:GetDescendants()) do
+        if isA(P[d].class, "BasePart") then
+            local c, sz = P[d].props.CFrame.Position, P[d].props.Size or v3new(1, 1, 1)
+            local a, b = c - sz / 2, c + sz / 2
+            lo = lo and v3new(math.min(lo.X, a.X), math.min(lo.Y, a.Y), math.min(lo.Z, a.Z)) or a
+            hi = hi and v3new(math.max(hi.X, b.X), math.max(hi.Y, b.Y), math.max(hi.Z, b.Z)) or b
+        end
+    end
+    if not lo then return self:GetPivot(), v3new(0, 0, 0) end
+    return CFrame.new((lo + hi) / 2), hi - lo
+end
+method("DistanceFromCharacter", function(self, pos)
+    local c = P[self].props.Character
+    local r = c and c:FindFirstChild("HumanoidRootPart")
+    if not r then return 0 end
+    return (r.Position - pos).Magnitude
+end, "Player")
+method("GetBoundingBox", function(self) return partsBox(self) end)
+method("GetExtentsSize", function(self) local _, size = partsBox(self) return size end)
 method("MoveTo", function(self, pos) self:PivotTo(CFrame.new(pos)) end)
 method("BreakJoints", function(self) end)
 method("GetConnectedParts", function(self) return {} end, "BasePart")

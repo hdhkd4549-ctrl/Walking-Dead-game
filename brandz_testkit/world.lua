@@ -49,6 +49,8 @@ W.cfg = {
     -- on the remote that has an "Id" attribute, its name xor-coded with the server time digit and bxor(Id + 909090, seed * 2)
     keyRemotes = g("KEYREMOTES", nil), -- the keyed remotes exist (default: only in 'key' mode)
     seedMode = g("SEEDMODE", "changing"), -- 'changing' = a new seed per call, 'constant' = the same seed all the time
+    spamPenalty = g("SPAMPENALTY", 0.35), -- a call on an empty per-target bucket drains it by this much (0 = extra calls are only ignored)
+    mobHp = g("MOBHP", nil),          -- hp of the plain-world Bandits (100)
     clickTool = g("CLICKTOOL", false), -- the weapon has a LeftClickRemote that hurts the enemy it points at (counts in every mode)
 }
 local cfg = W.cfg
@@ -435,7 +437,7 @@ local function hurtMob(mob, dmg)
     mob.bucket = math.min((mob.bucket or 1) + (now - (mob.bucketT or now)) * cfg.rate, math.max(1, cfg.rate * 0.25))
     mob.bucketT = now
     if mob.bucket < 1 then
-        mob.bucket = mob.bucket - 0.35
+        mob.bucket = mob.bucket - cfg.spamPenalty
         return false
     end
     mob.bucket = mob.bucket - 1
@@ -579,12 +581,13 @@ W.giftEnemyNames = { "Present Goon", "Boxed Snowman", "Runaway Elf" }
 function W.addGift(pos, opts)
     opts = opts or {}
     local m = M.inst("Model", opts.name or "Present")
-    local box = M.part("Box", m, pos, V(2.5, 2.5, 2.5))
-    M.part("Lid", m, pos + V(0, 1.4, 0), V(2.7, 0.4, 2.7))
-    M.part("Ribbon", m, pos + V(0, 1.7, 0), V(0.6, 0.6, 0.6))
+    local sz = opts.size or 2.5 -- big gifts on the ground are about as tall as a player (seen in the user's video)
+    local box = M.part("Box", m, pos, V(sz, sz, sz))
+    M.part("Lid", m, pos + V(0, sz / 2 + 0.15, 0), V(sz + 0.2, 0.4, sz + 0.2))
+    M.part("Ribbon", m, pos + V(0, sz / 2 + 0.45, 0), V(0.6, 0.6, 0.6))
     P[m].props.PrimaryPart = box
     m.Parent = opts.parent or W.giftFolder or W.map
-    local gift = { model = m, box = box, pos = pos, hp = opts.hp or 12, enemies = opts.enemies or 1, opened = false }
+    local gift = { model = m, box = box, pos = pos, hp = opts.hp or 12, enemies = opts.enemies or 1, opened = false, size = sz }
     W.gifts[#W.gifts + 1] = gift
     W.giftOf[m] = gift
     for _, d in ipairs(m:GetDescendants()) do W.giftOf[d] = gift end
@@ -722,7 +725,7 @@ function W.build(kind)
     kind = kind or "plain"
     if kind == "plain" then
         W.island("Jungle", V(600, 0, 0))
-        W.camp1 = W.addCamp({ mob = "Bandit", pos = V(600, 5, 0), count = 6, hp = 100 })
+        W.camp1 = W.addCamp({ mob = "Bandit", pos = V(600, 5, 0), count = 6, hp = cfg.mobHp or 100 })
     elseif kind == "quests" or kind == "real" or kind == "real_pull" or kind == "quests_boss" then
         W.island("Jungle", V(600, 0, 0))
         W.island("Desert", V(-900, 0, 400))
