@@ -345,7 +345,7 @@ local Config = {
     FinderBosses = {
         "Dough King", "Cake Prince", "rip_indra True Form", "Soul Reaper", "Darkbeard", "Cursed Captain",
         "Tyrant of the Skies", "Order", "Don Swan", "Greybeard", "Beautiful Pirate", "Island Empress",
-        "Kilo Admiral", "Captain Elephant", "Diablo", "Deandre", "Urban",
+        "Kilo Admiral", "Captain Elephant", "Diablo", "Deandre", "Urban", "Krampus",
     },
     -- NPCs that only exist in some servers. Searched under workspace.NPCs only.
     FinderNpcs = {
@@ -357,6 +357,18 @@ local Config = {
     TempleOfTimePatterns = { "temple of time", "templeoftime" },
     PresentPatterns = { "present", "gift" },
     FinderFile = "BFHub_finder.json",
+    -- Christmas 2026 (Update 31). Event facts come from fan guides (search summaries, not official notes);
+    -- object names are guesses, UNVERIFIED in-game. Fix them here after one test.
+    ChristmasEvent = {
+        ChimneyPatterns = { "chimney" },                          -- delivery targets on Christmas Island
+        PickupPatterns = { "present pile", "presents", "sack", "santa" }, -- where presents are picked up (guess)
+        GachaNpcPatterns = { "zioles", "winter gacha", "festive" },
+        CandyCap = 5000,                                          -- one guide lists 5,000
+        FreeFruitStart = 1798174800,                              -- 2026-12-25 05:00 UTC (guides)
+        FreeFruitEnd = 1798340400,                                -- 2026-12-27 03:00 UTC (guides)
+        EventEnd = 1799020800,                                    -- 2027-01-04 00:00 UTC (date from guides, hour unknown)
+        ChimneyCooldown = 45,                                     -- seconds before revisiting the same chimney (guess)
+    },
 
     -- Raid data. Recalled from public scripts, unverified on a live build.
     Raid = {
@@ -8363,6 +8375,210 @@ local christmasTab = win.Tab("Christmas")
         UI.finderHunt.Set(true)
         notify("Presents", "Server Finder hunting for presents. Stop it in the Server Finder tab.", "ok")
     end)
+
+    -- Update 31 additions: chimneys, Krampus, free fruit, Candy cap, Zioles, event clock.
+    ;(function()
+        local CE = Config.ChristmasEvent
+        local S = { chimney = false, fruit = false, cap = false, busy = 0, used = {}, lastPickup = 0, np = nil, npT = 0 }
+        local function nameHas(name, patterns)
+            local l = string.lower(name)
+            for _, p in ipairs(patterns) do
+                if string.find(l, p, 1, true) then return true end
+            end
+            return false
+        end
+        local function promptsNear(patterns, exclude)
+            local out = {}
+            eachWorkspaceDescendant(function(inst)
+                if inst:IsA("ProximityPrompt") and inst.Enabled then
+                    local a = inst.Parent
+                    for _ = 1, 6 do
+                        if not a or a == Workspace then break end
+                        if exclude and nameHas(a.Name, exclude) then break end
+                        if nameHas(a.Name, patterns) then
+                            local cf = getInstanceCFrame(inst.Parent)
+                            if cf then out[#out + 1] = { prompt = inst, pos = cf.Position } end
+                            break
+                        end
+                        a = a.Parent
+                    end
+                end
+                return #out >= 80
+            end)
+            return out
+        end
+        local function firePrompt(p)
+            if type(fireproximityprompt) ~= "function" then return false end
+            return (pcall(fireproximityprompt, p.prompt))
+        end
+        local function goAndFire(p, then_)
+            S.busy = os.clock()
+            travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 0)), function()
+                task.wait(0.2)
+                firePrompt(p)
+                S.busy = 0
+                if then_ then then_() end
+            end)
+        end
+        local deliverStatus = christmasTab.Label("Chimneys: not started")
+
+        -- chimney delivery
+        local function chimneyTick()
+            if not S.chimney or os.clock() - S.busy < 15 then return end
+            if type(fireproximityprompt) ~= "function" then
+                notify("Chimneys", "This executor has no fireproximityprompt.", "err")
+                S.chimney = false
+                stopLoop("xmasChimney")
+                return
+            end
+            local hrp = getHRP()
+            if not hrp then return end
+            if os.clock() - S.lastPickup > 30 then
+                local pickups = promptsNear(CE.PickupPatterns, CE.ChimneyPatterns)
+                if pickups[1] then
+                    S.lastPickup = os.clock()
+                    deliverStatus.Set("Chimneys: picking up presents")
+                    goAndFire(pickups[1])
+                    return
+                end
+            end
+            local chims = promptsNear(CE.ChimneyPatterns)
+            if #chims == 0 then
+                deliverStatus.Set("Chimneys: no chimney prompts found. Go to Christmas Island, or fix Config.ChristmasEvent.ChimneyPatterns")
+                return
+            end
+            local now, best, bestD = os.clock(), nil, nil
+            for _, c in ipairs(chims) do
+                if now - (S.used[c.prompt] or -1e9) > CE.ChimneyCooldown then
+                    local d = (c.pos - hrp.Position).Magnitude
+                    if not bestD or d < bestD then best, bestD = c, d end
+                end
+            end
+            if not best then
+                deliverStatus.Set("Chimneys: all " .. #chims .. " on cooldown, waiting")
+                return
+            end
+            S.used[best.prompt] = now
+            deliverStatus.Set(string.format("Chimneys: delivering (%d found, next %.0fm away)", #chims, bestD))
+            goAndFire(best)
+        end
+        christmasTab.Section("Update 31: chimney deliveries")
+        christmasTab.Toggle("Auto chimney delivery", false, function(v)
+            S.chimney = v
+            if v then startLoop("xmasChimney", 2, chimneyTick) else stopLoop("xmasChimney") clearGoal() deliverStatus.Set("Chimneys: stopped") end
+        end, "Picks up presents, then flies to each chimney prompt and uses it")
+
+        -- Krampus
+        christmasTab.Section("Update 31: Krampus boss")
+        christmasTab.Button("Farm Krampus if he is in this server", function()
+            local enemies = Res.Enemies()
+            if enemies then
+                for _, m in ipairs(enemies:GetChildren()) do
+                    if enemyOk(m) and string.find(string.lower(m.Name), "krampus", 1, true) then
+                        local mobEntry, farmEntry = X.regFind("Farm/Mob"), X.regFind("Farm/Auto farm selected mob")
+                        if not (mobEntry and farmEntry) then notify("Krampus", "Farm controls unavailable.", "err") return end
+                        mobEntry.obj.Set(m.Name)
+                        if not farmEntry.obj.Get() then farmEntry.obj.Set(true) end
+                        notify("Krampus", "Farming " .. m.Name .. ".", "ok")
+                        return
+                    end
+                end
+            end
+            notify("Krampus", "Krampus is not alive in this server. Use the hunt button below.", "err")
+        end)
+        christmasTab.Button("Hunt servers that have Krampus", function()
+            local t = X.finder and X.finder.toggles["boss:Krampus"]
+            if not (t and UI.finderHunt) then notify("Krampus", "Server Finder is not available.", "err") return end
+            t.Set(true)
+            UI.finderHunt.Set(true)
+            notify("Krampus", "Hopping until Krampus is found. Stop it in the Server Finder tab.", "ok")
+        end)
+
+        -- free hourly fruit at the North Pole
+        local fruitStatus = christmasTab.Label("Free fruit: ...")
+        local function fruitWindow()
+            local now = os.time()
+            if now < CE.FreeFruitStart then return "before", CE.FreeFruitStart - now end
+            if now > CE.FreeFruitEnd then return "after", 0 end
+            return "open", CE.FreeFruitEnd - now
+        end
+        local function fruitTick()
+            local w = fruitWindow()
+            if w ~= "open" then return end
+            local hrp = getHRP()
+            if not hrp then return end
+            if not S.np or os.clock() - S.npT > 60 then
+                local _, cf = findNorthPole()
+                S.np, S.npT = cf and cf.Position or nil, os.clock()
+            end
+            local best, bestD
+            for _, f in ipairs(scanFruits()) do
+                local ref = S.np or hrp.Position
+                local d = (f.part.Position - ref).Magnitude
+                if (not S.np or d < 1500) and (not bestD or d < bestD) then best, bestD = f, d end
+            end
+            if best then
+                notifyOnce("xmasfruit" .. tostring(best.inst), "Free fruit", best.inst.Name .. " spotted, grabbing it.", "ok")
+                goToFruit(best)
+            end
+        end
+        christmasTab.Section("Update 31: free hourly fruit (North Pole)")
+        christmasTab.Toggle("Auto grab the free North Pole fruit", false, function(v)
+            S.fruit = v
+            if v then startLoop("xmasFreeFruit", 5, fruitTick) else stopLoop("xmasFreeFruit") clearGoal("fruit") end
+        end, "Only during the window from the guides: Dec 25 05:00 to Dec 27 03:00 UTC")
+
+        -- Candy cap
+        christmasTab.Section("Update 31: Candy cap and gacha")
+        christmasTab.Toggle("Stop farming at the Candy cap (" .. CE.CandyCap .. ")", false, function(v)
+            S.cap = v
+            if not v then stopLoop("xmasCap") return end
+            startLoop("xmasCap", 10, function()
+                local candy = readCandy()
+                if candy and candy >= CE.CandyCap then
+                    christmasMobAuto = false
+                    stopLoop("christmasMobFarm")
+                    local e = X.regFind("Farm/Auto farm selected mob")
+                    if e then e.obj.Set(false) end
+                    S.chimney = false
+                    stopLoop("xmasChimney")
+                    clearGoal()
+                    notify("Candy", "Candy is at " .. candy .. " (cap). Farming stopped: spend it at the gacha.", "ok")
+                    stopLoop("xmasCap")
+                end
+            end)
+        end, "Reads Candy from player Data; stops event farming and chimneys at the cap")
+        christmasTab.Button("Fly to Zioles (Festive Winter Gacha)", function()
+            local folder = Workspace:FindFirstChild("NPCs")
+            local target
+            if folder then
+                for _, c in ipairs(folder:GetChildren()) do
+                    if nameHas(c.Name, CE.GachaNpcPatterns) then target = c break end
+                end
+            end
+            local cf = target and getInstanceCFrame(target)
+            if not cf then notify("Gacha", "Zioles was not found in workspace.NPCs. Go to the North Pole, or fix Config.ChristmasEvent.GachaNpcPatterns.", "err") return end
+            travelTo(cf * CFrame.new(0, 0, -5), function()
+                local p = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if p and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, p) end
+            end)
+        end)
+        christmasTab.Label("Rolls are not automated: guides disagree on the cost (250 or 500 Candy) and the roll remote is unknown.")
+
+        -- event clock
+        local clock = christmasTab.Label("Event: ...")
+        local function fmt(sec)
+            sec = math.max(0, math.floor(sec))
+            return string.format("%dd %dh %dm", sec // 86400, (sec % 86400) // 3600, (sec % 3600) // 60)
+        end
+        startLoop("xmasClock", 30, function()
+            local now = os.time()
+            clock.Set(now < CE.EventEnd and ("Event ends Jan 4, 2027 (in about " .. fmt(CE.EventEnd - now) .. ", end hour unconfirmed)") or "Event: past the Jan 4 end date from the guides")
+            local w, left = fruitWindow()
+            fruitStatus.Set((w == "open" and ("Free fruit: window OPEN, " .. fmt(left) .. " left"))
+                or (w == "before" and ("Free fruit: opens in " .. fmt(left))) or "Free fruit: window ended (Dec 27 03:00 UTC)")
+        end)
+    end)()
 end)()
 
 -- Server tab
