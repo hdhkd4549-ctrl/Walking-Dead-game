@@ -1,0 +1,691 @@
+farm_easy#1 | METRIC deaths = 0
+farm_easy#1 | METRIC dmg_per_s = 78.2
+farm_easy#1 | METRIC farm_tick_waits = 0
+farm_easy#1 | METRIC kills = 234
+farm_easy#1 | METRIC popups = 2
+farm_easy#1 | METRIC settled_pct = 87
+farm_easy#2 | METRIC deaths = 0
+farm_easy#2 | METRIC dmg_per_s = 78.0
+farm_easy#2 | METRIC farm_tick_waits = 0
+farm_easy#2 | METRIC kills = 234
+farm_easy#2 | METRIC popups = 2
+farm_easy#2 | METRIC settled_pct = 86
+farm_easy#3 | METRIC deaths = 0
+farm_easy#3 | METRIC dmg_per_s = 78.0
+farm_easy#3 | METRIC farm_tick_waits = 0
+farm_easy#3 | METRIC kills = 234
+farm_easy#3 | METRIC popups = 2
+farm_easy#3 | METRIC settled_pct = 86
+farm_token#1 | METRIC deaths = 0
+farm_token#1 | METRIC dmg_per_s = 63.9
+farm_token#1 | METRIC farm_tick_waits = 0
+farm_token#1 | METRIC kills = 190
+farm_token#1 | METRIC popups = 2
+farm_token#1 | METRIC settled_pct = 87
+farm_token#2 | METRIC deaths = 0
+farm_token#2 | METRIC dmg_per_s = 64.5
+farm_token#2 | METRIC farm_tick_waits = 0
+farm_token#2 | METRIC kills = 192
+farm_token#2 | METRIC popups = 2
+farm_token#2 | METRIC settled_pct = 86
+farm_token#3 | METRIC deaths = 0
+farm_token#3 | METRIC dmg_per_s = 64.5
+farm_token#3 | METRIC farm_tick_waits = 0
+farm_token#3 | METRIC kills = 192
+farm_token#3 | METRIC popups = 2
+farm_token#3 | METRIC settled_pct = 87
+farm_close#1 | METRIC deaths = 0
+farm_close#1 | METRIC dmg_per_s = 41.8
+farm_close#1 | METRIC farm_tick_waits = 0
+farm_close#1 | METRIC kills = 125
+farm_close#1 | METRIC popups = 1
+farm_close#1 | METRIC settled_pct = 88
+farm_close#2 | METRIC deaths = 0
+farm_close#2 | METRIC dmg_per_s = 44.2
+farm_close#2 | METRIC farm_tick_waits = 0
+farm_close#2 | METRIC kills = 132
+farm_close#2 | METRIC popups = 1
+farm_close#2 | METRIC settled_pct = 88
+farm_close#3 | METRIC deaths = 0
+farm_close#3 | METRIC dmg_per_s = 45.5
+farm_close#3 | METRIC farm_tick_waits = 0
+farm_close#3 | METRIC kills = 135
+farm_close#3 | METRIC popups = 1
+farm_close#3 | METRIC settled_pct = 87
+farm_slow#1 | METRIC deaths = 0
+farm_slow#1 | METRIC dmg_per_s = 77.3
+farm_slow#1 | METRIC farm_tick_waits = 0
+farm_slow#1 | METRIC kills = 232
+farm_slow#1 | METRIC popups = 2
+farm_slow#1 | METRIC settled_pct = 87
+farm_slow#2 | METRIC deaths = 0
+farm_slow#2 | METRIC dmg_per_s = 77.7
+farm_slow#2 | METRIC farm_tick_waits = 0
+farm_slow#2 | METRIC kills = 233
+farm_slow#2 | METRIC popups = 2
+farm_slow#2 | METRIC settled_pct = 87
+farm_slow#3 | METRIC deaths = 0
+farm_slow#3 | METRIC dmg_per_s = 77.7
+farm_slow#3 | METRIC farm_tick_waits = 0
+farm_slow#3 | METRIC kills = 233
+farm_slow#3 | METRIC popups = 2
+farm_slow#3 | METRIC settled_pct = 87
+farm_hiccup#1 | METRIC deaths = 0
+farm_hiccup#1 | METRIC dmg_per_s = 55.8
+farm_hiccup#1 | METRIC farm_tick_waits = 0
+farm_hiccup#1 | METRIC kills = 167
+farm_hiccup#1 | METRIC popups = 2
+farm_hiccup#1 | METRIC settled_pct = 79
+farm_hiccup#2 | METRIC deaths = 0
+farm_hiccup#2 | METRIC dmg_per_s = 53.8
+farm_hiccup#2 | METRIC farm_tick_waits = 0
+farm_hiccup#2 | METRIC kills = 160
+farm_hiccup#2 | METRIC popups = 2
+farm_hiccup#2 | METRIC settled_pct = 73
+farm_hiccup#3 | METRIC deaths = 0
+farm_hiccup#3 | METRIC dmg_per_s = 56.8
+farm_hiccup#3 | METRIC farm_tick_waits = 0
+farm_hiccup#3 | METRIC kills = 170
+farm_hiccup#3 | METRIC popups = 2
+farm_hiccup#3 | METRIC settled_pct = 79
+farm_hang#1 | METRIC deaths = 0
+farm_hang#1 | METRIC dmg_per_s = 78.2
+farm_hang#1 | METRIC farm_tick_waits = 0
+farm_hang#1 | METRIC kills = 234
+farm_hang#1 | METRIC popups = 2
+farm_hang#1 | METRIC settled_pct = 87
+farm_hang#2 | METRIC deaths = 0
+farm_hang#2 | METRIC dmg_per_s = 78.0
+farm_hang#2 | METRIC farm_tick_waits = 0
+farm_hang#2 | METRIC kills = 234
+farm_hang#2 | METRIC popups = 2
+farm_hang#2 | METRIC settled_pct = 86
+farm_hang#3 | METRIC deaths = 0
+farm_hang#3 | METRIC dmg_per_s = 78.0
+farm_hang#3 | METRIC farm_tick_waits = 0
+farm_hang#3 | METRIC kills = 234
+farm_hang#3 | METRIC popups = 2
+farm_hang#3 | METRIC settled_pct = 86
+farm_stream#1 | METRIC deaths = 0
+farm_stream#1 | METRIC dmg_per_s = 51.9
+farm_stream#1 | METRIC farm_tick_waits = 0
+farm_stream#1 | METRIC kills = 154
+farm_stream#1 | METRIC popups = 2
+farm_stream#1 | METRIC settled_pct = 83
+farm_stream#2 | METRIC deaths = 0
+farm_stream#2 | METRIC dmg_per_s = 51.7
+farm_stream#2 | METRIC farm_tick_waits = 0
+farm_stream#2 | METRIC kills = 154
+farm_stream#2 | METRIC popups = 2
+farm_stream#2 | METRIC settled_pct = 84
+farm_stream#3 | METRIC deaths = 0
+farm_stream#3 | METRIC dmg_per_s = 48.0
+farm_stream#3 | METRIC farm_tick_waits = 0
+farm_stream#3 | METRIC kills = 144
+farm_stream#3 | METRIC popups = 1
+farm_stream#3 | METRIC settled_pct = 75
+farm_death#1 | METRIC deaths = 7
+farm_death#1 | METRIC dmg_per_s = 72.2
+farm_death#1 | METRIC farm_tick_waits = 0
+farm_death#1 | METRIC kills = 216
+farm_death#1 | METRIC popups = 2
+farm_death#1 | METRIC settled_pct = 86
+farm_death#2 | METRIC deaths = 7
+farm_death#2 | METRIC dmg_per_s = 72.5
+farm_death#2 | METRIC farm_tick_waits = 0
+farm_death#2 | METRIC kills = 216
+farm_death#2 | METRIC popups = 2
+farm_death#2 | METRIC settled_pct = 86
+farm_death#3 | METRIC deaths = 7
+farm_death#3 | METRIC dmg_per_s = 72.5
+farm_death#3 | METRIC farm_tick_waits = 0
+farm_death#3 | METRIC kills = 216
+farm_death#3 | METRIC popups = 2
+farm_death#3 | METRIC settled_pct = 87
+farm_shield#1 | METRIC deaths = 0
+farm_shield#1 | METRIC dmg_per_s = 27.7
+farm_shield#1 | METRIC farm_tick_waits = 0
+farm_shield#1 | METRIC kills = 81
+farm_shield#1 | METRIC popups = 1
+farm_shield#1 | METRIC settled_pct = 39
+farm_shield#2 | METRIC deaths = 0
+farm_shield#2 | METRIC dmg_per_s = 27.5
+farm_shield#2 | METRIC farm_tick_waits = 0
+farm_shield#2 | METRIC kills = 82
+farm_shield#2 | METRIC popups = 1
+farm_shield#2 | METRIC settled_pct = 39
+farm_shield#3 | METRIC deaths = 0
+farm_shield#3 | METRIC dmg_per_s = 26.0
+farm_shield#3 | METRIC farm_tick_waits = 0
+farm_shield#3 | METRIC kills = 78
+farm_shield#3 | METRIC popups = 1
+farm_shield#3 | METRIC settled_pct = 46
+farm_only_m1#1 | METRIC deaths = 0
+farm_only_m1#1 | METRIC dmg_per_s = 21.0
+farm_only_m1#1 | METRIC farm_tick_waits = 0
+farm_only_m1#1 | METRIC kills = 61
+farm_only_m1#1 | METRIC popups = 1
+farm_only_m1#1 | METRIC settled_pct = 92
+farm_only_m1#2 | METRIC deaths = 0
+farm_only_m1#2 | METRIC dmg_per_s = 21.8
+farm_only_m1#2 | METRIC farm_tick_waits = 0
+farm_only_m1#2 | METRIC kills = 64
+farm_only_m1#2 | METRIC popups = 1
+farm_only_m1#2 | METRIC settled_pct = 92
+farm_only_m1#3 | METRIC deaths = 0
+farm_only_m1#3 | METRIC dmg_per_s = 22.7
+farm_only_m1#3 | METRIC farm_tick_waits = 0
+farm_only_m1#3 | METRIC kills = 65
+farm_only_m1#3 | METRIC popups = 1
+farm_only_m1#3 | METRIC settled_pct = 92
+farm_key#1 | METRIC deaths = 0
+farm_key#1 | METRIC dmg_per_s = 83.7
+farm_key#1 | METRIC farm_tick_waits = 0
+farm_key#1 | METRIC kills = 246
+farm_key#1 | METRIC popups = 2
+farm_key#1 | METRIC settled_pct = 84
+farm_key#2 | METRIC deaths = 0
+farm_key#2 | METRIC dmg_per_s = 83.7
+farm_key#2 | METRIC farm_tick_waits = 0
+farm_key#2 | METRIC kills = 246
+farm_key#2 | METRIC popups = 2
+farm_key#2 | METRIC settled_pct = 84
+farm_key#3 | METRIC deaths = 0
+farm_key#3 | METRIC dmg_per_s = 83.7
+farm_key#3 | METRIC farm_tick_waits = 0
+farm_key#3 | METRIC kills = 246
+farm_key#3 | METRIC popups = 2
+farm_key#3 | METRIC settled_pct = 84
+farm_key_const#1 | METRIC deaths = 0
+farm_key_const#1 | METRIC dmg_per_s = 83.7
+farm_key_const#1 | METRIC farm_tick_waits = 0
+farm_key_const#1 | METRIC kills = 246
+farm_key_const#1 | METRIC popups = 2
+farm_key_const#1 | METRIC settled_pct = 83
+farm_key_const#2 | METRIC deaths = 0
+farm_key_const#2 | METRIC dmg_per_s = 83.6
+farm_key_const#2 | METRIC farm_tick_waits = 0
+farm_key_const#2 | METRIC kills = 246
+farm_key_const#2 | METRIC popups = 2
+farm_key_const#2 | METRIC settled_pct = 84
+farm_key_const#3 | METRIC deaths = 0
+farm_key_const#3 | METRIC dmg_per_s = 83.7
+farm_key_const#3 | METRIC farm_tick_waits = 0
+farm_key_const#3 | METRIC kills = 246
+farm_key_const#3 | METRIC popups = 2
+farm_key_const#3 | METRIC settled_pct = 84
+farm_key_extra#1 | METRIC deaths = 0
+farm_key_extra#1 | METRIC dmg_per_s = 77.7
+farm_key_extra#1 | METRIC farm_tick_waits = 0
+farm_key_extra#1 | METRIC kills = 233
+farm_key_extra#1 | METRIC popups = 2
+farm_key_extra#1 | METRIC settled_pct = 86
+farm_key_extra#2 | METRIC deaths = 0
+farm_key_extra#2 | METRIC dmg_per_s = 77.7
+farm_key_extra#2 | METRIC farm_tick_waits = 0
+farm_key_extra#2 | METRIC kills = 232
+farm_key_extra#2 | METRIC popups = 2
+farm_key_extra#2 | METRIC settled_pct = 85
+farm_key_extra#3 | METRIC deaths = 0
+farm_key_extra#3 | METRIC dmg_per_s = 76.9
+farm_key_extra#3 | METRIC farm_tick_waits = 0
+farm_key_extra#3 | METRIC kills = 229
+farm_key_extra#3 | METRIC popups = 2
+farm_key_extra#3 | METRIC settled_pct = 86
+farm_click#1 | METRIC deaths = 0
+farm_click#1 | METRIC dmg_per_s = 53.8
+farm_click#1 | METRIC farm_tick_waits = 0
+farm_click#1 | METRIC kills = 158
+farm_click#1 | METRIC popups = 2
+farm_click#1 | METRIC settled_pct = 89
+farm_click#2 | METRIC deaths = 0
+farm_click#2 | METRIC dmg_per_s = 50.7
+farm_click#2 | METRIC farm_tick_waits = 0
+farm_click#2 | METRIC kills = 149
+farm_click#2 | METRIC popups = 1
+farm_click#2 | METRIC settled_pct = 88
+farm_click#3 | METRIC deaths = 0
+farm_click#3 | METRIC dmg_per_s = 53.4
+farm_click#3 | METRIC farm_tick_waits = 0
+farm_click#3 | METRIC kills = 156
+farm_click#3 | METRIC popups = 2
+farm_click#3 | METRIC settled_pct = 89
+quest_fresh#1 | METRIC commf_calls = 30
+quest_fresh#1 | METRIC deaths = 0
+quest_fresh#1 | METRIC farm_tick_waits = 0
+quest_fresh#1 | METRIC kills = 188
+quest_fresh#1 | METRIC level = 122
+quest_fresh#1 | METRIC popups = 3
+quest_fresh#1 | METRIC quests_done = 27
+quest_fresh#2 | METRIC commf_calls = 31
+quest_fresh#2 | METRIC deaths = 0
+quest_fresh#2 | METRIC farm_tick_waits = 0
+quest_fresh#2 | METRIC kills = 188
+quest_fresh#2 | METRIC level = 125
+quest_fresh#2 | METRIC popups = 3
+quest_fresh#2 | METRIC quests_done = 28
+quest_fresh#3 | METRIC commf_calls = 30
+quest_fresh#3 | METRIC deaths = 0
+quest_fresh#3 | METRIC farm_tick_waits = 0
+quest_fresh#3 | METRIC kills = 188
+quest_fresh#3 | METRIC level = 122
+quest_fresh#3 | METRIC popups = 3
+quest_fresh#3 | METRIC quests_done = 27
+quest_tease#1 | METRIC commf_calls = 58
+quest_tease#1 | METRIC deaths = 0
+quest_tease#1 | METRIC farm_tick_waits = 0
+quest_tease#1 | METRIC kills = 178
+quest_tease#1 | METRIC level = 122
+quest_tease#1 | METRIC popups = 3
+quest_tease#1 | METRIC quests_done = 27
+quest_tease#2 | METRIC commf_calls = 58
+quest_tease#2 | METRIC deaths = 0
+quest_tease#2 | METRIC farm_tick_waits = 0
+quest_tease#2 | METRIC kills = 179
+quest_tease#2 | METRIC level = 122
+quest_tease#2 | METRIC popups = 3
+quest_tease#2 | METRIC quests_done = 27
+quest_tease#3 | METRIC commf_calls = 58
+quest_tease#3 | METRIC deaths = 0
+quest_tease#3 | METRIC farm_tick_waits = 0
+quest_tease#3 | METRIC kills = 176
+quest_tease#3 | METRIC level = 122
+quest_tease#3 | METRIC popups = 3
+quest_tease#3 | METRIC quests_done = 27
+quest_wrong#1 | METRIC commf_calls = 31
+quest_wrong#1 | METRIC deaths = 0
+quest_wrong#1 | METRIC farm_tick_waits = 0
+quest_wrong#1 | METRIC kills = 188
+quest_wrong#1 | METRIC level = 122
+quest_wrong#1 | METRIC popups = 3
+quest_wrong#1 | METRIC quests_done = 27
+quest_wrong#2 | METRIC commf_calls = 32
+quest_wrong#2 | METRIC deaths = 0
+quest_wrong#2 | METRIC farm_tick_waits = 0
+quest_wrong#2 | METRIC kills = 188
+quest_wrong#2 | METRIC level = 125
+quest_wrong#2 | METRIC popups = 3
+quest_wrong#2 | METRIC quests_done = 28
+quest_wrong#3 | METRIC commf_calls = 31
+quest_wrong#3 | METRIC deaths = 0
+quest_wrong#3 | METRIC farm_tick_waits = 0
+quest_wrong#3 | METRIC kills = 188
+quest_wrong#3 | METRIC level = 122
+quest_wrong#3 | METRIC popups = 3
+quest_wrong#3 | METRIC quests_done = 27
+quest_boss#1 | METRIC commf_calls = 32
+quest_boss#1 | METRIC deaths = 0
+quest_boss#1 | METRIC farm_tick_waits = 0
+quest_boss#1 | METRIC kills = 178
+quest_boss#1 | METRIC level = 122
+quest_boss#1 | METRIC popups = 3
+quest_boss#1 | METRIC quests_done = 27
+quest_boss#2 | METRIC commf_calls = 32
+quest_boss#2 | METRIC deaths = 0
+quest_boss#2 | METRIC farm_tick_waits = 0
+quest_boss#2 | METRIC kills = 178
+quest_boss#2 | METRIC level = 122
+quest_boss#2 | METRIC popups = 3
+quest_boss#2 | METRIC quests_done = 27
+quest_boss#3 | METRIC commf_calls = 32
+quest_boss#3 | METRIC deaths = 0
+quest_boss#3 | METRIC farm_tick_waits = 0
+quest_boss#3 | METRIC kills = 176
+quest_boss#3 | METRIC level = 122
+quest_boss#3 | METRIC popups = 3
+quest_boss#3 | METRIC quests_done = 27
+quest_limit#1 | METRIC commf_calls = 31
+quest_limit#1 | METRIC deaths = 0
+quest_limit#1 | METRIC farm_tick_waits = 0
+quest_limit#1 | METRIC kills = 190
+quest_limit#1 | METRIC level = 125
+quest_limit#1 | METRIC popups = 3
+quest_limit#1 | METRIC quests_done = 28
+quest_limit#2 | METRIC commf_calls = 30
+quest_limit#2 | METRIC deaths = 0
+quest_limit#2 | METRIC farm_tick_waits = 0
+quest_limit#2 | METRIC kills = 191
+quest_limit#2 | METRIC level = 122
+quest_limit#2 | METRIC popups = 3
+quest_limit#2 | METRIC quests_done = 27
+quest_limit#3 | METRIC commf_calls = 31
+quest_limit#3 | METRIC deaths = 0
+quest_limit#3 | METRIC farm_tick_waits = 0
+quest_limit#3 | METRIC kills = 188
+quest_limit#3 | METRIC level = 125
+quest_limit#3 | METRIC popups = 3
+quest_limit#3 | METRIC quests_done = 28
+weak_pull_works#1 | METRIC deaths = 0
+weak_pull_works#1 | METRIC farm_tick_waits = 0
+weak_pull_works#1 | METRIC kills = 234
+weak_pull_works#1 | METRIC pulls = 13102
+weak_pull_works#2 | METRIC deaths = 0
+weak_pull_works#2 | METRIC farm_tick_waits = 0
+weak_pull_works#2 | METRIC kills = 234
+weak_pull_works#2 | METRIC pulls = 13102
+weak_pull_works#3 | METRIC deaths = 0
+weak_pull_works#3 | METRIC farm_tick_waits = 0
+weak_pull_works#3 | METRIC kills = 234
+weak_pull_works#3 | METRIC pulls = 13102
+weak_pull_ignored#1 | METRIC deaths = 0
+weak_pull_ignored#1 | METRIC farm_tick_waits = 0
+weak_pull_ignored#1 | METRIC kills = 168
+weak_pull_ignored#1 | METRIC pulls = 1215
+weak_pull_ignored#2 | METRIC deaths = 0
+weak_pull_ignored#2 | METRIC farm_tick_waits = 0
+weak_pull_ignored#2 | METRIC kills = 166
+weak_pull_ignored#2 | METRIC pulls = 1504
+weak_pull_ignored#3 | METRIC deaths = 0
+weak_pull_ignored#3 | METRIC farm_tick_waits = 0
+weak_pull_ignored#3 | METRIC kills = 174
+weak_pull_ignored#3 | METRIC pulls = 1215
+weak_pull_ghost#1 | METRIC deaths = 0
+weak_pull_ghost#1 | METRIC farm_tick_waits = 0
+weak_pull_ghost#1 | METRIC kills = 168
+weak_pull_ghost#1 | METRIC pulls = 1984
+weak_pull_ghost#2 | METRIC deaths = 13
+weak_pull_ghost#2 | METRIC farm_tick_waits = 0
+weak_pull_ghost#2 | METRIC kills = 97
+weak_pull_ghost#2 | METRIC pulls = 1985
+weak_pull_ghost#3 | METRIC deaths = 13
+weak_pull_ghost#3 | METRIC farm_tick_waits = 0
+weak_pull_ghost#3 | METRIC kills = 95
+weak_pull_ghost#3 | METRIC pulls = 1985
+weak_reach20#1 | METRIC deaths = 0
+weak_reach20#1 | METRIC farm_tick_waits = 0
+weak_reach20#1 | METRIC kills = 228
+weak_reach20#1 | METRIC pulls = 13797
+weak_reach20#2 | METRIC deaths = 0
+weak_reach20#2 | METRIC farm_tick_waits = 0
+weak_reach20#2 | METRIC kills = 228
+weak_reach20#2 | METRIC pulls = 13797
+weak_reach20#3 | METRIC deaths = 0
+weak_reach20#3 | METRIC farm_tick_waits = 0
+weak_reach20#3 | METRIC kills = 228
+weak_reach20#3 | METRIC pulls = 13797
+weak_reach12#1 | METRIC deaths = 15
+weak_reach12#1 | METRIC farm_tick_waits = 0
+weak_reach12#1 | METRIC kills = 91
+weak_reach12#1 | METRIC pulls = 4280
+weak_reach12#2 | METRIC deaths = 15
+weak_reach12#2 | METRIC farm_tick_waits = 0
+weak_reach12#2 | METRIC kills = 93
+weak_reach12#2 | METRIC pulls = 4360
+weak_reach12#3 | METRIC deaths = 15
+weak_reach12#3 | METRIC farm_tick_waits = 0
+weak_reach12#3 | METRIC kills = 90
+weak_reach12#3 | METRIC pulls = 4364
+weak_reach12_nopull#1 | METRIC deaths = 15
+weak_reach12_nopull#1 | METRIC farm_tick_waits = 0
+weak_reach12_nopull#1 | METRIC kills = 68
+weak_reach12_nopull#1 | METRIC pulls = 1816
+weak_reach12_nopull#2 | METRIC deaths = 14
+weak_reach12_nopull#2 | METRIC farm_tick_waits = 0
+weak_reach12_nopull#2 | METRIC kills = 86
+weak_reach12_nopull#2 | METRIC pulls = 1816
+weak_reach12_nopull#3 | METRIC deaths = 15
+weak_reach12_nopull#3 | METRIC farm_tick_waits = 0
+weak_reach12_nopull#3 | METRIC kills = 84
+weak_reach12_nopull#3 | METRIC pulls = 1816
+weak_reach12_ghost#1 | METRIC deaths = 12
+weak_reach12_ghost#1 | METRIC farm_tick_waits = 0
+weak_reach12_ghost#1 | METRIC kills = 73
+weak_reach12_ghost#1 | METRIC pulls = 2665
+weak_reach12_ghost#2 | METRIC deaths = 11
+weak_reach12_ghost#2 | METRIC farm_tick_waits = 0
+weak_reach12_ghost#2 | METRIC kills = 73
+weak_reach12_ghost#2 | METRIC pulls = 2665
+weak_reach12_ghost#3 | METRIC deaths = 12
+weak_reach12_ghost#3 | METRIC farm_tick_waits = 0
+weak_reach12_ghost#3 | METRIC kills = 76
+weak_reach12_ghost#3 | METRIC pulls = 2665
+gifts_clean#1 | METRIC closest_box = 5.1
+gifts_clean#1 | METRIC deaths = 0
+gifts_clean#1 | METRIC done_after_s = 119
+gifts_clean#1 | METRIC farm_tick_waits = 0
+gifts_clean#1 | METRIC killed = 38/38
+gifts_clean#1 | METRIC opened = 35/35
+gifts_clean#1 | METRIC popups = 1
+gifts_clean#2 | METRIC closest_box = 5.1
+gifts_clean#2 | METRIC deaths = 0
+gifts_clean#2 | METRIC done_after_s = 119
+gifts_clean#2 | METRIC farm_tick_waits = 0
+gifts_clean#2 | METRIC killed = 38/38
+gifts_clean#2 | METRIC opened = 35/35
+gifts_clean#2 | METRIC popups = 1
+gifts_clean#3 | METRIC closest_box = 5.1
+gifts_clean#3 | METRIC deaths = 0
+gifts_clean#3 | METRIC done_after_s = 119
+gifts_clean#3 | METRIC farm_tick_waits = 0
+gifts_clean#3 | METRIC killed = 38/38
+gifts_clean#3 | METRIC opened = 35/35
+gifts_clean#3 | METRIC popups = 1
+gifts_messy#1 | METRIC closest_box = 5.1
+gifts_messy#1 | METRIC deaths = 0
+gifts_messy#1 | METRIC done_after_s = 155
+gifts_messy#1 | METRIC farm_tick_waits = 0
+gifts_messy#1 | METRIC killed = 38/38
+gifts_messy#1 | METRIC opened = 35/35
+gifts_messy#1 | METRIC popups = 1
+gifts_messy#2 | METRIC closest_box = 5.1
+gifts_messy#2 | METRIC deaths = 0
+gifts_messy#2 | METRIC done_after_s = 155
+gifts_messy#2 | METRIC farm_tick_waits = 0
+gifts_messy#2 | METRIC killed = 38/38
+gifts_messy#2 | METRIC opened = 35/35
+gifts_messy#2 | METRIC popups = 1
+gifts_messy#3 | METRIC closest_box = 5.1
+gifts_messy#3 | METRIC deaths = 0
+gifts_messy#3 | METRIC done_after_s = 155
+gifts_messy#3 | METRIC farm_tick_waits = 0
+gifts_messy#3 | METRIC killed = 38/38
+gifts_messy#3 | METRIC opened = 35/35
+gifts_messy#3 | METRIC popups = 1
+gifts_silent#1 | METRIC closest_box = 5.1
+gifts_silent#1 | METRIC deaths = 0
+gifts_silent#1 | METRIC done_after_s = 71
+gifts_silent#1 | METRIC farm_tick_waits = 0
+gifts_silent#1 | METRIC killed = 0/0
+gifts_silent#1 | METRIC opened = 35/35
+gifts_silent#1 | METRIC popups = 1
+gifts_silent#2 | METRIC closest_box = 5.1
+gifts_silent#2 | METRIC deaths = 0
+gifts_silent#2 | METRIC done_after_s = 71
+gifts_silent#2 | METRIC farm_tick_waits = 0
+gifts_silent#2 | METRIC killed = 0/0
+gifts_silent#2 | METRIC opened = 35/35
+gifts_silent#2 | METRIC popups = 1
+gifts_silent#3 | METRIC closest_box = 5.1
+gifts_silent#3 | METRIC deaths = 0
+gifts_silent#3 | METRIC done_after_s = 71
+gifts_silent#3 | METRIC farm_tick_waits = 0
+gifts_silent#3 | METRIC killed = 0/0
+gifts_silent#3 | METRIC opened = 35/35
+gifts_silent#3 | METRIC popups = 1
+gifts_clean_key#1 | METRIC closest_box = 5.1
+gifts_clean_key#1 | METRIC deaths = 0
+gifts_clean_key#1 | METRIC done_after_s = 119
+gifts_clean_key#1 | METRIC farm_tick_waits = 0
+gifts_clean_key#1 | METRIC killed = 38/38
+gifts_clean_key#1 | METRIC opened = 35/35
+gifts_clean_key#1 | METRIC popups = 1
+gifts_clean_key#2 | METRIC closest_box = 5.1
+gifts_clean_key#2 | METRIC deaths = 0
+gifts_clean_key#2 | METRIC done_after_s = 119
+gifts_clean_key#2 | METRIC farm_tick_waits = 0
+gifts_clean_key#2 | METRIC killed = 38/38
+gifts_clean_key#2 | METRIC opened = 35/35
+gifts_clean_key#2 | METRIC popups = 1
+gifts_clean_key#3 | METRIC closest_box = 5.1
+gifts_clean_key#3 | METRIC deaths = 0
+gifts_clean_key#3 | METRIC done_after_s = 119
+gifts_clean_key#3 | METRIC farm_tick_waits = 0
+gifts_clean_key#3 | METRIC killed = 38/38
+gifts_clean_key#3 | METRIC opened = 35/35
+gifts_clean_key#3 | METRIC popups = 1
+gifts_messy_key#1 | METRIC closest_box = 5.1
+gifts_messy_key#1 | METRIC deaths = 0
+gifts_messy_key#1 | METRIC done_after_s = 124
+gifts_messy_key#1 | METRIC farm_tick_waits = 0
+gifts_messy_key#1 | METRIC killed = 38/38
+gifts_messy_key#1 | METRIC opened = 35/35
+gifts_messy_key#1 | METRIC popups = 1
+gifts_messy_key#2 | METRIC closest_box = 5.1
+gifts_messy_key#2 | METRIC deaths = 0
+gifts_messy_key#2 | METRIC done_after_s = 124
+gifts_messy_key#2 | METRIC farm_tick_waits = 0
+gifts_messy_key#2 | METRIC killed = 38/38
+gifts_messy_key#2 | METRIC opened = 35/35
+gifts_messy_key#2 | METRIC popups = 1
+gifts_messy_key#3 | METRIC closest_box = 5.1
+gifts_messy_key#3 | METRIC deaths = 0
+gifts_messy_key#3 | METRIC done_after_s = 124
+gifts_messy_key#3 | METRIC farm_tick_waits = 0
+gifts_messy_key#3 | METRIC killed = 38/38
+gifts_messy_key#3 | METRIC opened = 35/35
+gifts_messy_key#3 | METRIC popups = 1
+bug_only_m1 | FIXED only my punches count: damage/s >= 17 of the 20 possible  (18.5)
+bug_only_m1 | FIXED only my punches count: settled on one way >= 90% of the time  (92%)
+bug_only_m1 | METRIC dmg_per_s_fighting = 18.5
+bug_only_m1 | METRIC farm_tick_waits = 0
+bug_only_m1 | METRIC kills = 33
+bug_only_m1 | METRIC settled_pct = 92
+bug_quest_mob_missing | FIXED missing quest mob: >= 100 kills in 5 minutes  (220 kills)
+bug_quest_mob_missing | METRIC farm_tick_waits = 0
+bug_quest_mob_missing | METRIC kills = 220
+bug_quest_mob_missing | METRIC quests_done = 30
+bug_screenshots | FIXED a Present Thief 60 studs beside the route is killed during a gift run  (killed)
+bug_screenshots | FIXED a Present Thief in Enemies counts as an event enemy (killed from 120 studs)  (killed)
+bug_screenshots | FIXED a Present Thief whose body did not load is not a gift
+bug_screenshots | FIXED a Present Thief with a body outside Enemies is not a gift
+bug_screenshots | FIXED stands about 5 studs from every box of a pile while opening (>= 4.5)  (closest 5.1, opened 3/3)
+bug_screenshots | METRIC farm_tick_waits = 0
+bug_screenshots | PASS a Present Thief next to the gifts is killed
+bug_screenshots | PASS the gift on the next island is opened too
+check_load | METRIC farm_tick_waits = 0
+check_load | PASS animated loading screen is shown
+check_load | PASS defaults: fast attack on, 6 targets, auto speed, no cooldown, dodge, melee
+check_load | PASS defaults: height 25  (25)
+check_load | PASS defaults: travel speed 350  (350)
+check_load | PASS defaults: walk speed on at 350
+check_load | PASS farming kills mobs  (40)
+check_load | PASS loads without thread errors  (0)
+check_load | PASS menu is visible after loading
+check_load | PASS no fake screen taps while farming  (0)
+check_load | PASS no key system
+check_every_control | METRIC farm_tick_waits = 0
+check_every_control | PASS STOP EVERYTHING: every toggle is off  ()
+check_every_control | PASS STOP EVERYTHING: farm loop stopped
+check_every_control | PASS STOP EVERYTHING: no more attacks
+check_every_control | PASS STOP EVERYTHING: nothing moves the character  (goal nil, moved 0.0)
+check_every_control | PASS every control: no fake screen taps  (0)
+check_every_control | PASS every control: no runtime errors in the log
+check_every_control | PASS every control: no thread errors  (0)
+check_oneclick | METRIC farm_tick_waits = 0
+check_oneclick | METRIC oneclick_quests = 24
+check_oneclick | PASS one click: 2x XP codes one at a time  (1)
+check_oneclick | PASS one click: continues after death  (4)
+check_oneclick | PASS one click: haki is used
+check_oneclick | PASS one click: level goes up  (113)
+check_oneclick | PASS one click: no fake taps
+check_oneclick | PASS one click: no message spam (at most 12 pop-ups in 5 minutes)  (5)
+check_oneclick | PASS one click: no thread errors
+check_oneclick | PASS one click: quests are taken and finished  (24)
+check_oneclick | PASS one click: stat points are spent  (0)
+check_oneclick | PASS one click: weapon equipped
+check_resume | METRIC farm_tick_waits = 0
+check_resume | PASS resume: farming again in the new sea without a tap
+check_resume | PASS resume: loader queued for the teleport  (1)
+check_resume | PASS resume: no thread errors  (0)
+check_resume | PASS resume: quests progress after the move  (2)
+check_resume | PASS resume: travel to Sea 2 asked  (TravelDressrosa)
+check_edge | METRIC farm_tick_waits = 0
+check_edge | PASS edge: a NaN mob does not move me to NaN
+check_edge | PASS edge: farm goes on after death  (18)
+check_edge | PASS edge: farm goes on after the Enemies folder came back  (18)
+check_edge | PASS edge: farm goes on after the character was replaced
+check_edge | PASS edge: no runtime errors in the log  (0)
+check_edge | PASS edge: no thread errors  (0)
+check_team_marines | METRIC farm_tick_waits = 0
+check_team_marines | PASS speed 320 sets travel and walk speed  (320/320)
+check_team_marines | PASS speed list is 250, 275, 320, 325, 350, 375  (250,275,320,325,350,375)
+check_team_marines | PASS team: starter quest of my team (Marines)  (60)
+check_team_pirates | METRIC farm_tick_waits = 0
+check_team_pirates | PASS speed 320 sets travel and walk speed  (320/320)
+check_team_pirates | PASS speed list is 250, 275, 320, 325, 350, 375  (250,275,320,325,350,375)
+check_team_pirates | PASS team: starter quest of my team (Pirates)  (55)
+new_max_level_gifts | METRIC farm_tick_waits = 0
+new_max_level_gifts | PASS max level: few messages  (4)
+new_max_level_gifts | PASS max level: gifts on, farm off
+new_max_level_gifts | PASS max level: no travel to another sea  (nil)
+new_max_level_gifts | PASS max level: told once where the last levels come from  (1)
+new_max_level_stop | METRIC farm_tick_waits = 0
+new_max_level_stop | PASS max level: farming stopped  (0)
+new_max_level_stop | PASS max level: few messages  (4)
+new_max_level_stop | PASS max level: no travel to another sea  (nil)
+new_max_level_stop | PASS max level: told once where the last levels come from  (1)
+perf | METRIC farm_tick_waits = 0
+perf | METRIC objects_per_s_farming = 1565
+perf | METRIC objects_per_s_gifts = 567
+new_christmas | METRIC farm_tick_waits = 0
+new_christmas | PASS candy cap: gifts stop at 5000 candy  (5015)
+new_christmas | PASS candy cap: stopped soon after the cap (at most 2 gifts more)  (5015)
+new_christmas | PASS christmas report says hub 7.0
+new_christmas | PASS forget clears the learned gift call
+new_dead_buttons | METRIC farm_tick_waits = 0
+new_dead_buttons | PASS every button does something visible  (0 silent)
+new_death | METRIC farm_tick_waits = 0
+new_death | PASS death while farming: farm goes on  (24)
+new_death | PASS death while farming: walk speed set again on the new body  (350)
+new_death | PASS death while opening gifts: gifts go on  (true)
+new_death | PASS death while opening gifts: more gifts opened after it  (4)
+new_death | PASS death: no error lines in the hub log  (0)
+new_death | PASS death: no thread errors  (0)
+new_death | PASS two deaths in a row during AUTO FARM TO MAX: still farming  (18)
+new_gift_reload | METRIC farm_tick_waits = 0
+new_gift_reload | PASS first box opened
+new_gift_reload | PASS the re-created empty box is not hit again (at most a few side hits)  (0)
+new_gift_reload | PASS unopened neighbour of an emptied box is opened
+new_max_level | METRIC farm_tick_waits = 0
+new_max_level | PASS max level: few messages  (3)
+new_max_level | PASS max level: keeps farming (mastery and money)  (114)
+new_max_level | PASS max level: no travel to another sea  (nil)
+new_max_level | PASS max level: told once where the last levels come from  (1)
+new_movers | METRIC farm_tick_waits = 0
+new_movers | PASS AUTO FARM TO MAX switches the chimneys off
+new_movers | PASS chimneys on after farm: farm switched off
+new_movers | PASS farm on after gifts: gifts switched off
+new_movers | PASS farm on after gifts: no fight over the character  (0)
+new_movers | PASS gifts during AUTO FARM TO MAX: no fight over the character  (0)
+new_movers | PASS gifts on after farm: farm switched off
+new_movers | PASS gifts on after farm: no fight over the character  (0)
+new_saved_way | METRIC farm_tick_waits = 0
+new_saved_way | PASS hit way saved to BFHub_hit.json
+new_saved_way | PASS second start uses the saved way quickly (< 8 s)  (7.4 s)
+new_sea_hint | METRIC farm_tick_waits = 0
+new_sea_hint | PASS sea hint: farming the quest that exists here  (78)
+new_sea_hint | PASS sea hint: report says hub 7.0
+new_sea_hint | PASS sea hint: the open quest for the missing mob was dropped
+new_sea_hint | PASS sea hint: the report names the missing mob
+new_sea_hint | PASS sea hint: told once that Sweet Thief is in another sea and level fits Sea 3  (1)
+new_sea_refused | METRIC farm_tick_waits = 0
+new_sea_refused | PASS sea refused: farming here instead  (42)
+new_sea_refused | PASS sea refused: told once  (1)
+new_sea_refused | PASS sea refused: travel asked only once  (nil)
+new_state_line | METRIC farm_tick_waits = 0
+new_state_line | PASS state line can be switched off
+new_state_line | PASS state line exists in the hub screen
+new_state_line | PASS state line hidden after STOP EVERYTHING
+new_state_line | PASS state line hidden while nothing runs
+new_state_line | PASS state line names the target  (Bandit | own punches | 5 studs | 22 dmg/s)
+new_state_line | PASS state line names the way in plain words  (Bandit | own punches | 5 studs | 22 dmg/s)
+new_state_line | PASS state line says why nothing lands from far away
+new_state_line | PASS state line shows distance and damage/s  (Bandit | own punches | 5 studs | 22 dmg/s)
+new_stop_everything | METRIC farm_tick_waits = 0
+new_stop_everything | PASS STOP after everything on: One Click is off
+new_stop_everything | PASS STOP after everything on: character stays put  (0.0)
+new_stop_everything | PASS STOP after everything on: every toggle off  ()
+new_stop_everything | PASS STOP after everything on: no goal, no focus
+new_stop_everything | PASS STOP after everything on: no more hit calls  (0)
+new_stop_everything | PASS STOP after everything on: no thread errors  (0)
+new_stop_everything | PASS STOP after everything on: walk speed back to normal  (16)
