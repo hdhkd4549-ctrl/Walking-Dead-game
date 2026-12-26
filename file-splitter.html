@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Splitter</title>
+<style>
+  :root { color-scheme: light dark; --accent: #3b82f6; }
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin-bottom: .25rem; }
+  .muted { opacity: .7; font-size: .9rem; }
+  .drop { border: 2px dashed #888; border-radius: 12px; padding: 2rem; text-align: center; cursor: pointer; margin: 1rem 0; }
+  .drop.over { border-color: var(--accent); background: rgba(59,130,246,.08); }
+  label { display: inline-flex; gap: .5rem; align-items: center; margin: .5rem 0; }
+  input[type=number] { width: 5rem; padding: .3rem; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: .55rem 1rem; font-size: 1rem; cursor: pointer; margin: .25rem .25rem .25rem 0; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.secondary { background: #6b7280; }
+  ul { padding-left: 0; list-style: none; }
+  li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .4rem 0; border-bottom: 1px solid rgba(128,128,128,.25); word-break: break-all; }
+  li a { white-space: nowrap; }
+  .ok { color: #16a34a; }
+  .err { color: #dc2626; }
+</style>
+</head>
+<body>
+<h1>File Splitter</h1>
+<p class="muted">Cuts a big file into parts under the upload limit. Nothing leaves your device: it all runs in this browser tab.</p>
+
+<div id="drop" class="drop">Tap or drop a file here</div>
+<input id="picker" type="file" hidden>
+
+<label>Max part size (MB):
+  <input id="size" type="number" min="1" step="1" value="29">
+</label>
+<p class="muted">29 MB is the default, so each part stays safely under a 30 MB limit.</p>
+
+<div id="info"></div>
+<button id="split" disabled>Split</button>
+<button id="all" class="secondary" disabled>Download all parts</button>
+
+<ul id="parts"></ul>
+
+<script>
+const MB = 1024 * 1024;
+const $ = id => document.getElementById(id);
+let file = null;
+let parts = [];
+
+function fmt(bytes) {
+  if (bytes >= 1024 * MB) return (bytes / (1024 * MB)).toFixed(2) + ' GB';
+  if (bytes >= MB) return (bytes / MB).toFixed(2) + ' MB';
+  return (bytes / 1024).toFixed(1) + ' KB';
+}
+
+function setFile(f) {
+  if (!f) return;
+  file = f;
+  clearParts();
+  $('info').innerHTML = `<p><b>${escapeHtml(f.name)}</b>: ${fmt(f.size)}</p>`;
+  $('split').disabled = false;
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function clearParts() {
+  parts.forEach(p => URL.revokeObjectURL(p.url));
+  parts = [];
+  $('parts').innerHTML = '';
+  $('all').disabled = true;
+}
+
+function split() {
+  const sizeMb = Number($('size').value);
+  if (!file || !Number.isFinite(sizeMb) || sizeMb < 1) {
+    $('info').insertAdjacentHTML('beforeend', '<p class="err">Enter a part size of at least 1 MB.</p>');
+    return;
+  }
+  clearParts();
+  const chunk = Math.floor(sizeMb * MB);
+  const count = Math.max(1, Math.ceil(file.size / chunk));
+  const width = Math.max(3, String(count).length);
+
+  for (let i = 0; i < count; i++) {
+    const blob = file.slice(i * chunk, Math.min(file.size, (i + 1) * chunk));
+    const name = `${file.name}.part${String(i + 1).padStart(width, '0')}`;
+    parts.push({ name, size: blob.size, url: URL.createObjectURL(blob) });
+  }
+
+  const manifest = [
+    `original: ${file.name}`,
+    `size_bytes: ${file.size}`,
+    `parts: ${count}`,
+    `part_size_bytes: ${chunk}`,
+    ...parts.map(p => `${p.name} ${p.size}`),
+    '',
+    'Rejoin on Linux/macOS: cat "' + file.name + '".part* > "' + file.name + '"',
+    'Rejoin on Windows (cmd): copy /b "' + file.name + '.part*" "' + file.name + '"',
+  ].join('\n');
+  const mBlob = new Blob([manifest], { type: 'text/plain' });
+  parts.push({ name: `${file.name}.manifest.txt`, size: mBlob.size, url: URL.createObjectURL(mBlob) });
+
+  $('parts').innerHTML = parts.map(p =>
+    `<li><span>${escapeHtml(p.name)} <span class="muted">(${fmt(p.size)})</span></span>` +
+    `<a href="${p.url}" download="${escapeHtml(p.name)}">Download</a></li>`).join('');
+  $('info').insertAdjacentHTML('beforeend', `<p class="ok">Made ${count} part(s) plus a manifest.</p>`);
+  $('all').disabled = false;
+}
+
+async function downloadAll() {
+  $('all').disabled = true;
+  for (const p of parts) {
+    const a = document.createElement('a');
+    a.href = p.url;
+    a.download = p.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    await new Promise(r => setTimeout(r, 700));
+  }
+  $('all').disabled = false;
+}
+
+$('drop').onclick = () => $('picker').click();
+$('picker').onchange = e => setFile(e.target.files[0]);
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => { e.preventDefault(); $('drop').classList.remove('over'); setFile(e.dataTransfer.files[0]); };
+$('split').onclick = split;
+$('all').onclick = downloadAll;
+</script>
+</body>
+</html>
