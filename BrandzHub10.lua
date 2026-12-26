@@ -3740,8 +3740,137 @@ function X.seaPick(hrp)
     end
     return best
 end
+-- ============================================================================
+-- 9.2h skill aim without hookmetamethod. Solara has none ("Executor features missing: hook"), so the 9.2g aim (the
+-- namecall hook puts the target into the skill call, vihieufarm's MousePos) could not run there. Ways, best first:
+--   "hook"            hookmetamethod (Cap.hook): the hub's namecall hook rewrites the skill call (HookState.aimArgs)
+--   "metatable hook"  getrawmetatable + setreadonly + getnamecallmethod, vihieufarm's own way, same rewrite
+--   "cursor"          the camera turns to the target and the cursor goes onto it (VirtualInputManager mouse move,
+--                     else mousemoveabs), so skill code that reads the mouse gets the target; checked with
+--                     Mouse.UnitRay; camera and Mouse.TargetFilter are put back when the target is gone
+--   "camera"          nothing can move the cursor: only the camera turns
+-- Without a hook the cursor goes along too. Whether the game's skills read the mouse is not verified here; Sea
+-- diagnose and the self test print what was used and how far off the mouse ray was.
+-- ============================================================================
+X.seaAim = { rawHook = false, rawTried = false, rawWhy = nil, saved = nil, mouse = nil, filter = nil, dx = 0, dy = 0,
+    moves = 0, good = 0, miss = 0, last = "not used" }
+function X.seaRawHook()
+    local A = X.seaAim
+    if A.rawHook or A.rawTried or Cap.hook then return A.rawHook end
+    A.rawTried = true
+    if not (type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function") then
+        A.rawWhy = "getrawmetatable / setreadonly / getnamecallmethod missing"
+        return false
+    end
+    local ok, err = pcall(function()
+        local mt = getrawmetatable(game)
+        local old = mt and mt.__namecall
+        if type(old) ~= "function" then error("game has no __namecall to wrap") end
+        local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+        setreadonly(mt, false)
+        mt.__namecall = wrap(function(self, ...)
+            local method = getnamecallmethod()
+            local Aim = HookState.aim
+            if method == "FireServer" and Aim and Aim.pos and os.clock() < Aim.untilT and HookState.aimArgs then
+                local args = table.pack(...)
+                local okA, changed = pcall(HookState.aimArgs, self, args)
+                if okA and changed then return old(self, table.unpack(args, 1, args.n)) end
+            end
+            return old(self, ...)
+        end)
+        setreadonly(mt, true)
+    end)
+    A.rawHook, A.rawWhy = ok, ok and nil or tostring(err)
+    Log.add(ok and "info" or "warn", "sea aim: metatable hook " .. (ok and "installed" or ("not possible: " .. tostring(err))))
+    return ok
+end
+-- what X.seaAimWay would pick, without installing anything (labels, diagnose, self test)
+function X.seaAimPreview()
+    local cursor = X.vim ~= nil or type(mousemoveabs) == "function"
+    if Cap.hook then return "hook" end
+    local A = X.seaAim
+    local raw = A.rawHook or (not A.rawTried and type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function")
+    if raw then return (A.rawHook and "metatable hook" or "metatable hook (if it installs)") .. (cursor and " + cursor" or "") end
+    return cursor and "cursor" or "camera"
+end
+function X.seaAimWay()
+    local cursor = X.vim ~= nil or type(mousemoveabs) == "function"
+    if Cap.hook then return "hook" end
+    if X.seaRawHook() then return cursor and "metatable hook + cursor" or "metatable hook" end
+    return cursor and "cursor" or "camera"
+end
+-- turn the camera to pos (and the cursor onto it); true when the mouse ray points at it (or cannot be read)
+function X.seaPoint(pos, cursor)
+    local A, cfg = X.seaAim, Config.SeaEvent
+    local cam = Workspace.CurrentCamera
+    if not cam then A.last = "no camera" return false end
+    if not A.saved then
+        A.saved = cam.CFrame
+        local okM, mouse = pcall(function() return LocalPlayer:GetMouse() end)
+        A.mouse = okM and mouse or nil
+        if A.mouse then
+            local okF, f = pcall(function() return A.mouse.TargetFilter end)
+            A.filter = okF and f or nil
+            -- your own body would block the mouse ray when the target is below you
+            pcall(function() A.mouse.TargetFilter = LocalPlayer.Character end)
+        end
+    end
+    local from = cam.CFrame.Position
+    if (pos - from).Magnitude > 1 then pcall(function() cam.CFrame = CFrame.lookAt(from, pos) end) end
+    if not cursor then A.last = "camera only" return true end
+    task.wait() -- one frame: the camera script keeps the new look direction and re-centres on you
+    local okV, v, onScreen = pcall(function() return cam:WorldToViewportPoint(pos) end)
+    if not (okV and onScreen and v.Z > 0) then
+        A.miss = A.miss + 1
+        A.last = "target not on screen"
+        return false
+    end
+    local x, y = v.X + A.dx, v.Y + A.dy
+    local used
+    if X.vim and pcall(function() X.vim:SendMouseMoveEvent(x, y, game) end) then
+        used = "VirtualInputManager"
+    elseif type(mousemoveabs) == "function" and pcall(mousemoveabs, x, y) then
+        used = "mousemoveabs"
+    end
+    if not used then A.last = "no way to move the cursor" return false end
+    A.moves = A.moves + 1
+    task.wait()
+    local okR, dir = pcall(function() return A.mouse.UnitRay.Direction end)
+    if not (okR and typeof(dir) == "Vector3" and dir.Magnitude > 0.5) then
+        A.last = used .. " (mouse ray unreadable: not checked)"
+        return true
+    end
+    local want = (pos - cam.CFrame.Position).Unit
+    local ang = math.deg(math.acos(math.clamp(dir.Unit:Dot(want), -1, 1)))
+    if ang <= cfg.AimMaxAngle then
+        A.good = A.good + 1
+        A.last = string.format("%s, mouse ray %.1f deg off", used, ang)
+        return true
+    end
+    -- off: learn a fixed screen offset (GUI inset) once from where the cursor really is
+    local okL, loc = pcall(function() return UserInputService:GetMouseLocation() end)
+    if okL and typeof(loc) == "Vector2" and not A.learned then
+        A.learned = true
+        A.dx, A.dy = A.dx + (x - loc.X), A.dy + (y - loc.Y)
+        Log.add("sea", string.format("sea aim: cursor landed %.0f, %.0f px off; correcting", x - loc.X, y - loc.Y))
+    end
+    A.miss = A.miss + 1
+    A.last = string.format("%s, mouse ray %.1f deg off", used, ang)
+    return false
+end
+function X.seaAimRestore()
+    local A = X.seaAim
+    local cam = Workspace.CurrentCamera
+    if A.saved and cam then
+        local rot = A.saved - A.saved.Position
+        pcall(function() cam.CFrame = CFrame.new(cam.CFrame.Position) * rot end)
+    end
+    if A.mouse then pcall(function() A.mouse.TargetFilter = A.filter end) end
+    A.saved, A.filter = nil, nil
+end
+
 -- skills, vihieufarm's ExecuteSkills: per weapon type hold the tool, press its keys one after another
-X.seaSk = { busy = false, presses = 0, last = "not used", told = false }
+X.seaSk = { busy = false, presses = 0, last = "not used", told = false, way = nil }
 function X.seaSkills()
     local K, cfg = X.seaSk, Config.SeaEvent
     if K.busy then return end
@@ -3753,6 +3882,16 @@ function X.seaSkills()
         return
     end
     if Cap.hook then installRemoteHook() end
+    K.way = X.seaAimWay()
+    -- the hook saw no skill call with a position in it after 6 presses: aim with the cursor as well
+    local blind = K.way == "hook" and K.presses - (K.hookBase or 0) >= 6 and X.aim.n == (K.hookN or 0)
+    if K.hookBase == nil then K.hookBase, K.hookN = K.presses, X.aim.n end
+    if blind and not K.toldBlind then
+        K.toldBlind = true
+        Log.add("warn", "sea aim: the hook saw no skill call with a position after 6 presses; the cursor aims as well")
+    end
+    local cursor = (K.way ~= "hook" and K.way ~= "metatable hook") or blind
+    local turn = K.way ~= "hook" or blind
     K.busy = true
     task.spawn(function()
         local ok, err = pcall(function()
@@ -3769,6 +3908,7 @@ function X.seaSkills()
                         local part = X.seaAimPart(Sea.target, Sea.kind)
                         if not part then return end
                         X.aim.pos, X.aim.untilT = part.Position, os.clock() + 1.5
+                        if turn then X.seaPoint(part.Position, cursor) end
                         X.vim:SendKeyEvent(true, X.skillKeys[k], false, game)
                         task.wait(cfg.KeyHold)
                         X.vim:SendKeyEvent(false, X.skillKeys[k], false, game)
@@ -3859,6 +3999,7 @@ local function seaTick()
         return
     end
     if Sea.target then Log.add("sea", "target gone") end
+    if X.seaAim.saved and not X.seaSk.busy then X.seaAimRestore() end
     Sea.target = nil
     clearGoal("sea")
     if not State.seaAuto then
@@ -3909,10 +4050,13 @@ local function refreshSeaLoop()
         Sea.target, Sea.sailTo, Sea.sailStart, Sea.phase = nil, nil, nil, "off"
         X.aim.untilT = 0
         X.sailRestore()
+        X.seaAimRestore()
     end
 end
 function X.seaStatus()
-    return string.format("Sea: %s | skills %d (aimed %d) | sailed %.0f studs", Sea.phase, X.seaSk.presses, X.aim.n, X.sail.moved)
+    local A = X.seaAim
+    return string.format("Sea: %s | skills %d, aim %s (hook %d, cursor %d/%d) | sailed %.0f studs", Sea.phase, X.seaSk.presses,
+        tostring(X.seaSk.way or X.seaAimPreview()), X.aim.n, A.good, A.moves, X.sail.moved)
 end
 
 -- Kill aura: while enemies are in range it equips the chosen weapon type, faces the nearest one (when you stand still),
