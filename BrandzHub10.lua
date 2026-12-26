@@ -447,17 +447,30 @@ local Config = {
     TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12,
         -- 9.2f: the user saw it put them in the water. It now dies only over land: the island point (workspace._WorldOrigin
         -- .Locations children, SpawnLocations) nearest to the goal, checked by a ray down that must hit ground, not water.
-        -- One death per trip; respawn wait up to RespawnWait s. Saves at least MinSaving studs or it flies.
-        RespawnWait = 12, MinSaving = 1500, RayHeight = 900,
+        -- One death per trip. Saves at least MinSaving studs or it flies. RespawnWait: the most it waits for the new
+        -- character, the default of Farm > "Respawn wait" (State.tpRespawnWait). 9.2h: 20 s (was 12, and a slower respawn
+        -- was then taken for success: the dead body was still held on the island); uncalibrated, the game's respawn
+        -- time is not measured here (vihieufarm waits 8 s after its own reset).
+        RespawnWait = 20, MinSaving = 1500, RayHeight = 900,
         -- 9.2g: "islands only": the goal must lie within IslandRadius of an island (workspace.Map island models,
         -- _WorldOrigin.Locations, SpawnLocations); trips anywhere else fly. Only island trips use it (World > Teleport
         -- to island, the farm's flights to quests and mob spawns), never gifts, chimneys, Santa, sea or bosses.
         IslandRadius = 1500,
-        -- Two ways to die there; "Auto" tries both and keeps the one after which you respawned on the island:
-        --   "Die there"  vihieufarm's BTP: put the body on the island, Health = 0, keep the body there until the respawn
-        --   "Set spawn"  stand on the island StandTime s, then CommF_(SetSpawnCommand), then die. The command name is
-        --                recalled from older public scripts (it is not in vihieufarm) and unverified.
-        SetSpawnCommand = "SetSpawnPoint", StandTime = 1.2, PulledBack = 40,
+        -- 9.2h: three ways, tried in this order by "Auto", one per trip; the first after which you respawn on that
+        -- island is kept per place id in File. What is known (Dec 2026): vihieufarm resets with Humanoid.Health = 0 (its
+        -- auto reset; BTP() also keeps the body on the target), gbzyuu's Sea 1 module reads LocalPlayer.Data
+        -- .LastSpawnPoint and .SpawnPoint (strings, inferred) and sends a request, whose remote is not readable, to make
+        -- SpawnPoint = LastSpawnPoint (pirates only). Nothing on disk says how the game picks where you respawn.
+        --   "Die there"    put the body on the island's ground, Health = 0, keep the body there until the respawn
+        --   "Touch spawn"  stand on the island's spawn object (_WorldOrigin[PlayerSpawns][team] parts, recalled and
+        --                  unverified, or a SpawnLocation), firetouchinterest it, wait StandTime s, then die there
+        --   "Set spawn"    the same, then CommF_(SetSpawnCommand) before dying. The command name is recalled from older
+        --                  public scripts (in neither vihieufarm nor gbzyuu) and unverified.
+        -- Death: Health = 0; still alive after DeathFallback s: ChangeState(Dead), then BreakJoints(). The child of
+        -- _WorldOrigin.Locations named "Sea" is no island (vihieufarm's island list skips it).
+        Methods = { "Die there", "Touch spawn", "Set spawn" },
+        SetSpawnCommand = "SetSpawnPoint", StandTime = 1.2, PulledBack = 40, DeathFallback = 1.5,
+        PlayerSpawns = "PlayerSpawns", LocationsSkip = { Sea = true },
         File = "BFHub_tpreset.json" },
     -- 9.2h water safety for every trip (movement layer), asked by the user (Dec 2026: "auto farm level just drags you in
     -- water, which you die"). The sea level is workspace.Map["WaterBase-Plane"] (its top; searched in the whole map, and
@@ -711,6 +724,7 @@ local State = {
 -- [defaults: teleport]
 State.waterSafe = true
 State.portals = true
+State.tpRespawnWait = Config.TpReset.RespawnWait
 
 -- [defaults: sea]
 
@@ -1116,35 +1130,48 @@ function X.tpr.ground(pos)
     if hit.Material == Enum.Material.Water then return nil, "water" end
     return hit.Position + Vector3.new(0, 4, 0)
 end
-X.tpr.cache = { t = -1e9, list = {} }
+X.tpr.cache = { t = -1e9, list = {}, probe = "" }
 function X.tpr.islandPoints()
-    local C = X.tpr.cache
+    local C, cfg = X.tpr.cache, Config.TpReset
     if os.clock() - C.t < 60 then return C.list end
-    local list = {}
+    local list, nMap, nLoc, nSkip, nSpawn = {}, 0, 0, 0, 0
     local map = Res.Map()
     for _, c in ipairs(map and map:GetChildren() or {}) do
         if c:IsA("Model") then
             local ok, cf = pcall(function() return c:GetPivot() end)
-            if ok and cf and isFiniteVec(cf.Position) then list[#list + 1] = { name = c.Name, pos = cf.Position } end
+            if ok and cf and isFiniteVec(cf.Position) then
+                list[#list + 1] = { name = c.Name, pos = cf.Position, src = "Map" }
+                nMap = nMap + 1
+            end
         end
     end
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     local loc = wo and wo:FindFirstChild("Locations")
     for _, c in ipairs(loc and loc:GetChildren() or {}) do
-        local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or c:IsA("Model") and c:GetPivot() or nil end)
-        if ok and cf and isFiniteVec(cf.Position) then list[#list + 1] = { name = c.Name, pos = cf.Position } end
+        if cfg.LocationsSkip[c.Name] then
+            nSkip = nSkip + 1
+        else
+            local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or c:IsA("Model") and c:GetPivot() or nil end)
+            if ok and cf and isFiniteVec(cf.Position) then
+                list[#list + 1] = { name = c.Name, pos = cf.Position, src = "Locations" }
+                nLoc = nLoc + 1
+            end
+        end
     end
     for _, sp in ipairs(X.bfs(function(i) return i:IsA("SpawnLocation") end, 5, 200)) do
-        list[#list + 1] = { name = sp.Name, pos = sp.Position }
+        list[#list + 1] = { name = sp.Name, pos = sp.Position, src = "SpawnLocation" }
+        nSpawn = nSpawn + 1
     end
     C.t, C.list = os.clock(), list
+    C.probe = string.format("workspace.Map models %d, _WorldOrigin.Locations %d%s, SpawnLocations %d", nMap, nLoc,
+        nSkip > 0 and (" (" .. nSkip .. " named Sea skipped)") or "", nSpawn)
     return list
 end
 -- where to die for a trip to dest: { pos = ground point, name = island } or nil, why
 function X.tpr.landSpot(dest, from)
     local cfg = Config.TpReset
     local cands = {}
-    for _, p in ipairs(X.tpr.islandPoints()) do cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude } end
+    for _, p in ipairs(X.tpr.islandPoints()) do cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude, src = p.src } end
     table.sort(cands, function(a, b) return a.d < b.d end)
     if not cands[1] or cands[1].d > cfg.IslandRadius then
         return nil, string.format("the goal is not on an island (nearest island point %s)", cands[1] and string.format("%.0f studs away", cands[1].d) or "none found")
@@ -1152,105 +1179,390 @@ function X.tpr.landSpot(dest, from)
     local trip = (from - dest).Magnitude
     local why = "no ground found on the island"
     -- the goal's own ground first (you asked for that spot), then the island points around it
-    table.insert(cands, 1, { name = cands[1].name, pos = dest, d = 0 })
+    table.insert(cands, 1, { name = cands[1].name, pos = dest, d = 0, own = true })
     for i = 1, math.min(#cands, 6) do
         local c = cands[i]
         if c.d <= cfg.IslandRadius and trip - (c.pos - dest).Magnitude >= cfg.MinSaving then
             local g, w = X.tpr.ground(c.pos)
-            if g then return { pos = g, name = c.name } end
+            if g then
+                return { pos = g, name = c.name, why = c.own and "the ground under the goal" or string.format("the ground at the %s point %.0f studs from the goal", tostring(c.src), c.d) }
+            end
             why = c.name .. ": " .. tostring(w)
         end
     end
     return nil, why
 end
-X.tpr.good, X.tpr.failed = nil, {}
+X.tpr.good, X.tpr.failed, X.tpr.places, X.tpr.history = nil, {}, {}, {}
+function X.tpr.placeKey() return tostring(game.PlaceId) end
+function X.tpr.known(m) return type(m) == "string" and table.find(Config.TpReset.Methods, m) ~= nil end
 if Cap.files then
     pcall(function()
         local d = isfile(Config.TpReset.File) and HttpService:JSONDecode(readfile(Config.TpReset.File))
-        if type(d) == "table" and (d.good == "Die there" or d.good == "Set spawn") then X.tpr.good = d.good end
+        if type(d) ~= "table" then return end
+        if type(d.places) == "table" then
+            for k, m in pairs(d.places) do if X.tpr.known(m) then X.tpr.places[tostring(k)] = m end end
+        elseif X.tpr.known(d.good) then
+            X.tpr.places[X.tpr.placeKey()] = d.good -- a 9.2g file: one way for every place
+        end
     end)
 end
-function X.tpr.pickMethod()
+X.tpr.good = X.tpr.places[X.tpr.placeKey()]
+function X.tpr.save()
+    if Cap.files then pcall(function() writefile(Config.TpReset.File, HttpService:JSONEncode({ places = X.tpr.places })) end) end
+end
+function X.tpr.pickMethod(skip)
     local T = X.tpr
     if State.tpResetMethod ~= "Auto" then return State.tpResetMethod end
-    if T.good then return T.good end
-    for _, m in ipairs({ "Die there", "Set spawn" }) do if not T.failed[m] then return m end end
+    if T.good and not (skip and skip[T.good]) then return T.good end
+    for _, m in ipairs(Config.TpReset.Methods) do
+        if not T.failed[m] and not (skip and skip[m]) then return m end
+    end
     return nil
 end
-function X.tpr.run(dest)
+-- spawn objects: _WorldOrigin[PlayerSpawns][your team] parts (recalled, unverified), then every SpawnLocation
+X.tpr.spawnCache = { t = -1e9, list = {}, probe = "" }
+function X.tpr.spawnObjects()
+    local C, cfg = X.tpr.spawnCache, Config.TpReset
+    if os.clock() - C.t < 60 then return C.list, C.probe end
+    local list, notes = {}, {}
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local ps = wo and wo:FindFirstChild(cfg.PlayerSpawns)
+    local team = LocalPlayer.Team and LocalPlayer.Team.Name
+    if ps then
+        local tf = team and ps:FindFirstChild(team)
+        local root, n = tf or ps, 0
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("BasePart") then
+                n = n + 1
+                list[#list + 1] = { name = d.Name, pos = d.Position, part = d, src = "_WorldOrigin." .. cfg.PlayerSpawns .. (tf and ("." .. team) or "") }
+                if n >= 200 then break end
+            end
+        end
+        notes[#notes + 1] = string.format("_WorldOrigin.%s found%s, %d parts", cfg.PlayerSpawns,
+            tf and (" with a " .. team .. " folder") or (team and (", no " .. team .. " folder") or ", no team"), n)
+    else
+        notes[#notes + 1] = "_WorldOrigin." .. cfg.PlayerSpawns .. " not found"
+    end
+    local sl = X.bfs(function(i) return i:IsA("SpawnLocation") end, 5, 200)
+    for _, sp in ipairs(sl) do list[#list + 1] = { name = sp.Name, pos = sp.Position, part = sp, src = "SpawnLocation" } end
+    notes[#notes + 1] = #sl .. " SpawnLocations"
+    C.t, C.list, C.probe = os.clock(), list, table.concat(notes, ", ")
+    return list, C.probe
+end
+function X.tpr.spawnNear(pos, maxD)
+    local best, bd
+    for _, o in ipairs((X.tpr.spawnObjects())) do
+        local d = (o.pos - pos).Magnitude
+        if d <= maxD and (not bd or d < bd) then best, bd = o, d end
+    end
+    return best, bd
+end
+-- LocalPlayer.Data.SpawnPoint / LastSpawnPoint, names inferred from gbzyuu's module (unverified)
+function X.tpr.spawnData()
+    local d = LocalPlayer:FindFirstChild("Data")
+    local function v(n)
+        local o = d and d:FindFirstChild(n)
+        local ok, val = pcall(function() return o and o.Value end)
+        return (ok and o) and string.format("%q", tostring(val)) or "-"
+    end
+    return "Data.SpawnPoint " .. v("SpawnPoint") .. ", Data.LastSpawnPoint " .. v("LastSpawnPoint")
+end
+-- Health = 0 (vihieufarm), then ChangeState(Dead), then BreakJoints(); returns how the character died, or nil
+function X.tpr.kill(char, hum, hold)
+    local cfg = Config.TpReset
+    local died = false
+    local okC, con = pcall(function() return hum.Died:Connect(function() died = true end) end)
+    local function dead()
+        if died or not char.Parent or LocalPlayer.Character ~= char then return true end
+        local ok, st = pcall(function() return hum:GetState() end)
+        return ok and st == Enum.HumanoidStateType.Dead
+    end
+    local how
+    for _, step in ipairs({
+        { "Health = 0", function() hum.Health = 0 end },
+        { "ChangeState(Dead)", function() hum:ChangeState(Enum.HumanoidStateType.Dead) end },
+        { "BreakJoints()", function() char:BreakJoints() end },
+    }) do
+        pcall(step[2])
+        local t0 = os.clock()
+        while not dead() and os.clock() - t0 < cfg.DeathFallback do
+            hold()
+            task.wait(0.05)
+        end
+        if dead() then how = step[1] break end
+    end
+    if okC and con then pcall(function() con:Disconnect() end) end
+    return how
+end
+function X.tpr.describe(r)
+    return string.format("#%d %s%s: %s | from %s to %s, %.0f studs | died at %s | death: %s%s | new character: %s at %s%s%s | before: %s, after: %s",
+        r.n, r.method, r.test and " (test)" or "", r.ok and "worked" or (r.ok == false and "did not work" or "running"),
+        X.v3s(r.from), X.v3s(r.dest), (r.dest - r.from).Magnitude, r.place,
+        r.deathHow or "never", r.deathT and string.format(" after %.1f s", r.deathT) or "",
+        r.respawnT and string.format("after %.1f s", r.respawnT) or "did not come", X.v3s(r.respawnPos),
+        r.dist and string.format(", %.0f studs from where it died", r.dist) or "",
+        #r.answers > 0 and (" | " .. table.concat(r.answers, "; ")) or "",
+        tostring(r.spawnBefore), tostring(r.spawnAfter))
+end
+function X.tpr.run(dest, opts)
+    opts = opts or {}
     local T, cfg = X.tpr, Config.TpReset
     if T.active then return false end
     local hrp0 = getHRP()
     if not hrp0 then return false end
-    local method = T.pickMethod()
-    if not method then
-        T.last = "both ways failed this session: flying"
-        T.cool = os.clock() + 300
-        return false
-    end
-    local spot, why = X.tpr.landSpot(dest, hrp0.Position)
+    local from = hrp0.Position
+    local spot, why = X.tpr.landSpot(dest, from)
     if not spot then
         T.last = "flying: " .. tostring(why)
         T.cool = os.clock() + 20
         return false
     end
-    local target = spot.pos
+    local sp, spD = X.tpr.spawnNear(spot.pos, cfg.IslandRadius)
+    local method = T.pickMethod(not sp and { ["Touch spawn"] = true } or nil)
+    if not method then
+        T.last = "every way failed this session: flying"
+        T.cool = os.clock() + 300
+        return false
+    end
+    if method == "Touch spawn" and not sp then
+        T.last = string.format("Touch spawn: no spawn object within %d studs of %s: flying", cfg.IslandRadius, spot.name)
+        T.cool = os.clock() + 20
+        return false
+    end
+    local target, place = spot.pos, string.format("%s %s (%s)", spot.name, X.v3s(spot.pos), spot.why)
+    if method ~= "Die there" and sp then
+        target = sp.pos + Vector3.new(0, 4, 0)
+        place = string.format("%s %s %s, %.0f studs from %s", sp.src, sp.name, X.v3s(sp.pos), spD, spot.name)
+    end
+    local trip = (from - dest).Magnitude
+    if not opts.test and trip - (target - dest).Magnitude < cfg.MinSaving then
+        T.last = string.format("flying: dying at %s saves less than %d studs", place, cfg.MinSaving)
+        T.cool = os.clock() + 20
+        return false
+    end
+    if opts.goal then opts.goal.tprTried = true end
     T.active, T.uses, T.method = true, T.uses + 1, method
+    local rec = { n = T.uses, method = method, from = from, dest = dest, spot = spot.name, target = target, place = place, answers = {}, test = opts.test }
+    T.history[#T.history + 1] = rec
+    if #T.history > 20 then table.remove(T.history, 1) end
     T.last = method .. " over " .. spot.name
-    Log.add("info", string.format("teleport and reset (%s): %s, %.0f studs from the goal", method, spot.name, (target - dest).Magnitude))
+    rec.spawnBefore = X.tpr.spawnData()
+    Log.add("info", string.format("teleport and reset #%d (%s%s): from %s, goal %s %.0f studs away; dying at %s, %.0f studs from the goal; %s",
+        rec.n, method, opts.test and ", test" or "", X.v3s(from), X.v3s(dest), trip, place, (target - dest).Magnitude, rec.spawnBefore))
     task.spawn(function()
         local char = LocalPlayer.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local spawnAnswer
+        local wait = math.max(3, tonumber(opts.respawnWait) or tonumber(State.tpRespawnWait) or cfg.RespawnWait)
+        local function hold()
+            pcall(function()
+                if hrp.Parent and (hrp.Position - target).Magnitude > 1 then hrp.CFrame = CFrame.new(target) end
+                hrp.AssemblyLinearVelocity = Vector3.zero
+            end)
+        end
         if hum and hrp then
             pcall(function() hrp.CFrame = CFrame.new(target) end)
-            if method == "Set spawn" then
-                -- stand there long enough for the server to see you there; back again if it pulls you away
+            if method ~= "Die there" then
+                -- stand on it long enough for the server to see you there; back again if it pulls you away
+                if sp and sp.part then
+                    if firetouchinterest then
+                        local okT = pcall(function()
+                            firetouchinterest(hrp, sp.part, 0)
+                            task.wait(0.05)
+                            firetouchinterest(hrp, sp.part, 1)
+                        end)
+                        rec.answers[#rec.answers + 1] = "firetouchinterest " .. (okT and "sent" or "failed")
+                    else
+                        rec.answers[#rec.answers + 1] = "no firetouchinterest here: stood on it only"
+                    end
+                end
                 local t0 = os.clock()
                 while os.clock() - t0 < cfg.StandTime and hrp.Parent do
-                    if (hrp.Position - target).Magnitude > cfg.PulledBack then pcall(function() hrp.CFrame = CFrame.new(target) end) end
+                    if (hrp.Position - target).Magnitude > cfg.PulledBack then
+                        rec.pulled = (rec.pulled or 0) + 1
+                        pcall(function() hrp.CFrame = CFrame.new(target) end)
+                    end
                     pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
                     task.wait(0.05)
                 end
-                local okS, res = invokeCommF(cfg.SetSpawnCommand)
-                spawnAnswer = tostring(okS) .. " " .. tostring(res)
-                Log.add("info", "teleport and reset: " .. cfg.SetSpawnCommand .. " answered " .. spawnAnswer)
+                if rec.pulled then rec.answers[#rec.answers + 1] = "pulled away " .. rec.pulled .. " times while standing" end
+                if method == "Set spawn" then
+                    local okS, res = invokeCommF(cfg.SetSpawnCommand)
+                    rec.answers[#rec.answers + 1] = cfg.SetSpawnCommand .. " answered " .. tostring(okS) .. " " .. tostring(res)
+                end
+                Log.add("info", string.format("teleport and reset #%d: stood there %.1f s; %s; now %s", rec.n, cfg.StandTime,
+                    #rec.answers > 0 and table.concat(rec.answers, "; ") or "nothing sent", X.tpr.spawnData()))
             end
-            -- vihieufarm BTP: dead, with the body kept on the island until the new character comes
-            pcall(function() hum.Health = 0 end)
-            local t0 = os.clock()
-            while not State.unloaded and os.clock() - t0 < cfg.RespawnWait and LocalPlayer.Character == char do
-                pcall(function() if hrp.Parent then hrp.CFrame = CFrame.new(target) end end)
-                task.wait(cfg.Interval / 5)
+            local tK = os.clock()
+            rec.deathHow = X.tpr.kill(char, hum, hold)
+            rec.deathT = os.clock() - tK
+            if rec.deathHow then
+                Log.add("info", string.format("teleport and reset #%d: dead after %.1f s (%s); waiting up to %d s for the new character", rec.n, rec.deathT, rec.deathHow, wait))
+                -- vihieufarm BTP: the body stays on the island until the new character comes
+                local t0 = os.clock()
+                while not State.unloaded and os.clock() - t0 < wait and LocalPlayer.Character == char do
+                    hold()
+                    task.wait(cfg.Interval / 5)
+                end
+                if LocalPlayer.Character ~= char then rec.respawnT = os.clock() - t0 end
+                local t1 = os.clock()
+                while os.clock() - t1 < 3 and not getHRP() do task.wait(0.1) end
+                task.wait(0.3)
             end
-            local t1 = os.clock()
-            while os.clock() - t1 < 3 and not getHRP() do task.wait(0.1) end
-            task.wait(0.3)
         end
-        local hrpN = getHRP()
-        local dist = hrpN and (hrpN.Position - target).Magnitude
-        local ok = dist and dist <= cfg.Arrive
+        -- 9.2g looked at whatever root there was: after a slow respawn that was the dead body it still held on the island
+        local hrpN = LocalPlayer.Character ~= char and getHRP() or nil
+        local at = hrpN and hrpN.Position
+        local dist = at and (at - target).Magnitude
+        local ok = rec.respawnT ~= nil and dist ~= nil and dist <= cfg.Arrive
+        rec.respawnPos, rec.dist, rec.ok = at, dist, ok
+        rec.spawnAfter = X.tpr.spawnData()
+        X.rb.last, X.rb.dir = nil, nil
         if ok then
             T.last = string.format("%s worked: respawned at %s", method, spot.name)
+            if opts.goal then opts.goal.tprDone = true end
             if T.good ~= method then
-                T.good = method
-                if Cap.files then pcall(function() writefile(cfg.File, HttpService:JSONEncode({ good = method })) end) end
+                T.good, T.places[T.placeKey()] = method, method
+                T.save()
             end
+        elseif not rec.deathHow then
+            for _, m in ipairs(cfg.Methods) do T.failed[m] = true end
+            T.last = "your character did not die (Health = 0, ChangeState(Dead) and BreakJoints() did nothing): flying from now on"
+            notify("Teleport and reset", T.last, "warn")
         else
             T.fails = T.fails + 1
             T.failed[method] = true
-            if T.good == method then T.good = nil end
-            T.last = string.format("%s: respawned %s from %s", method, dist and string.format("%.0f studs", dist) or "?", spot.name)
+            if T.good == method then
+                T.good, T.places[T.placeKey()] = nil, nil
+                T.save()
+            end
+            T.last = string.format("%s: %s from %s", method, rec.respawnT and (dist and string.format("respawned %.0f studs", dist) or "respawned ? studs")
+                or ("no new character in " .. wait .. " s"), spot.name)
             local nextM = T.pickMethod()
-            notify("Teleport and reset", T.last .. (nextM and (". Next trip tries \"" .. nextM .. "\".") or ". Both ways failed: flying from now on.")
-                .. (spawnAnswer and (" (" .. cfg.SetSpawnCommand .. ": " .. spawnAnswer .. ")") or ""), "warn")
+            notify("Teleport and reset", T.last .. (nextM and (". Next trip tries \"" .. nextM .. "\".") or ". Every way failed: flying from now on."), "warn")
         end
-        Log.add(ok and "ok" or "warn", "teleport and reset: " .. T.last)
+        Log.add(ok and "ok" or "warn", "teleport and reset " .. X.tpr.describe(rec))
         T.active, T.doneT, T.lastOk = false, os.clock(), ok
         T.cool = os.clock() + (ok and 5 or (T.pickMethod() and 15 or 300))
     end)
     return true
+end
+-- the trips it may shorten: island trips only (9.2g: the user was reset next to Santa and on chimneys, because every long
+-- flight used it). 9.2h: not in raids or the boss farm either; with no mob named, their patrol flies the "spawn" goal too
+function X.tpr.islandTrip(g)
+    if g.island then return true end
+    return (g.key == "spawn" or string.sub(g.key, 1, 5) == "quest") and not (State.raidMode or State.farmBoss)
+end
+-- the nearest island point more than MinDistance away whose ground a reset can use
+function X.tpr.testTarget()
+    local hrp = getHRP()
+    if not hrp then return nil, "no character" end
+    local cfg, from = Config.TpReset, hrp.Position
+    local cands = {}
+    for _, p in ipairs(X.tpr.islandPoints()) do
+        local d = (p.pos - from).Magnitude
+        if d > cfg.MinDistance then cands[#cands + 1] = { name = p.name, pos = p.pos, d = d } end
+    end
+    table.sort(cands, function(a, b) return a.d < b.d end)
+    local why = "no island point more than " .. cfg.MinDistance .. " studs away"
+    for i = 1, math.min(#cands, 8) do
+        local c = cands[i]
+        local dest = c.pos + Vector3.new(0, State.islandHeight, 0)
+        local spot, w = X.tpr.landSpot(dest, from)
+        if spot then return { name = c.name, dest = dest, dist = c.d, spot = spot } end
+        why = c.name .. ": " .. tostring(w)
+    end
+    return nil, why
+end
+-- one island trip with a reset now, whatever the toggle says; report(kind, text) gets every step
+function X.tpr.testTrip(report, maxWait)
+    local T = X.tpr
+    report = report or function(kind, text)
+        Log.add(kind == "pass" and "ok" or (kind == "fail" and "warn" or kind), "teleport and reset test: " .. text)
+    end
+    if T.active then report("warn", "a reset is already running") return false end
+    local hum = getHum()
+    if not hum or hum.Health <= 0 then report("fail", "no living character") return false end
+    if hum.SeatPart then report("fail", "you sit on a seat (a boat?): stand up first") return false end
+    local tgt, why = T.testTarget()
+    if not tgt then report("fail", "no island to test with: " .. tostring(why)) return false end
+    report("info", string.format("test trip to %s, %.0f studs away (the nearest island point more than %d studs away with ground for a reset)",
+        tgt.name, tgt.dist, Config.TpReset.MinDistance))
+    X.travelIsland(CFrame.new(tgt.dest))
+    local wait = maxWait or State.tpRespawnWait
+    if not T.run(tgt.dest, { goal = State.goal, test = true, respawnWait = wait }) then
+        report("fail", "the reset did not start: " .. tostring(T.last))
+        return false
+    end
+    local t0 = os.clock()
+    while T.active and os.clock() - t0 < math.min(wait + 10, 22) do task.wait(0.2) end
+    local rec = T.history[#T.history]
+    if T.active or not rec or rec.ok == nil then
+        report("warn", string.format("still running after %d s: the result goes to the Console", math.floor(os.clock() - t0)))
+        return false
+    end
+    report(rec.ok and "pass" or "fail", T.describe(rec))
+    return rec.ok
+end
+X.selfTest = X.selfTest or {}
+X.selfTest["teleport"] = function(report, opts)
+    opts = opts or {}
+    local T, cfg = X.tpr, Config.TpReset
+    local hrp = getHRP()
+    local here = hrp and hrp.Position
+    report("info", string.format("place %s = %s, team %s, you at %s", tostring(game.PlaceId), tostring(Config.Places[game.PlaceId] or "unknown place"),
+        tostring(LocalPlayer.Team and LocalPlayer.Team.Name or "none"), X.v3s(here)))
+    local W, src = X.mv.waterLevel()
+    local okS, se = pcall(function() return Workspace.StreamingEnabled end)
+    report(src == "assumed" and "warn" or "pass", string.format("sea level Y %.1f (%s); workspace.StreamingEnabled %s", W, src, okS and tostring(se) or "?"))
+    if here then
+        local kind, y = X.mv.under(here)
+        report("info", "under you: " .. kind .. (y and string.format(" at Y %.1f", y) or ""))
+    end
+    report("info", X.mv.status())
+    report("info", "anti snap-back: " .. X.rbStatus())
+    T.cache.t = -1e9
+    local pts = T.islandPoints()
+    report(#pts > 0 and "pass" or "fail", string.format("island points: %d (%s)", #pts, T.cache.probe))
+    T.spawnCache.t = -1e9
+    local so, probe = T.spawnObjects()
+    report(#so > 0 and "pass" or "warn", "spawn objects: " .. probe)
+    report("info", T.spawnData() .. " (value names inferred from gbzyuu's module, unverified)")
+    local rf = Res.CommF()
+    report(rf and "pass" or "fail", "ReplicatedStorage.Remotes.CommF_ " .. (rf and "found" or "not found: Set spawn and portals cannot work"))
+    report(firetouchinterest and "pass" or "warn", "firetouchinterest " .. (firetouchinterest and "available" or "missing: Touch spawn only stands on the spawn object"))
+    report(Cap.files and "pass" or "warn", Cap.files and ("the way that works is kept per place in " .. cfg.File) or "no file access: the way that works is found again each session")
+    local failed = {}
+    for m in pairs(T.failed) do failed[#failed + 1] = m end
+    table.sort(failed)
+    report("info", string.format("ways in order: %s | works here: %s | failed this session: %s | setting %s | respawn wait %d s (uncalibrated) | Teleport and reset %s",
+        table.concat(cfg.Methods, ", "), tostring(T.good or "not known yet"), #failed > 0 and table.concat(failed, ", ") or "none",
+        State.tpResetMethod, State.tpRespawnWait, State.tpReset and "on" or "off"))
+    local tgt, why = T.testTarget()
+    if tgt then
+        local sp, spD = T.spawnNear(tgt.spot.pos, cfg.IslandRadius)
+        local m = T.pickMethod(not sp and { ["Touch spawn"] = true } or nil)
+        report("pass", string.format("test trip: %s, %.0f studs away; it would die at %s %s (%s) with %s%s", tgt.name, tgt.dist, tgt.spot.name,
+            X.v3s(tgt.spot.pos), tgt.spot.why, m and ("\"" .. m .. "\"") or "nothing (every way failed this session)",
+            sp and string.format("; spawn object %s (%s) %.0f studs from that spot", sp.name, sp.src, spD) or "; no spawn object near it"))
+    else
+        report("warn", "no test trip from here: " .. tostring(why))
+    end
+    for _, h in ipairs(T.history) do report("info", "earlier reset " .. T.describe(h)) end
+    local list, sea = X.portal.entries()
+    report(#list > 0 and "info" or "warn", string.format("%d portal entrances for %s (vihieufarm's, unverified); Use portals %s",
+        #list, tostring(sea or "unknown sea, so all seas"), State.portals and "on" or "off"))
+    for _, e in ipairs(list) do
+        local cd = (X.portal.cool[e.name] or 0) - os.clock()
+        report("info", string.format("  %s at %s, radius %d%s%s", e.name, X.v3s(e.at), e.radius,
+            here and string.format(", %.0f studs from you", (e.at - here).Magnitude) or "", cd > 0 and string.format(", waits %d s", math.ceil(cd)) or ""))
+    end
+    report("info", X.portal.status())
+    if not opts.live then
+        report("info", "nothing was moved: allow moving the player to run one real island trip with a reset")
+        return
+    end
+    T.testTrip(report, math.min(State.tpRespawnWait, 12))
 end
 X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capDest = nil, steps = 0, total = 0 }
 -- Called when the server pulls us back. One pull: stand still 0.35 s where the server put you (client and server agree
@@ -1275,6 +1587,11 @@ function X.onSnapBack(g)
         Log.add("warn", "anti snap-back: " .. msg .. " Rule: the lower speed stays for the whole trip; the next trip starts at " .. State.speed .. " again.")
         notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
     end
+end
+function X.rbStatus()
+    local rb = X.rb
+    if rb.cap then return string.format("held at %d until this trip ends (step %d, %d pull-backs this session)", rb.cap, rb.steps, rb.total) end
+    return string.format("full speed (%d pull-backs this session)", rb.total)
 end
 function X.rbEndTrip(why)
     local rb = X.rb
@@ -1336,6 +1653,10 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     if X.mv.hold then X.mv.release("a new trip started") end
     local hrp = getHRP()
     if not hrp then return end
+    -- 9.2h: a dead body is not flown on (a trip then "arrived" dead and was over before the new character came); the
+    -- goal waits for the respawn
+    local humNow = getHum()
+    if humNow and humNow.Health <= 0 then return end
     local ok, cf = pcall(g.get)
     if not ok or typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then
         State.goal = nil
@@ -1362,11 +1683,10 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         end
     end
     if X.portal.check(g, hrp, cf.Position) then return end
-    -- only island trips (9.2g): the user was reset next to Santa and on chimneys, because every long flight used it
-    local islandTrip = g.island or g.key == "spawn" or string.sub(g.key, 1, 5) == "quest"
-    if State.tpReset and islandTrip and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
+    -- one reset per trip: a failed way is not followed by a second death on the same trip
+    if State.tpReset and X.tpr.islandTrip(g) and not g.tprTried and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
         local hum = getHum()
-        if hum and hum.Health > 0 and not hum.SeatPart and X.tpr.run(cf.Position) then return end
+        if hum and hum.Health > 0 and not hum.SeatPart and X.tpr.run(cf.Position, { goal = g }) then return end
     end
     if os.clock() < rb.pauseUntil then
         -- resync pause: stand still where the server put us, held there (9.2h) so you do not sink toward the sea
@@ -10982,11 +11302,18 @@ farmTab.Toggle("Dodge when I lose HP", State.autoDodge, function(v) State.autoDo
 farmTab.Slider("Height above mob", 2, 45, State.height, function(v) State.height = v end, 1, " st")
 farmTab.Slider("Travel speed (uncalibrated)", 50, 375, State.speed, function(v) State.speed = v end, 5, " st/s")
 farmTab.Toggle("Teleport and reset (islands)", false, function(v) State.tpReset = v end,
-    "Island trips longer than " .. Config.TpReset.MinDistance .. " studs (World > Teleport to island, quests, mob spawns): dies on the island and respawns there. Never for gifts, chimneys, Santa or the sea")
-farmTab.Dropdown("Reset method", { "Auto", "Die there", "Set spawn" }, State.tpResetMethod, function(v)
+    "Island trips longer than " .. Config.TpReset.MinDistance .. " studs (World > Teleport to island, quests, mob spawns): dies on the island and respawns there. Never for gifts, chimneys, Santa, the sea, raids or bosses")
+farmTab.Button("Test teleport and reset now", function()
+    task.spawn(function()
+        local ok = X.tpr.testTrip()
+        notify("Teleport and reset test", tostring(X.tpr.last or "see Console"), ok and "ok" or "warn")
+    end)
+end)
+farmTab.Dropdown("Reset method", { "Auto", "Die there", "Touch spawn", "Set spawn" }, State.tpResetMethod, function(v)
     State.tpResetMethod = v
     X.tpr.failed = {}
 end)
+farmTab.Slider("Respawn wait, at most (uncalibrated)", 5, 60, State.tpRespawnWait, function(v) State.tpRespawnWait = v end, 1, " s")
 UI.tprLbl = farmTab.Label("Teleport and reset: not used yet")
 farmTab.Toggle("Stay above the sea", State.waterSafe, function(v) State.waterSafe = v end,
     "Every trip crosses the sea at least " .. Config.WaterSafe.Height .. " studs above it and comes down only over land; when a trip ends over the sea you float there until you move")

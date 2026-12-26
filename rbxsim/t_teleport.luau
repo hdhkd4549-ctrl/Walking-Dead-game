@@ -226,18 +226,17 @@ table.insert(SIM.extraTests, { name = "teleport: portals", fn = function(H, reg,
     H.setGoal("gifttour", function() return CFrame.new(dest) end, 350, true)
     SIM.run(1)
     H.clearGoal()
-    reset(H)
+    -- raids: checked without running the sim (a raid flag set behind the toggle's back starts the farm loop)
     H.State.raidMode = true
-    H.setGoal("spawn", function() return CFrame.new(dest) end, 350, false)
-    SIM.run(1)
-    H.clearGoal()
+    local raidOk = H.X.portal.usable({ key = "spawn" }) or H.X.portal.usable({ key = "questX" })
     H.State.raidMode = false
+    check("portal: never in raids", not raidOk and H.X.portal.usable({ key = "spawn" }) and H.X.portal.usable({ key = "questX" }))
     reset(H)
     SIM.placePlayer(V3(4400, 60, 0))
     H.travelTo(CFrame.new(V3(6100, 60, 0)))
     SIM.run(1)
     H.clearGoal()
-    check("portal: never for gifts, raids or short trips", #SIM.entranceAsks == 0, #SIM.entranceAsks .. " requests")
+    check("portal: never for gifts or short trips", #SIM.entranceAsks == 0, #SIM.entranceAsks .. " requests")
     reset(H)
     H.State.portals = false
     H.travelTo(CFrame.new(dest))
@@ -251,4 +250,138 @@ table.insert(SIM.extraTests, { name = "teleport: portals", fn = function(H, reg,
     SIM.rules.playerGravity = false
     reset(H)
     H.X.mv.hold = nil
+end })
+
+table.insert(SIM.extraTests, { name = "teleport: teleport and reset", fn = function(H, reg, set, check, arena, threadErrors)
+    local T, cfg = H.X.tpr, H.Config.TpReset
+    local HS = game:GetService("HttpService")
+    reset(H)
+    local sky = SIM.islands[2].pos + V3(30, 5, 0)
+    local function trip(goal, setup)
+        SIM.placePlayer(V3(0, 30, 0))
+        SIM.run(0.2)
+        H.State.tpReset = true
+        T.cool = 0
+        local done = false
+        H.X.travelIsland(CFrame.new(goal or sky), function() done = true end)
+        local ok, t = runUntil(function() return done end, 45)
+        if not ok then
+            local g = H.State.goal
+            say(string.format("  info  trip not arrived: goal %s, at %s, reset running %s, hold %s, pause %.1f, portal busy %s, last %s",
+                g and g.key or "none", H.X.v3s(pos()), tostring(T.active), tostring(H.X.mv.hold ~= nil), H.X.rb.pauseUntil - SIM.now, tostring(H.X.portal.busy), tostring(T.last)))
+        end
+        H.State.tpReset = false
+        runUntil(function() return not T.active end, 30)
+        return ok, t
+    end
+    T.good, T.failed = nil, {}
+
+    -- the child of _WorldOrigin.Locations named "Sea" is no island
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local madeWo = wo == nil
+    if madeWo then wo = Instance.new("Folder") wo.Name = "_WorldOrigin" wo.Parent = workspace end
+    local loc = wo:FindFirstChild("Locations")
+    local madeLoc = loc == nil
+    if madeLoc then loc = Instance.new("Folder") loc.Name = "Locations" loc.Parent = wo end
+    local seaPart = Instance.new("Part") seaPart.Name = "Sea" seaPart.CFrame = CFrame.new(-3000, 0, -3000) seaPart.Parent = loc
+    local rock = Instance.new("Part") rock.Name = "Test Rock" rock.CFrame = CFrame.new(1000, 10, 4400) rock.Parent = loc
+    T.cache.t = -1e9
+    local names = {}
+    for _, p in ipairs(T.islandPoints()) do names[p.name] = true end
+    check("teleport and reset: the Locations child named Sea is no island", not names.Sea and names["Test Rock"] and T.cache.probe:find("1 named Sea skipped") ~= nil, T.cache.probe)
+    seaPart:Destroy() rock:Destroy()
+    if madeLoc then loc:Destroy() end
+    if madeWo then wo:Destroy() end
+    T.cache.t = -1e9
+
+    -- a touch-spawn server: touching the island's spawn sets where you come back
+    SIM.rules.respawnAtSpawnPoint, SIM.spawnPointSet = true, nil
+    local touched = {}
+    SIM.onTouch = function(a, b, n)
+        if n == 0 and b and b:IsA("SpawnLocation") then
+            touched[#touched + 1] = b.Name
+            SIM.spawnPointSet = b.Position
+        end
+    end
+    local d0 = SIM.deaths
+    local okA = trip()
+    local lastA = tostring(T.last)
+    local okB, tB = trip()
+    say(string.format("  info  touch-spawn server: trip 1 %s | trip 2 %s (%.1f s), touched %s", lastA, tostring(T.last), tB, table.concat(touched, ", ")))
+    check("touch-spawn server: Die there fails, Touch spawn works and is kept (2 deaths)", okA and okB and T.good == "Touch spawn" and SIM.deaths - d0 == 2 and #touched >= 1,
+        string.format("good %s, %d deaths, %d touches", tostring(T.good), SIM.deaths - d0, #touched))
+    check("the way that works is kept per place id", T.places[tostring(game.PlaceId)] == "Touch spawn", tostring(T.places[tostring(game.PlaceId)]))
+    local okF, data = pcall(function() return HS:JSONDecode(SIM.fs[cfg.File]) end)
+    check("... and saved in " .. cfg.File .. " per place", okF and type(data) == "table" and type(data.places) == "table" and data.places[tostring(game.PlaceId)] == "Touch spawn",
+        tostring(SIM.fs[cfg.File]))
+    local rec = T.history[#T.history]
+    check("each attempt is logged with method, place, death, respawn and distance", rec and rec.method == "Touch spawn" and rec.deathHow == "Health = 0" and rec.respawnT and rec.dist and rec.place:find("SpawnLocation") ~= nil,
+        rec and T.describe(rec) or "no record")
+    SIM.onTouch = nil
+    SIM.rules.respawnAtSpawnPoint, SIM.spawnPointSet = false, nil
+
+    -- a respawn slower than the wait is no success (9.2g looked at the dead body it still held on the island)
+    T.good, T.failed = nil, {}
+    local rt0, w0 = SIM.rules.respawnTime, H.State.tpRespawnWait
+    SIM.rules.respawnTime, H.State.tpRespawnWait = 8, 5
+    trip()
+    local recS = T.history[#T.history]
+    SIM.rules.respawnTime, H.State.tpRespawnWait = rt0, w0
+    runUntil(function() local h = hum() return h and h.Health > 0 and not T.active end, 20)
+    check("a respawn slower than \"Respawn wait\" counts as not worked", recS and recS.ok == false and T.good == nil and T.failed["Die there"] == true,
+        recS and T.describe(recS) or "no record")
+    check("\"Respawn wait\" is a Farm setting (uncalibrated)", reg("Farm/Respawn wait, at most (uncalibrated)") ~= nil and w0 == cfg.RespawnWait, tostring(w0))
+    T.good, T.failed = nil, {}
+
+    -- the gate (checked without running the sim: a raid or boss flag set behind the toggle's back starts the farm loop)
+    local isl = T.islandTrip
+    local base = isl({ key = "spawn" }) and isl({ key = "questBandit" }) and isl({ key = "travel", island = true })
+        and not isl({ key = "travel" }) and not isl({ key = "gifttour" }) and not isl({ key = "spawnwait" })
+    local blocked = true
+    for _, flag in ipairs({ "raidMode", "farmBoss" }) do
+        H.State[flag] = true
+        if isl({ key = "spawn" }) or isl({ key = "questBandit" }) then blocked = false end
+        H.State[flag] = false
+    end
+    check("teleport and reset: only island trips, never in raids or the boss farm", base and blocked, tostring(base) .. " " .. tostring(blocked))
+
+    -- the self-test probe without moving rights: it reports, and moves, kills and asks nothing
+    reset(H)
+    local lines, kinds = {}, {}
+    local function report(kind, text) lines[#lines + 1] = kind .. " " .. text kinds[kind] = (kinds[kind] or 0) + 1 end
+    local p0, dP = pos(), SIM.deaths
+    local asks0 = #SIM.entranceAsks
+    local okP, errP = pcall(H.X.selfTest.teleport, report, {})
+    SIM.run(1)
+    say("  info  self-test (not live): " .. #lines .. " lines, first: " .. tostring(lines[1]))
+    check("self-test teleport (not live) runs", okP, tostring(errP))
+    check("self-test teleport (not live) moves, kills and asks nothing", (pos() - p0).Magnitude < 1 and SIM.deaths == dP and #SIM.entranceAsks == asks0 and not T.active,
+        string.format("moved %.1f, %d deaths", (pos() - p0).Magnitude, SIM.deaths - dP))
+    check("self-test teleport (not live) lists the test trip, spawn objects and portals", #lines >= 10 and (kinds.fail or 0) == 0
+        and table.concat(lines, "\n"):find("test trip: ") ~= nil and table.concat(lines, "\n"):find("SpawnLocations") ~= nil,
+        (kinds.fail or 0) .. " fail lines")
+
+    -- with moving rights: one real island trip with a reset, reported
+    lines, kinds = {}, {}
+    local dL = SIM.deaths
+    local okL, errL, finished = true, nil, false
+    task.spawn(function()
+        okL, errL = pcall(H.X.selfTest.teleport, report, { live = true })
+        finished = true
+    end)
+    runUntil(function() return finished end, 30)
+    say("  info  self-test (live): " .. tostring(lines[#lines]))
+    check("self-test teleport (live): one real trip with one reset, reported as passed", okL and SIM.deaths == dL + 1 and (kinds.pass or 0) >= 1
+        and tostring(lines[#lines]):find("^pass ") ~= nil, tostring(errL or lines[#lines]))
+    runUntil(function() return H.State.goal == nil end, 40)
+
+    -- the button
+    local found = false
+    for _, d in ipairs(H.win.gui:GetDescendants()) do
+        local okT, t = pcall(function() return d.Text end)
+        if okT and t == "Test teleport and reset now" then found = true break end
+    end
+    check("Farm has the button \"Test teleport and reset now\"", found)
+    reset(H)
+    T.good, T.failed = nil, {}
 end })
