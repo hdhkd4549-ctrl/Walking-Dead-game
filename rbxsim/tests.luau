@@ -209,6 +209,29 @@ set("Farm/Hit storm", false)
 SIM.rules.maxHitsPerSec = nil
 check("storm toggle raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
 
+-- the live seed answer is a string of digits: keyed hits must still go out
+SIM.rules.seedAsString = true
+arena(3, 1e6)
+H.X.key.bad = 0
+local kSent = H.X.key.sent
+set("Farm/Hit storm", true)
+SIM.run(2)
+set("Farm/Hit storm", false)
+check("keyed hit works when the seed comes back as a string", H.X.key.sent > kSent + 20 and SIM.stats.keyedBad == 0, (H.X.key.sent - kSent) .. " sent, " .. SIM.stats.keyedBad .. " rejected")
+SIM.rules.seedAsString = false
+-- calls that only report enemies are never learned as hits
+do
+    local ep = Instance.new("RemoteEvent")
+    ep.Name = "RE/EnemyPlaces"
+    ep.Parent = game:GetService("ReplicatedStorage").Modules.Net
+    local before = H.X.fast.hit
+    H.X.fastCapture(ep, "FireServer", table.pack({ SIM.mobs[1].model }))
+    check("RE/EnemyPlaces is not learned as a hit call", H.X.fast.hit == before)
+    H.X.fastCapture(SIM.keyedRemote, "FireServer", table.pack("coded", 1, SIM.mobs[1].hrp, { { SIM.mobs[1].model, SIM.mobs[1].hrp } }))
+    check("the keyed remote is not copied as a hit call", H.X.fast.hit == before)
+    ep:Destroy()
+end
+
 -- compare with the Auto engine (kill aura) under the same rules
 section("storm vs auto engine")
 arena(4, 1e6)

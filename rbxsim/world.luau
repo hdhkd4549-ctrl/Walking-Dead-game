@@ -322,9 +322,12 @@ local function currentSeed()
     if SIM.now - seed.t >= SIM.rules.seedChange then seed.t, seed.v = SIM.now, math.random(10, 99999) end
     return seed.v
 end
+SIM.rules.seedAsString = false -- the live game answered a string of digits (user's log, Dec 2026)
 D(seedRF).server = function()
     SIM.stats.seeds = SIM.stats.seeds + 1
-    return currentSeed()
+    local v = currentSeed()
+    if SIM.rules.seedAsString then return tostring(v) end
+    return v
 end
 local function code(name, key)
     return (string.gsub(name, ".", function(c) return string.char(bit32.bxor(string.byte(c), key)) end))

@@ -377,6 +377,9 @@ local Config = {
     HitKey = {
         Folders = { "Util", "Common", "Remotes", "Assets", "FX" }, Attribute = "Id", Offset = 909090,
         SeedRemote = "seed", HitName = "RE/RegisterHit", ClickRemote = "LeftClickRemote",
+        -- remotes whose calls name enemies but are no hit; copying them only spams the server.
+        -- "RE/EnemyPlaces": the hub learned it as a hit call on the user's build (log, Dec 2026)
+        NotHitCalls = { ["RE/EnemyPlaces"] = true, ["EnemyPlaces"] = true },
         -- Hit storm (9.2). Also taken from vihieufarm, NOT measured: it hits only while the held tool's attribute
         -- "WeaponType" is one of these; a tool without that attribute counts as a weapon unless its ToolTip is "Gun".
         WeaponAttr = "WeaponType", WeaponTypes = { Melee = true, Sword = true, ["Blox Fruit"] = true, DevilFruit = true },
@@ -4392,6 +4395,9 @@ function X.fastCapture(remote, method, args)
         end
         return idx[m], v ~= m and v.Name or nil
     end
+    -- the keyed call carries a name coded with the time and a seed: a copy is outdated within seconds, and the hub sends
+    -- fresh ones itself (X.keyTwin). Calls that only report enemies are no hit either.
+    if Config.HitKey.NotHitCalls[remote.Name] or remote == X.keyRemotes() then return end
     local tpl = { n = args.n }
     for i = 1, args.n do tpl[i] = X.template(args[i], slotOf, 0) end
     if n > 0 then
@@ -4546,6 +4552,8 @@ function X.keyTwin(head, pairsOut)
     task.spawn(function()
         local ok, s = pcall(function() return K.seedRF:InvokeServer() end)
         K.busy = math.max(0, K.busy - 1)
+        -- seen on the live game (user's log, Dec 2026): the seed comes back as a string of digits
+        if ok and type(s) == "string" and string.match(s, "^%-?%d+$") then s = tonumber(s) end
         if not ok or not isFiniteNum(s) or s ~= math.floor(s) then
             K.bad = K.bad + 1
             if K.bad == 3 then Log.add("warn", "keyed hit: the seed call answers " .. (ok and (type(s) .. " " .. tostring(s)) or ("an error: " .. tostring(s)))) end
@@ -12374,20 +12382,40 @@ end)()
         end
         for i = 1, args.n do
             local root = scan(args[i], 0)
+            if root and remote == X.keyRemotes() then
+                -- the game opens gifts through the keyed call (user's log: "Learned how a gift is hit (22)" with
+                -- 22 = the keyed remote). A copy goes stale; hitPresent already sends fresh keyed hits (X.keyAttack).
+                if not G.keyedTold then
+                    G.keyedTold = true
+                    notify("Gifts", "Gifts are hit through the keyed call (" .. remote.Name .. "): sending fresh keyed hits, no copy.", "ok")
+                end
+                return
+            end
             if root then
-                if not G.call then
+                if not G.call and not (G.toldFor and G.toldFor[remote.Name]) then
+                    G.toldFor = G.toldFor or {}
+                    G.toldFor[remote.Name] = true
                     notify("Gifts", "Learned how a gift is hit (" .. remote.Name .. ").", "ok")
                     -- everything given up on before this was hit the wrong way, so try it again
                     G.bad, G.fails = {}, {}
                     for k in pairs(G.skip) do G.skip[k] = nil end
                 end
                 local tpl = { n = args.n }
-                for i2 = 1, args.n do
-                    tpl[i2] = X.template(args[i2], function(v)
-                        if v == root then return 1 end
-                        if v:IsDescendantOf(root) then return 1, v.Name end
-                        return nil
-                    end, 0)
+                local okT, errT = pcall(function()
+                    for i2 = 1, args.n do
+                        tpl[i2] = X.template(args[i2], function(v)
+                            if v == root then return 1 end
+                            if v:IsDescendantOf(root) then return 1, v.Name end
+                            return nil
+                        end, 0)
+                    end
+                end)
+                if not okT then
+                    if not G.copyErrTold then
+                        G.copyErrTold = true
+                        Log.add("err", "gift call could not be copied: " .. tostring(errT))
+                    end
+                    return
                 end
                 G.call = { remote = remote, method = method, args = tpl }
                 G.good[G.kind(root)] = true

@@ -9,6 +9,30 @@ SIM.christmasTests = function(H, reg, set, check, arena, threadErrors, logHas, l
     arena(0)
     SIM.gifts = {}
     local m0 = #SIM.errors + 1
+    -- the game's own gift hits, as Delta's hook passes them
+    do
+        local g = SIM.spawnGift(Vector3.new(-300, 8, -300), { hits = 99 })
+        local part = g:FindFirstChild("Box")
+        local other = Instance.new("RemoteEvent")
+        other.Name = "GiftHit"
+        other.Parent = game:GetService("ReplicatedStorage").Remotes
+        local before = #SIM.hubLog
+        for _ = 1, 5 do
+            pcall(H.X.giftCapture, SIM.keyedRemote, "FireServer", table.pack("coded", 123, part, { { g, part } }))
+        end
+        local keyedMsgs, learned = 0, 0
+        for i = before + 1, #SIM.hubLog do
+            if SIM.hubLog[i]:find("hit through the keyed call") then keyedMsgs = keyedMsgs + 1 end
+        end
+        check("keyed gift hits: told once, not copied", keyedMsgs == 1 and H.X.gifts.call == nil, keyedMsgs .. " log lines for 5 hits")
+        before = #SIM.hubLog
+        for _ = 1, 5 do pcall(H.X.giftCapture, other, "FireServer", table.pack(part, 1)) end
+        for i = before + 1, #SIM.hubLog do if SIM.hubLog[i]:find("Learned how a gift is hit") then learned = learned + 1 end end
+        check("a plain gift call is learned once", learned == 1 and H.X.gifts.call ~= nil, learned .. " log lines for 5 hits")
+        H.X.gifts.call = nil
+        other:Destroy()
+        g:Destroy()
+    end
     local mark = logMark()
     -- a pile near you and a few spread out
     local spots = { Vector3.new(30, 8, 0), Vector3.new(34, 8, 4), Vector3.new(-60, 8, 40), Vector3.new(120, 8, -80), Vector3.new(0, 8, 200) }
@@ -82,6 +106,7 @@ SIM.christmasTests = function(H, reg, set, check, arena, threadErrors, logHas, l
             if SIM.stats.giftsOpened >= 3 and SIM.stats.kills >= 6 then break end
         end
         local held = H.X.frz.held
+        if withStorm then say("  info  storm after tough run: " .. H.X.stormStatus()) end
         set("Christmas/Auto open gifts", false)
         set("Christmas/Hit storm + freeze on event enemies", false)
         return SIM.now - t, SIM.stats.kills, SIM.stats.giftsOpened
