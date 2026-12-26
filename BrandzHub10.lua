@@ -14169,6 +14169,88 @@ local christmasTab = win.Tab("Christmas")
             return false
         end
         christmasTab.Section("Chimney deliveries")
+        -- 9.2h, priority jobs (order and why: Config.ChristmasEvent.Priority): the free fruit and chimney delivery.
+        -- While one has work it holds the wheel: each farm mode and Auto open gifts that is on goes off (switched on
+        -- again meanwhile, it goes off again), and what it switched off goes back on when the job is done.
+        local P = { owner = nil, why = "", paused = {}, order = {}, last = nil }
+        X.xmasPriority = P
+        P.keys = { "Farm/Auto farm selected mob", "Farm/Auto farm by level", "Farm/Auto farm nearest (any mob)",
+            "Farm/Auto farm strongest enemy (bosses)", "Christmas/Auto open gifts" }
+        UI.xmasPrioLbl = christmasTab.Label("Priority: no job has work")
+        local function rank(who)
+            for i, w in ipairs(CE.Priority or {}) do if w == who then return i end end
+            return 99
+        end
+        function P.sweep()
+            for _, key in ipairs(P.keys) do
+                local e = X.regFind(key)
+                if e and e.obj.Get() == true then
+                    if not P.paused[key] then
+                        P.paused[key] = true
+                        P.order[#P.order + 1] = key
+                    end
+                    pcall(e.obj.Set, false)
+                end
+            end
+        end
+        local function grant(who, why)
+            if P.owner ~= who then
+                Log.add("christmas", string.format("priority: %s takes the wheel (%s)%s", who, why, P.owner and (", from " .. P.owner) or ""))
+            end
+            P.owner, P.why, P.since = who, why, os.clock()
+            P.sweep()
+        end
+        -- true when `who` holds the wheel now (why: what it is doing, shown in the label). A job earlier in the order
+        -- asks the holder to hand over at its next safe point (a flight or a wait). A raid is never interrupted.
+        function P.take(who, why)
+            if State.raidMode then return false end
+            if P.owner == nil or P.owner == who then
+                grant(who, why)
+                return true
+            end
+            if rank(who) < rank(P.owner) then P.want, P.wantWhy = who, why end
+            return false
+        end
+        -- the holder calls this at safe points. true: go on. false: it handed over, waited and holds the wheel again
+        -- (or was stopped meanwhile, keepGoing() says which); the caller redoes its step.
+        function P.yield(who, keepGoing)
+            if P.owner ~= who or not P.want or P.want == who then return true end
+            local w, why = P.want, P.wantWhy
+            P.want, P.wantWhy = nil, nil
+            P.waiting = who
+            clearGoal()
+            grant(w, why .. "; " .. who .. " waits")
+            while P.owner ~= who and P.owner ~= nil and keepGoing() do task.wait(0.1) end
+            if P.waiting == who then P.waiting = nil end
+            if keepGoing() and P.owner == nil then grant(who, "back after " .. w) end
+            return false
+        end
+        function P.give(who)
+            if P.waiting == who then P.waiting = nil end
+            if P.owner ~= who then return end
+            if P.waiting then
+                local w = P.waiting
+                P.waiting = nil
+                grant(w, "back after " .. who)
+                return
+            end
+            P.owner, P.why, P.want = nil, "", nil
+            local back = {}
+            for _, key in ipairs(P.order) do
+                local e = X.regFind(key)
+                if e and e.obj.Get() ~= true then
+                    pcall(e.obj.Set, true)
+                    back[#back + 1] = key
+                end
+            end
+            P.paused, P.order = {}, {}
+            P.last = who .. " done " .. os.date("!%H:%M") .. " UTC"
+            Log.add("christmas", "priority: " .. who .. " done, switched back on: " .. (#back > 0 and table.concat(back, ", ") or "nothing (nothing was on)"))
+        end
+        function P.text()
+            if P.owner then return string.format("Priority: %s (%s)", P.owner, P.why) end
+            return "Priority: no job has work" .. (P.last and (" | last: " .. P.last) or "")
+        end
         local deliverStatus = christmasTab.Label("Chimneys: not started")
 
         -- Chimney delivery. Guides: take a batch of gifts from Santa Claus at the North Pole, then jump down
@@ -14195,9 +14277,11 @@ local christmasTab = win.Tab("Christmas")
             end)
             return out
         end
-        -- blocking move; false when it was stopped or something else took over the movement
+        local function keep(run) return function() return not State.unloaded and S.chimney and C.run == run end end
+        -- blocking move; false when it was stopped. 9.2h: chimney delivery has priority, so when something else takes
+        -- the goal it is paused (P.sweep) and the trip goes on (at most 20 times; never against a raid).
         local function go(cf, run)
-            local arrived = false
+            local arrived, retakes = false, 0
             travelTo(cf, function() arrived = true end)
             local mine = State.goal
             while not arrived do
@@ -14205,9 +14289,15 @@ local christmasTab = win.Tab("Christmas")
                     if State.goal == mine then clearGoal("travel") end
                     return false
                 end
-                if State.goal ~= mine then
+                local handed = not P.yield("chimney delivery", keep(run))
+                if handed or State.goal ~= mine then
                     task.wait()
-                    return arrived
+                    if arrived then return true end
+                    retakes = retakes + 1
+                    if retakes > 20 or State.raidMode or not keep(run)() then return false end
+                    P.sweep()
+                    travelTo(cf, function() arrived = true end)
+                    mine = State.goal
                 end
                 task.wait()
             end
@@ -14217,6 +14307,7 @@ local christmasTab = win.Tab("Christmas")
             local t0 = os.clock()
             while os.clock() - t0 < seconds do
                 if State.unloaded or not S.chimney or C.run ~= run then return false end
+                P.yield("chimney delivery", keep(run))
                 task.wait(0.1)
             end
             return true
@@ -14548,6 +14639,14 @@ local christmasTab = win.Tab("Christmas")
             return true, sign
         end
         local function deliverRound(run)
+            if os.clock() < C.nextBatch then
+                deliverStatus.Set(string.format("Chimneys: %s. Next round in %d min", C.lastRound or "waiting", math.ceil((C.nextBatch - os.clock()) / 60)))
+                return
+            end
+            if not P.take("chimney delivery", "going for a batch of gifts") then
+                deliverStatus.Set("Chimneys: waiting, " .. (State.raidMode and "a raid is running" or (tostring(P.owner) .. " goes first")))
+                return
+            end
             local _, npCf = XM.northPole(false)
             local near = npCf and npCf.Position
             local hrp = getHRP()
@@ -14559,6 +14658,7 @@ local christmasTab = win.Tab("Christmas")
             if santa then
                 Log.add("christmas", string.format("Santa: %s at %s (%s; %d object(s) named santa)", santa.inst:GetFullName(), v3s(santa.pos), santaWhy, santaN))
                 deliverStatus.Set("Chimneys: going to Santa")
+                P.take("chimney delivery", "taking the batch from Santa")
                 if not go(CFrame.new(santa.pos + Vector3.new(0, 1, 6)), run) then return end
                 local tools0 = giftTools()
                 local used = interact(santa.inst)
@@ -14583,8 +14683,9 @@ local christmasTab = win.Tab("Christmas")
             Log.add("christmas", string.format("chimneys: %d to visit, %d skipped (no sign while others have one, or plain and taller than " .. C.MaxTall .. " studs), %d object(s) named chimney%s", #chims, skipped, rawN,
                 near and string.format(" (within 4000 studs of %s)", v3s(near)) or " (North Pole not found: whole map)"))
             if #chims == 0 then
+                -- 9.2h: no 30 s wait holding the wheel; the farm gets it back and the hub looks again in a minute
                 deliverStatus.Set("Chimneys: no chimney object found. Tap Copy Christmas report and send it")
-                hold(30, run)
+                C.nextBatch, C.lastRound = os.clock() + 60, "no chimney found"
                 return
             end
             local delivered, signed, total = 0, 0, #chims
@@ -14594,6 +14695,7 @@ local christmasTab = win.Tab("Christmas")
                 table.sort(chims, function(a, b) return (a.pos - me.Position).Magnitude < (b.pos - me.Position).Magnitude end)
                 local ch = table.remove(chims, 1)
                 deliverStatus.Set(string.format("Chimneys: visited %d, %d to go", delivered, #chims + 1))
+                P.take("chimney delivery", string.format("carrying the gifts: chimney %d of %d", delivered + 1, total))
                 local ok, sign = dropInto(ch, run, delivered + 1, total)
                 if not ok then return end
                 delivered = delivered + 1
@@ -14601,31 +14703,43 @@ local christmasTab = win.Tab("Christmas")
             end
             Log.add("christmas", "chimney round finished, visited " .. delivered .. ", " .. signed .. " with a sign of a delivery, Candy " .. tostring(readCandy() or "unknown"))
             if signed == 0 then
-                -- nothing took a gift: no 30-minute wait, try Santa and the chimneys again in a minute
+                -- nothing took a gift: try Santa and the chimneys again in 1 min, then 5 min, then every 30 min (each
+                -- round pauses the farm, so a world where the hub cannot see a delivery must not take the wheel every minute)
                 notifyOnce("xmasnosign", "Chimneys", "No chimney showed a delivery (no Candy, no gift used up, no prompt gone). Copy Christmas report and send it: it lists each chimney tried.", "warn")
-                C.nextBatch = os.clock() + 60
+                C.noSign = (C.noSign or 0) + 1
+                C.nextBatch = os.clock() + (C.noSign == 1 and 60 or C.noSign == 2 and 300 or CE.BatchSeconds)
             else
+                C.noSign = 0
                 C.nextBatch = os.clock() + CE.BatchSeconds
             end
-            while os.clock() < C.nextBatch do
-                deliverStatus.Set(string.format("Chimneys: visited %d (%d took a gift). Next round in %d min", delivered, signed, math.ceil((C.nextBatch - os.clock()) / 60)))
-                if not hold(5, run) then return end
-            end
+            C.lastRound = string.format("visited %d (%d took a gift)", delivered, signed)
+            -- the wait for the next batch holds no priority: the farm and gifts get the wheel back now
         end
+        -- 9.2h: no longer switches the farm or gifts off for good (X.takeWheel) and is not switched off by them: it takes
+        -- the wheel for each round (P) and gives it back for the 30-minute wait
         local chimneyToggle = christmasTab.Toggle("Auto chimney delivery", false, function(v)
-            if v then X.takeWheel("chimney") end
             S.chimney = v
             C.run = C.run + 1
+            C.nextBatch, C.noSign = 0, 0
             local run = C.run
             if v then
-                startLoop("xmasChimney", 1, function() if S.chimney and C.run == run then deliverRound(run) end end)
+                startLoop("xmasChimney", 1, function()
+                    if not (S.chimney and C.run == run) then return end
+                    local ok, err = pcall(deliverRound, run)
+                    if not ok then Log.add("err", "chimney round: " .. tostring(err)) end
+                    if C.run == run then
+                        clearGoal("event")
+                        P.give("chimney delivery")
+                    end
+                end)
             else
                 stopLoop("xmasChimney")
                 clearGoal("travel")
+                clearGoal("event")
+                P.give("chimney delivery")
                 deliverStatus.Set("Chimneys: stopped")
             end
-        end, "Goes to Santa, drops down every chimney and kills what spawns. New batch every 30 min")
-        X.steer.chimney = function() chimneyToggle.Set(false) end
+        end, "Goes to Santa, drops down every chimney and kills what spawns. New batch every 30 min. Has priority: farms and gifts pause during a round")
 
         -- free hourly fruit at the North Pole
         local function fruitWindow()
@@ -14644,15 +14758,37 @@ local christmasTab = win.Tab("Christmas")
                 S.np, S.npT = cf and cf.Position or nil, os.clock()
             end
             local best, bestD
+            S.fruitSkip = S.fruitSkip or setmetatable({}, { __mode = "k" })
             for _, f in ipairs(scanFruits()) do
                 local ref = S.np or hrp.Position
                 local d = (f.part.Position - ref).Magnitude
-                if (not S.np or d < 1500) and (not bestD or d < bestD) then best, bestD = f, d end
+                if (not S.np or d < 1500) and (not bestD or d < bestD) and os.clock() > (S.fruitSkip[f.inst] or 0) then best, bestD = f, d end
             end
-            if best then
-                notifyOnce("xmasfruit" .. tostring(best.inst), "Free fruit", best.inst.Name .. " spotted, grabbing it.", "ok")
-                goToFruit(best)
+            if not best then return end
+            -- 9.2h: first in the priority order: the chimney round hands over at its next flight or wait
+            local why = string.format("%s lies %.0f studs away", best.inst.Name, (best.part.Position - hrp.Position).Magnitude)
+            local function here() return best.inst.Parent == Workspace and best.part.Parent ~= nil end
+            local t0 = os.clock()
+            while not P.take("free fruit", why) do
+                if not S.fruit or State.unloaded or not here() or os.clock() - t0 > 30 then return end
+                task.wait(0.2)
             end
+            notifyOnce("xmasfruit" .. tostring(best.inst), "Free fruit", best.inst.Name .. " spotted, grabbing it.", "ok")
+            goToFruit(best)
+            t0 = os.clock()
+            while here() and S.fruit and not State.unloaded and os.clock() - t0 < 25 do
+                local g, me = State.goal, getHRP()
+                if (not g or g.key ~= "fruit") and me and (me.Position - best.part.Position).Magnitude > 5 then
+                    P.sweep()
+                    goToFruit(best)
+                end
+                task.wait(0.1)
+            end
+            local got = not here()
+            if not got then S.fruitSkip[best.inst] = os.clock() + 120 end
+            Log.add("christmas", string.format("free fruit: %s %s after %.1f s", best.inst.Name, got and "picked up" or "still there, skipped for 2 min", os.clock() - t0))
+            clearGoal("fruit")
+            P.give("free fruit")
         end
         christmasTab.Section("Extras")
         christmasTab.Toggle("Hit storm + freeze on event enemies", false, function(v)
@@ -14668,8 +14804,14 @@ local christmasTab = win.Tab("Christmas")
         end, "Turns on Farm > Hit storm and Farm > Freeze mobs: gift and chimney enemies are held and hit every frame")
         christmasTab.Toggle("Auto grab the free North Pole fruit", false, function(v)
             S.fruit = v
-            if v then startLoop("xmasFreeFruit", 5, fruitTick) else stopLoop("xmasFreeFruit") clearGoal("fruit") end
-        end, "Only during the window from the guides: Dec 25 05:00 to Dec 27 03:00 UTC")
+            if v then
+                startLoop("xmasFreeFruit", 2, fruitTick)
+            else
+                stopLoop("xmasFreeFruit")
+                clearGoal("fruit")
+                P.give("free fruit")
+            end
+        end, "Only during the window from the guides: Dec 25 05:00 to Dec 27 03:00 UTC. Has priority over everything: farms, gifts and chimneys wait")
 
         -- Candy cap
         christmasTab.Toggle("Stop farming at the Candy cap (" .. CE.CandyCap .. ")", false, function(v)
@@ -14680,12 +14822,18 @@ local christmasTab = win.Tab("Christmas")
                 local candy = readCandy()
                 if candy and candy >= CE.CandyCap then
                     X.takeWheel()
+                    if S.chimney then chimneyToggle.Set(false) end -- 9.2h: chimneys are no longer in X.steer
                     clearGoal()
                     notify("Candy", "Candy is at " .. candy .. " (cap). Farming stopped: spend it at the gacha.", "ok")
                     stopLoop("xmasCap")
                 end
             end)
         end, "Reads Candy from player Data; stops event farming and chimneys at the cap")
+        startLoop("xmasPriority", 0.25, function()
+            if P.owner == "chimney delivery" and not S.chimney then P.give(P.owner) end
+            if P.owner == "free fruit" and not S.fruit then P.give(P.owner) end
+            if P.owner and not State.raidMode then P.sweep() end
+        end)
         -- status line
         local function fmt(sec)
             sec = math.max(0, math.floor(sec))
@@ -15827,6 +15975,7 @@ function X.uiTick()
     -- [labels: hitting and farm]
 
     -- [labels: christmas]
+    if X.seen(UI.xmasPrioLbl) and X.xmasPriority then UI.xmasPrioLbl.Set(X.xmasPriority.text()) end
 
     -- [labels: self test]
 
