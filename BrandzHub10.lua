@@ -492,7 +492,19 @@ local Config = {
         Chips = { "Flame", "Ice", "Quake", "Light", "Dark", "String", "Rumble", "Magma", "Human: Buddha", "Sand", "Bird: Phoenix", "Dough" },
         SelectCmd = { "RaidsNpc", "Select" },          -- then the chip name
         ChipTool = "microchip",                          -- substring of the chip tool name
-        SummonPatterns = { "raidsummon" },               -- ClickDetectors whose parents contain this
+        -- ClickDetectors whose parents contain these, best first. vihieufarm presses Map.CircleIsland.RaidSummon2 (Sea 2) and
+        -- Map["Boat Castle"].RaidSummon2 (Sea 3) for chip raids, and Map.CircleIsland.RaidSummon for the Law raid only:
+        -- 9.2g took the first "raidsummon" it met, which could be the Law button, so the raid never started.
+        SummonPatterns = { "raidsummon2", "raidsummon" },
+        -- 9.2h: "a raid is running" = the raid timer on your screen. vihieufarm reads PlayerGui.Main.TopHUDList.RaidTimer.Visible,
+        -- older public scripts PlayerGui.Main.Timer.Visible. Recalled from those scripts, unverified on a live build: the
+        -- Raids tab status and the Test tab say which one this build has. With neither, raid islands near you decide.
+        TimerPaths = { "Main.TopHUDList.RaidTimer", "Main.Timer" },
+        -- only raid islands this close to you count (vihieufarm's 4500): other players' raids have islands of their own
+        IslandRange = 4500,
+        -- after a press of the summon button the raid must show up within this many seconds, or the press failed
+        StartTimeout = 40,
+        MaxFailedStarts = 3,
         AwakenCheck = { "Awakener", "Check" },
         AwakenDo = { "Awakener", "Awaken" },
     },
@@ -674,6 +686,12 @@ local State = {
 -- [defaults: self test]
 
 -- [defaults: compatibility]
+
+-- [defaults: pvp and raid]
+State.silentMode = "Auto"
+State.silentGuns = true
+State.silentWide = false
+State.silentLinger = 0.3
 
 
 local Loops = {}
@@ -4436,7 +4454,7 @@ function X.pvpFrame(dt)
         pvp.hit = math.random(1, 100) <= State.silentChance
     end
     HookState.silentPart, HookState.silentPos = part, pvp.aimPos
-    HookState.silent = State.silentAim and part ~= nil and pvp.hit
+    HookState.silent = State.silentAim and part ~= nil and pvp.hit and X.silentWay() == "hook"
     if State.aimLock and part and pvp.aimPos then
         local hold = true
         if State.aimHoldRMB and not Platform.mobile then
@@ -4485,6 +4503,298 @@ function X.installIndexHook()
     end
     HookState.indexInstalled = true
     return true
+end
+
+-- 9.2h silent aim, part 2. Blox Fruits skills do not take their aim from Mouse.Hit: the held tool's RemoteEvent gets
+-- the aim point as its first argument (vihieufarm's skill-aim hook rewrites that argument, its PvP silent aim the first
+-- Vector3 of any call) and guns send Modules.Net "RE/ShootGunEvent":FireServer(pos, {parts}) (vihieufarm's gun farm).
+-- Recalled from those scripts, unverified on a live build. With a hook those calls are sent at the locked target;
+-- without one (Solara) the camera and the mouse turn to the target while a skill key or the mouse button is down.
+X.silent = { skills = 0, guns = 0, wide = 0, turns = 0, lastT = 0, last = "nothing yet" }
+-- Called from inside the namecall hook: property reads only, a method call on an Instance would come back through it.
+function X.pvpAimArgs(self, method, args)
+    if typeof(self) ~= "Instance" then return false end
+    local cls = self.ClassName
+    if cls ~= "RemoteEvent" and cls ~= "RemoteFunction" and cls ~= "UnreliableRemoteEvent" then return false end
+    local part, pos = HookState.silentPart, HookState.silentPos
+    if not (part and pos and part.Parent) then return false end
+    local S, name = X.silent, self.Name
+    if name == "RE/ShootGunEvent" then
+        if not State.silentGuns or typeof(args[1]) ~= "Vector3" then return false end
+        args[1] = pos
+        if type(args[2]) == "table" then args[2] = { part } end
+        S.guns, S.lastT, S.last = S.guns + 1, os.clock(), "gun shot"
+        return true
+    end
+    local char, tool = LocalPlayer.Character, nil
+    local p = self.Parent
+    for _ = 1, 3 do
+        if not p or p == char then break end
+        if p.ClassName == "Tool" then
+            if p.Parent == char then tool = p end
+            break
+        end
+        p = p.Parent
+    end
+    if tool or name == "RemoteEvent" then
+        local i = (args[1] == "TAP") and 2 or 1
+        local v = args[i]
+        if typeof(v) == "Vector3" then
+            args[i] = pos
+        elseif typeof(v) == "CFrame" then
+            args[i] = CFrame.new(pos)
+        else
+            return false
+        end
+        S.skills, S.lastT, S.last = S.skills + 1, os.clock(), (tool and (tool.Name .. " skill") or "RemoteEvent call")
+        return true
+    end
+    if State.silentWide and typeof(args[1]) == "Vector3" then
+        args[1] = pos
+        S.wide, S.lastT, S.last = S.wide + 1, os.clock(), name .. " (wide)"
+        return true
+    end
+    return false
+end
+-- Installed once per executor session and steered through HookState, so a hub run again uses the hook installed first.
+HookState.pvpArgs = X.pvpAimArgs
+function X.installPvpHook()
+    if HookState.pvpInstalled then return true end
+    if not Cap.hook then return false end
+    local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+    local cc = Cap.checkcaller
+    local old
+    local ok, err = pcall(function()
+        old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            if HookState.silent and HookState.pvpArgs then
+                local method = getnamecallmethod()
+                if (method == "FireServer" or method == "InvokeServer") and not (cc and checkcaller()) then
+                    local args = table.pack(...)
+                    local okA, changed = pcall(HookState.pvpArgs, self, method, args)
+                    if okA and changed then return old(self, table.unpack(args, 1, args.n)) end
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+    if not ok or type(old) ~= "function" then
+        Log.add("err", "silent aim hook: " .. tostring(err or "hookmetamethod returned no original"))
+        return false
+    end
+    HookState.pvpInstalled = true
+    return true
+end
+
+-- "hook": the calls are redirected. "camera": the no-hook fallback. "none": Hook picked on an executor without one.
+function X.silentWay()
+    if State.silentMode == "Camera on press" then return "camera" end
+    if State.silentMode == "Hook" then return Cap.hook and "hook" or "none" end
+    return Cap.hook and "hook" or "camera"
+end
+function X.silentNotice()
+    local way = X.silentWay()
+    if way == "hook" then
+        return "Hook way: your skills' aim point and gun shots are sent at the locked target, and Mouse.Hit answers with it."
+    elseif way == "camera" then
+        local t = "Camera fallback" .. (Cap.hook and "" or " (this executor has no hookmetamethod)") ..
+            ": while you hold Z, X, C, V, F or the mouse button with a target locked, the camera"
+        if X.vim or type(mousemoveabs) == "function" then t = t .. " and the mouse turn to it" else t = t .. " turns to it (this executor cannot move the mouse)" end
+        t = t .. ", then go back. Not true silent aim."
+        if Platform.mobile then t = t .. " It reacts to a keyboard and a mouse only: on touch use Aim lock (camera)." end
+        return t
+    end
+    return "This executor has no hookmetamethod, so the Hook way cannot run. Pick Auto or Camera on press."
+end
+
+-- Camera fallback. The game reads the aim when it fires, which can be on the press, during the hold or on the
+-- release, so the camera stays on the target while the key is down and State.silentLinger seconds after.
+X.assist = { keys = {}, untilT = 0, on = false, look = nil, mouse = nil, moved = nil, how = nil }
+X.assistKeys = { [Enum.KeyCode.Z] = true, [Enum.KeyCode.X] = true, [Enum.KeyCode.C] = true, [Enum.KeyCode.V] = true, [Enum.KeyCode.F] = true }
+function X.assistActive() return State.silentAim and not State.unloaded and X.silentWay() == "camera" end
+function X.assistMouse(x, y)
+    if X.vim and pcall(function() X.vim:SendMouseMoveEvent(x, y, game) end) then
+        X.assist.how = "VirtualInputManager"
+        return true
+    end
+    if type(mousemoveabs) == "function" and pcall(mousemoveabs, x, y) then
+        X.assist.how = "mousemoveabs"
+        return true
+    end
+    X.assist.how = "none"
+    return false
+end
+-- Point the camera and the mouse at the locked target. False when there is no valid target right now.
+function X.assistAim()
+    local pv, A = X.pvp, X.assist
+    local cam = Workspace.CurrentCamera
+    local part, pos = pv.part, pv.aimPos
+    if not (cam and part and part.Parent and pos and isFiniteVec(pos)) then return false end
+    local hum = pv.target and pv.target:FindFirstChildOfClass("Humanoid")
+    if not (hum and hum.Health > 0) then return false end
+    if not A.on then
+        A.on, A.look = true, cam.CFrame.LookVector
+        local okM, m = pcall(function() return UserInputService:GetMouseLocation() end)
+        A.mouse = okM and m or nil
+        X.silent.turns = X.silent.turns + 1
+    end
+    local at = cam.CFrame.Position
+    if (pos - at).Magnitude < 0.5 then return false end
+    cam.CFrame = CFrame.lookAt(at, pos)
+    local sp, onScreen = cam:WorldToViewportPoint(pos)
+    if onScreen then A.moved = X.assistMouse(sp.X, sp.Y) or A.moved end
+    X.silent.lastT, X.silent.last = os.clock(), "camera turn to " .. pv.target.Name
+    return true
+end
+-- Hand the camera back: same position, the look direction from before the turn (aim lock keeps the camera).
+function X.assistHandBack()
+    local A = X.assist
+    if not A.on then return end
+    A.on = false
+    local cam = Workspace.CurrentCamera
+    if cam and A.look and not State.aimLock then
+        local at = cam.CFrame.Position
+        cam.CFrame = CFrame.lookAt(at, at + A.look)
+    end
+    if A.moved and A.mouse then X.assistMouse(A.mouse.X, A.mouse.Y) end
+    A.look, A.mouse, A.moved = nil, nil, nil
+end
+function X.assistRelease()
+    X.assist.keys, X.assist.untilT = {}, 0
+    X.assistHandBack()
+end
+function X.assistStep()
+    local A = X.assist
+    if not A.on and next(A.keys) == nil then return end
+    if not X.assistActive() then X.assistRelease() return end
+    if next(A.keys) ~= nil or os.clock() < A.untilT then
+        if not X.assistAim() then X.assistHandBack() end -- target gone: give the camera back at once
+    else
+        X.assistHandBack()
+    end
+end
+function X.assistKeyOf(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then return "M1" end
+    if input.UserInputType == Enum.UserInputType.Keyboard and X.assistKeys[input.KeyCode] then return input.KeyCode end
+    return nil
+end
+function X.assistBegan(input, processed)
+    if not X.assistActive() then return end
+    local key = X.assistKeyOf(input)
+    if not key then return end
+    if key == "M1" and processed then return end -- a click on a button, the hub window included
+    if key ~= "M1" and UserInputService:GetFocusedTextBox() then return end -- typing in chat
+    if math.random(1, 100) > State.silentChance then return end -- hit chance, rolled per press
+    X.assist.keys[key] = true
+    X.assistAim()
+end
+function X.assistEnded(input)
+    local key = X.assistKeyOf(input)
+    local A = X.assist
+    if key and A.keys[key] then
+        A.keys[key] = nil
+        A.untilT = math.max(A.untilT, os.clock() + State.silentLinger)
+    end
+end
+maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+    local ok, err = pcall(X.assistBegan, input, processed)
+    if not ok then Log.add("err", "silent aim fallback: " .. tostring(err)) end
+end))
+maid:Give(UserInputService.InputEnded:Connect(function(input) pcall(X.assistEnded, input) end))
+maid:Give(UserInputService.WindowFocusReleased:Connect(function() pcall(X.assistRelease) end))
+maid:Give(RunService.RenderStepped:Connect(function()
+    local ok, err = pcall(X.assistStep)
+    if not ok and os.clock() - (X.assistErrT or 0) > 5 then
+        X.assistErrT = os.clock()
+        Log.add("err", "silent aim fallback: " .. tostring(err))
+    end
+end))
+function X.silentStatus()
+    if not State.silentAim then return "Silent aim: off | this executor gets the " .. (Cap.hook and "hook way" or "camera fallback") end
+    local way, S, pv = X.silentWay(), X.silent, X.pvp
+    local tgt = pv.target and pv.part and ("target " .. pv.target.Name) or "no target in the circle"
+    if way == "hook" then
+        return string.format("Silent aim: hook way%s | skills %d, gun shots %d%s | %s | last: %s",
+            HookState.pvpInstalled and "" or " (hook NOT installed)", S.skills, S.guns, State.silentWide and (", wide " .. S.wide) or "", tgt, S.last)
+    elseif way == "camera" then
+        return string.format("Silent aim: camera fallback | turns %d | mouse: %s | %s | last: %s", S.turns,
+            X.assist.how or ((X.vim or type(mousemoveabs) == "function") and "ready" or "cannot move"), tgt, S.last)
+    end
+    return "Silent aim: Hook picked, but this executor has no hook"
+end
+
+X.selfTest = X.selfTest or {}
+X.selfTest["pvp"] = function(report, opts)
+    local way = X.silentWay()
+    report("info", "silent aim on this executor: " .. (Cap.hook and "hook way" or "camera fallback") .. " | picked: " .. tostring(State.silentMode) .. " -> " .. way)
+    report("info", string.format("hooks: hookmetamethod %s, Mouse.Hit hook %s, call redirect %s | mouse: VirtualInputManager %s, mousemoveabs %s",
+        Cap.hook and "yes" or "no", HookState.indexInstalled and "installed" or "not installed", HookState.pvpInstalled and "installed" or "not installed",
+        X.vim and "yes" or "no", type(mousemoveabs) == "function" and "yes" or "no"))
+    if way == "none" then report("fail", "Silent aim way is Hook but this executor has no hookmetamethod") end
+    if State.silentAim and way == "hook" and not HookState.pvpInstalled then report("fail", "silent aim is on but the call redirect hook is not installed") end
+    -- the redirect itself, on remotes that are never fired
+    local hrp = getHRP()
+    if hrp then
+        local sPart, sPos = HookState.silentPart, HookState.silentPos
+        local okT, errT = pcall(function()
+            HookState.silentPart, HookState.silentPos = hrp, hrp.Position + Vector3.new(0, 0, -50)
+            local want = HookState.silentPos
+            local re = Instance.new("RemoteEvent")
+            re.Name = "RemoteEvent"
+            local a1 = table.pack(Vector3.new(1, 2, 3), "x")
+            local a2 = table.pack("TAP", Vector3.new(1, 2, 3))
+            local a3 = table.pack(true)
+            local r1, r2, r3 = X.pvpAimArgs(re, "FireServer", a1), X.pvpAimArgs(re, "FireServer", a2), X.pvpAimArgs(re, "FireServer", a3)
+            report((r1 and a1[1] == want and a1[2] == "x") and "pass" or "fail", "skill call: the aim point becomes the target's")
+            report((r2 and a2[2] == want) and "pass" or "fail", "\"TAP\" call: the second argument becomes the target's")
+            report((not r3 and a3[1] == true) and "pass" or "fail", "calls without a position are left alone")
+            re.Name = "RE/ShootGunEvent"
+            local g = table.pack(Vector3.new(1, 2, 3), {})
+            local rg = X.pvpAimArgs(re, "FireServer", g)
+            if State.silentGuns then
+                report((rg and g[1] == want and type(g[2]) == "table" and g[2][1] == hrp) and "pass" or "fail", "gun shot: position and hit list become the target's")
+            else
+                report(not rg and "pass" or "fail", "gun shots are left alone (gun option off)")
+            end
+            re:Destroy()
+        end)
+        HookState.silentPart, HookState.silentPos = sPart, sPos
+        if not okT then report("fail", "redirect test raised: " .. tostring(errT)) end
+    else
+        report("warn", "no character: redirect test skipped")
+    end
+    local m, part = X.pvpPickTarget()
+    if m and part then
+        report("info", string.format("target in the circle now: %s, %.0f studs", m.Name, hrp and (part.Position - hrp.Position).Magnitude or 0))
+    else
+        report("info", "no player inside the FOV circle right now (radius " .. tostring(State.aimFov) .. " px, wall check " .. (State.aimWallCheck and "on" or "off") .. ")")
+    end
+    if opts and opts.live then
+        -- camera fallback dry run: turn to a point 60 studs to the right, then hand the camera back
+        local cam = Workspace.CurrentCamera
+        if cam and not X.assist.on then
+            local before = cam.CFrame.LookVector
+            local spot = cam.CFrame.Position + cam.CFrame.RightVector * 60 + cam.CFrame.LookVector * 20
+            local sv = { X.pvp.part, X.pvp.aimPos, X.pvp.target }
+            local fake = Instance.new("Part")
+            local okL, errL = pcall(function()
+                local mdl = Instance.new("Model")
+                local hum = Instance.new("Humanoid")
+                hum.Parent = mdl
+                fake.Position = spot
+                fake.Parent = mdl
+                X.pvp.part, X.pvp.aimPos, X.pvp.target = fake, spot, mdl
+                local aimed = X.assistAim()
+                local look = cam.CFrame.LookVector
+                local toSpot = (spot - cam.CFrame.Position).Unit
+                report((aimed and look:Dot(toSpot) > 0.999) and "pass" or "fail", "camera fallback: the camera turns to the target")
+                X.assistHandBack()
+                report(cam.CFrame.LookVector:Dot(before) > 0.999 and "pass" or "fail", "camera fallback: the camera is handed back")
+                mdl:Destroy()
+            end)
+            X.pvp.part, X.pvp.aimPos, X.pvp.target = sv[1], sv[2], sv[3]
+            if not okL then report("fail", "camera fallback test raised: " .. tostring(errL)) end
+        end
+    end
 end
 
 function X.nearestPlayerRoot()
@@ -6500,27 +6810,61 @@ end
 -- Raids (all names recalled from public scripts, unverified)
 -- ============================================================================
 X.raidIdx, X.raidLastStart, X.raidWasActive = 1, 0, false
-function X.raidIslands()
-    local out = {}
+-- 9.2g counted every "Island N" under _WorldOrigin.Locations, anywhere on the map, as a running raid: islands left over
+-- after your raid, or another player's raid, kept raid mode on (or turned it back on) and the farm flew you to them.
+X.raidDone = setmetatable({}, { __mode = "k" }) -- island markers of a raid that already ended
+function X.raidIslands(all)
+    local out, inst, best = {}, {}, {}
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     local loc = wo and wo:FindFirstChild("Locations")
-    if loc then
+    local hrp = getHRP()
+    local me = hrp and hrp.Position
+    if loc and (me or all) then
         for _, c in ipairs(loc:GetChildren()) do
             local n = tonumber(string.match(c.Name, "^Island (%d+)$"))
-            if n and c:IsA("PVInstance") then
+            if n and c:IsA("PVInstance") and (all or not X.raidDone[c]) then
                 local ok, cf = pcall(function() return c:GetPivot() end)
-                if ok and isFiniteVec(cf.Position) then out[n] = cf.Position end
+                if ok and isFiniteVec(cf.Position) then
+                    local d = me and (cf.Position - me).Magnitude or 0
+                    if (all or d <= Config.Raid.IslandRange) and (not best[n] or d < best[n]) then
+                        best[n], out[n], inst[n] = d, cf.Position, c
+                    end
+                end
             end
         end
     end
-    return out
+    return out, inst
 end
-function X.raidActive() return next(X.raidIslands()) ~= nil end
+-- The raid timer on your screen: visible (true/false) and its path, or nil when this build has none of the paths.
+function X.raidTimer()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil end
+    for _, path in ipairs(Config.Raid.TimerPaths) do
+        local node = pg
+        for name in string.gmatch(path, "[^%.]+") do
+            node = node and node:FindFirstChild(name)
+        end
+        if node and node:IsA("GuiObject") then return node.Visible == true, path end
+    end
+    return nil
+end
 function X.raidIslandsCached()
     local now = os.clock()
-    if X.raidCache and now - (X.raidCacheT or 0) < 0.3 then return X.raidCache end
-    X.raidCache, X.raidCacheT = X.raidIslands(), now
-    return X.raidCache
+    if X.raidCache and now - (X.raidCacheT or 0) < 0.3 then return X.raidCache, X.raidCacheInst end
+    X.raidCache, X.raidCacheInst = X.raidIslands()
+    X.raidCacheT = now
+    return X.raidCache, X.raidCacheInst
+end
+-- Running = your raid timer shows and an island is near you. Builds without the timer: an island near you that is not
+-- from a raid that already ended. The timer coming back means a new raid, so the ended raid's islands count again.
+function X.raidActive()
+    local timer, path = X.raidTimer()
+    X.raidTimerPath = path
+    if timer and not X.raidTimerWas then X.raidDone = setmetatable({}, { __mode = "k" }) X.raidCache = nil end
+    X.raidTimerWas = timer
+    if timer == false then return false end
+    local isl = X.raidIslandsCached()
+    return next(isl) ~= nil
 end
 -- Island choice is driven by live enemies, never by a timer:
 --   1. the lowest-numbered island that still has live enemies near it is the focus;
@@ -6617,6 +6961,8 @@ end
 function X.resetRaidState()
     X.raidSeen, X.raidGone, X.raidState = 0, 0, false
     X.raidStarting, X.raidPending, X.raidWasActive = false, false, false
+    X.raidDone, X.raidCache, X.raidEndT, X.raidFailedStarts, X.raidWait = setmetatable({}, { __mode = "k" }), nil, nil, 0, nil
+    X.raidLastInst, X.raidTimerWas, X.raidLastStart = nil, nil, 0
     X.summonCD, X.summonMissT, X.chipFails = nil, nil, 0
     X.raidIdx, X.raidClearT, X.raidIslandSeen, X.raidPickCache = 1, nil, {}, nil
     X.raidAttackTarget, X.raidAttackScanT = nil, nil
@@ -6652,7 +6998,7 @@ function X.findSummon(force)
         X.summonMissT = os.clock()
         return nil
     end
-    local n = 0
+    local n, best, bestRank = 0, nil, nil
     for _, d in ipairs(map:GetDescendants()) do
         n = n + 1
         if n % 4000 == 0 then task.wait() end
@@ -6661,15 +7007,19 @@ function X.findSummon(force)
             for _ = 1, 4 do
                 if not p then break end
                 local lname = string.lower(p.Name)
-                for _, pat in ipairs(Config.Raid.SummonPatterns) do
+                for rank, pat in ipairs(Config.Raid.SummonPatterns) do
                     if string.find(lname, pat, 1, true) then
-                        X.summonCD = d
-                        return d
+                        if not bestRank or rank < bestRank then best, bestRank = d, rank end
+                        break
                     end
                 end
                 p = p.Parent
             end
         end
+    end
+    if best then
+        X.summonCD = best
+        return best
     end
     X.summonMissT = os.clock()
     return nil
@@ -6695,28 +7045,39 @@ function X.startRaid()
                         local e = X.regFind("Raids/Buy a chip before starting")
                         if e then e.obj.Set(false, true) end
                         notify("Raid", "No chip tool showed up after two purchases, so chip buying is switched off. Check Config.Raid.ChipTool.", "err")
-                        return
                     end
                 end
             end
+            -- 9.2g flew to the button and pressed it without a chip, every 10 s: the "teleports you again" after a raid
+            if not X.hasChip() then
+                X.raidWait = "no chip in your bag, so no trip to the summon button"
+                notify("Raid", "No chip in your bag, so no trip to the summon button. Buy one (Buy selected chip) or turn on Buy a chip before starting.", "warn")
+                return
+            end
             local cd = X.findSummon()
             if not cd then
-                notify("Raid", "Raid summon button not found (recalled name 'RaidSummon'). Stand at the raid lab and use Log summon candidates.", "err")
+                X.raidStartFailed("summon button not found (recalled names RaidSummon2 / RaidSummon). Stand at the raid lab and use Log summon candidates.")
                 return
             end
             local part = cd.Parent
             local base = part and (part:IsA("BasePart") and part or seaPart(part))
             if not base then
-                notify("Raid", "Summon button has no part to walk to.", "err")
+                X.raidStartFailed("the summon button has no part to walk to")
                 return
             end
-            travelTo(CFrame.new(base.Position + Vector3.new(0, 3, 6)), function()
-                if type(fireclickdetector) == "function" then
-                    pcall(fireclickdetector, cd)
-                    notify("Raid", "Summon button pressed.", "ok")
-                else
-                    notify("Raid", "fireclickdetector is missing; press the summon button by hand.", "err")
+            X.raidWait = nil
+            setGoal("raidsummon", function() return CFrame.new(base.Position + Vector3.new(0, 3, 6)) end, State.speed, true, function()
+                if type(fireclickdetector) ~= "function" then
+                    X.raidStartFailed("fireclickdetector is missing; press the summon button by hand")
+                    return
                 end
+                pcall(fireclickdetector, cd)
+                X.raidPending, X.raidPendingT = true, os.clock()
+                X.raidPresses = (X.raidPresses or 0) + 1
+                X.raidDone = setmetatable({}, { __mode = "k" }) -- a new raid may reuse the island markers
+                X.raidCache = nil
+                Log.add("raid", "Summon pressed: " .. cd:GetFullName())
+                notify("Raid", "Summon button pressed, waiting for the raid to start.", "ok")
             end)
         end)
         if not ok then Log.add("err", "startRaid: " .. tostring(err)) end
@@ -6731,7 +7092,10 @@ function X.raidTick()
         refreshFarmLoop()
     end
     if active then
-        X.raidPending = false
+        X.raidPending, X.raidFailedStarts, X.raidWait = false, 0, nil
+        local _, inst = X.raidIslandsCached()
+        X.raidLastInst = X.raidLastInst or {}
+        for _, c in pairs(inst or {}) do X.raidLastInst[c] = true end
         if not X.raidWasActive then
             X.raidStarted = os.clock()
             X.raidIdx, X.raidClearT, X.raidIslandSeen, X.raidPickCache = 1, nil, {}, nil -- every raid starts on island 1
@@ -6756,17 +7120,107 @@ function X.raidTick()
         X.raidsDone = (X.raidsDone or 0) + 1
         X.lastRaidDur = os.clock() - (X.raidStarted or os.clock())
         X.raidLastStart = os.clock()
+        X.raidEndT = os.clock()
+        -- the islands of this raid no longer count, so nothing flies you back to them; a new raid clears this
+        for c in pairs(X.raidLastInst or {}) do X.raidDone[c] = true end
+        X.raidLastInst, X.raidCache, X.raidPickCache = nil, nil, nil
+        clearGoal("raid")
         if State.raidCollect then X.afterRaidCollect() end
         X.alert("raid", string.format("raid finished in %.0f s", X.lastRaidDur or 0))
         if State.raidNotify then notify("Raid", "Raid finished.", "ok") end
     end
     if State.raidAutoStart and not X.raidStarting then
         local now = os.clock()
-        local pendingExpired = (not X.raidPending) or now - (X.raidPendingT or 0) > State.raidCooldown
-        if pendingExpired and now - X.raidLastStart > 10 then
-            X.raidPending, X.raidPendingT, X.raidLastStart = true, now, now
-            X.startRaid()
+        if X.raidPending then
+            -- the button was pressed: wait for the raid itself, never press again while it may still be starting
+            if now - (X.raidPendingT or now) <= Config.Raid.StartTimeout then return end
+            X.raidPending = false
+            X.raidStartFailed(string.format("no raid started within %d s of the press", Config.Raid.StartTimeout))
+            return
         end
+        if State.goal and State.goal.key == "raidsummon" then return end -- on the way to the button
+        if now - (X.raidLastStart or 0) <= math.max(State.raidCooldown, 10) then return end
+        if not X.hasChip() and not State.raidBuyChip then
+            X.raidWait = "no chip in your bag (turn on Buy a chip before starting, or get one)"
+            return
+        end
+        X.raidLastStart = now
+        X.startRaid()
+    end
+end
+
+-- A start that did not work. After Config.Raid.MaxFailedStarts in a row automatic starts switch off.
+function X.raidStartFailed(why)
+    X.raidFailedStarts = (X.raidFailedStarts or 0) + 1
+    X.raidWait = why
+    Log.add("raid", string.format("Raid start %d failed: %s", X.raidFailedStarts, why))
+    if X.raidFailedStarts >= Config.Raid.MaxFailedStarts then
+        X.raidFailedStarts = 0
+        State.raidAutoStart = false
+        local e = X.regFind("Raids/Start raids automatically")
+        if e then e.obj.Set(false, true) end
+        notify("Raid", string.format("%d raid starts in a row did not work (%s), so automatic starts are off.", Config.Raid.MaxFailedStarts, why), "err")
+    else
+        notify("Raid", "Raid start did not work: " .. why, "warn")
+    end
+end
+
+function X.raidStatus()
+    local timer, path = X.raidTimer()
+    local isl = X.raidIslandsCached()
+    local count = 0
+    for _ in pairs(isl) do count = count + 1 end
+    local now = os.clock()
+    local what
+    if X.raidState then
+        what = string.format("ACTIVE %.0f s, island %d", now - (X.raidStarted or now), X.raidIdx or 1)
+    elseif X.raidPending then
+        what = string.format("summon pressed %.0f s ago, waiting for the raid", now - (X.raidPendingT or now))
+    elseif State.goal and State.goal.key == "raidsummon" then
+        what = "on the way to the summon button"
+    elseif X.raidStarting then
+        what = "getting a chip"
+    elseif X.raidEndT then
+        what = string.format("raid over %.0f s ago, waiting for a new one", now - X.raidEndT)
+    elseif count > 0 then
+        what = "islands near you, checking"
+    else
+        what = "no raid"
+    end
+    if not X.raidState and X.raidWait then what = what .. " (" .. X.raidWait .. ")" end
+    local sig = timer == nil and "no raid timer on screen in this build (islands decide)" or ("timer " .. path .. (timer and " shown" or " hidden"))
+    return string.format("Raid: %s | %s | islands near you %d | chip in bag: %s", what, sig, count, X.hasChip() and "yes" or "no")
+end
+
+X.selfTest = X.selfTest or {}
+X.selfTest["raid"] = function(report, opts)
+    local timer, path = X.raidTimer()
+    if timer == nil then
+        report("warn", "no raid timer found under PlayerGui (" .. table.concat(Config.Raid.TimerPaths, ", ") .. "): islands near you decide alone")
+    else
+        report("pass", "raid timer found at PlayerGui." .. path .. ", " .. (timer and "shown" or "hidden"))
+    end
+    local all = X.raidIslands(true)
+    local near = X.raidIslands()
+    local nAll, nNear, nDone = 0, 0, 0
+    for _ in pairs(all) do nAll = nAll + 1 end
+    for _ in pairs(near) do nNear = nNear + 1 end
+    for _ in pairs(X.raidDone) do nDone = nDone + 1 end
+    report("info", string.format("raid islands: %d numbers on the map, %d near you (within %d), %d markers from an ended raid", nAll, nNear, Config.Raid.IslandRange, nDone))
+    report("info", X.raidStatus())
+    if State.goal and string.sub(State.goal.key, 1, 4) == "raid" and not X.raidState and State.goal.key ~= "raidsummon" then
+        report("fail", "a raid island trip is running while no raid is (goal " .. State.goal.key .. ")")
+    else
+        report("pass", "no raid island trip without a raid")
+    end
+    if State.autoRaid and State.raidAutoStart and not X.hasChip() and not State.raidBuyChip then
+        report("warn", "automatic starts wait for a chip: none in your bag and chip buying is off")
+    end
+    local okS, cd = pcall(X.findSummon, true)
+    if okS and cd then
+        report("info", "summon button: " .. cd:GetFullName())
+    else
+        report("warn", "no summon button under workspace.Map here (" .. table.concat(Config.Raid.SummonPatterns, ", ") .. "): normal away from the raid lab")
     end
 end
 
@@ -12326,15 +12780,42 @@ local pvpTab = win.Tab("PvP")
     pvpTab.Section("Silent aim")
     local silentToggle
     silentToggle = pvpTab.Toggle("Silent aim", false, function(v)
-        if v and not X.installIndexHook() then
-            notify("Silent aim", "hookmetamethod is not available in this executor.", "err")
-            silentToggle.Set(false, true)
-            return
+        if v then
+            local way = X.silentWay()
+            if way == "none" then
+                notify("Silent aim", X.silentNotice(), "err")
+                silentToggle.Set(false, true)
+                return
+            end
+            if way == "hook" then
+                local okI, okP = X.installIndexHook(), X.installPvpHook()
+                if not okP then
+                    notify("Silent aim", "The call redirect hook did not install (Console has the error). Pick Camera on press.", "err")
+                    silentToggle.Set(false, true)
+                    return
+                end
+                if not okI then Log.add("warn", "Silent aim: the Mouse.Hit hook did not install, the call redirect still works") end
+            end
+            notify("Silent aim", X.silentNotice(), "ok")
         end
         State.silentAim = v
-        if not v then HookState.silent = false end
-    end, "Redirects Mouse.Hit / Mouse.Target for the game's scripts")
+        if not v then
+            HookState.silent = false
+            X.assistRelease()
+        end
+    end, Cap.hook and "Sends your skills and gun shots at the locked target" or "No hook here: the camera fallback turns to the target on Z X C V F and clicks")
+    pvpTab.Dropdown("Silent aim way", { "Auto", "Hook", "Camera on press" }, State.silentMode, function(v)
+        State.silentMode = v
+        if State.silentAim then
+            silentToggle.Set(false)
+            silentToggle.Set(true)
+        end
+    end)
     pvpTab.Slider("Hit chance", 1, 100, State.silentChance, function(v) State.silentChance = v end, 1, "%")
+    pvpTab.Toggle("Silent aim: gun shots too", true, function(v) State.silentGuns = v end, "Modules.Net RE/ShootGunEvent: position and hit list")
+    pvpTab.Toggle("Silent aim: every call that starts with a position", false, function(v) State.silentWide = v end, "vihieufarm's PvP way; can also redirect movement skills")
+    pvpTab.Slider("Camera fallback: stay on target after the key", 0, 1, State.silentLinger, function(v) State.silentLinger = v end, 0.05, " s")
+    UI.silentLbl = pvpTab.Label("Silent aim: off")
     pvpTab.Section("Targeting")
     pvpTab.Dropdown("Target part", { "HumanoidRootPart", "Head", "UpperTorso" }, State.aimPart, function(v) State.aimPart = v end)
     pvpTab.Slider("FOV radius", 30, 600, State.aimFov, function(v)
@@ -12643,7 +13124,7 @@ local raidTab = win.Tab("Raids")
     local islandDD = raidTab.Dropdown("Raid island", { "1", "2", "3", "4", "5" }, "1", function() end)
     raidTab.Button("Teleport to that raid island", function()
         local p = X.raidIslands()[tonumber(islandDD.Get())]
-        if not p then notify("Raid", "That island does not exist right now (no raid running).", "warn") return end
+        if not p then notify("Raid", "That island is not within " .. Config.Raid.IslandRange .. " studs of you (no raid of yours running).", "warn") return end
         teleportTo(CFrame.new(p + Vector3.new(0, State.height + 20, 0)))
     end)
     raidTab.Button("Awaken fruit (check, then awaken)", function()
@@ -12657,7 +13138,7 @@ local raidTab = win.Tab("Raids")
     end)
     raidTab.Section("Discovery")
     raidTab.Button("Log raid islands now", function()
-        local isl = X.raidIslands()
+        local isl = X.raidIslands(true)
         local n = 0
         for i = 1, 5 do
             if isl[i] then
@@ -15538,6 +16019,9 @@ function X.uiTick()
 
     -- [labels: compatibility]
 
+    -- [labels: pvp and raid]
+    if X.seen(UI.silentLbl) then UI.silentLbl.Set(X.silentStatus()) end
+
     if X.seen(UI.farmTargetLbl) then
         local ft = Farm.target
         if ft and enemyOk(ft) then
@@ -15606,13 +16090,7 @@ function X.uiTick()
             end
         end
     end
-    if X.seen(UI.raidLbl) then
-        local isl = X.raidIslands()
-        local count = 0
-        for _ in pairs(isl) do count = count + 1 end
-        UI.raidLbl.Set(string.format("Raid: %s | islands %d | target island %d | chip in bag: %s",
-            X.raidState and "ACTIVE" or (count > 0 and "detecting" or "idle"), count, X.raidIdx, X.hasChip() and "yes" or "no"))
-    end
+    if X.seen(UI.raidLbl) then UI.raidLbl.Set(X.raidStatus()) end
 
     if X.seen(UI.spotDistLbl) then
         local sp = spotDD.Get() and findSpot(spotDD.Get())
@@ -15704,6 +16182,8 @@ local function unload()
     State.aimLock, State.silentAim, State.orbit = false, false, false
     State.autoRaid, State.raidMode, State.fastAttack, State.isleHunt, State.bossHunt = false, false, false, false, false
     HookState.silent = false
+    HookState.silentPart, HookState.silentPos, HookState.pvpArgs = nil, nil, nil
+    pcall(X.assistRelease)
     State.lsdESP, State.lsdNotify, State.baristaESP, State.berryESP = false, false, false, false
     X.finderTick()
     X.setStorm(false)

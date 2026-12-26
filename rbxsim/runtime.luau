@@ -1567,3 +1567,12 @@ SIM.methods, SIM.classGetters = methods, classGetters
 -- [sim runtime: self test]
 
 -- [sim runtime: compatibility]
+
+-- [sim runtime: pvp and raid]
+-- VirtualInputManager mouse moves are recorded in SIM.mouseMoves; with SIM.trackMouse on they also move the mouse
+SIM.mouseMoves = {}
+function methods.SendMouseMoveEvent(_, x, y)
+    SIM.mouseMoves[#SIM.mouseMoves + 1] = { x = x, y = y, t = SIM.now }
+    if SIM.trackMouse then SIM.mouseAt = V2(x, y) end
+end
+function methods.GetMouseLocation() return SIM.mouseAt or V2(640, 360) end
