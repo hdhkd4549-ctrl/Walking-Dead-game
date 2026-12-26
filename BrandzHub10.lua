@@ -353,6 +353,13 @@ local Config = {
         -- per weapon type the keys pressed, in this order; the tool is picked by its ToolTip (TipOf)
         Skills = { { "Melee", { "Z", "X", "C" } }, { "Sword", { "Z", "X" } }, { "Devil Fruit", { "Z", "X", "C", "V", "F" } }, { "Gun", { "Z", "X" } } },
         SkillGap = 0.35, EquipWait = 0.2, KeyHold = 0.1,
+        -- 9.2h: the cursor aim (no hook) counts as on target within this angle, seen from the camera
+        AimMaxAngle = 4,
+        -- 9.2h: after this many failed purchases in a row the automatic buying waits BuyFailPause s ("Buy boat now" still works)
+        BuyFailMax = 3, BuyFailPause = 300,
+        -- 9.2h: a boat that shows up this close to the dealer right after a purchase is taken as yours, even when its
+        -- Owner value does not match you (so a different Owner format cannot make the hub buy boat after boat)
+        AdoptRadius = 400,
         -- Sea 2 has no danger-zone list: sail this far straight out from where sailing started, then wait there (my choice)
         SailOut = 4000,
         Zones = { -- Sea 3 only
@@ -3194,13 +3201,40 @@ function X.ownBoat()
     for _, b in ipairs(folder:GetChildren()) do
         local o = b:FindFirstChild("Owner")
         local v = o and o:IsA("ValueBase") and o.Value
-        if v == LocalPlayer or (v ~= nil and tostring(v) == LocalPlayer.Name) then return b end
+        if v == nil or v == false then v = b:GetAttribute("Owner") end
+        -- ObjectValue (the Player), StringValue (the name, vihieufarm: tostring(Owner.Value) == plr.Name) or a UserId
+        if v == LocalPlayer or (v ~= nil and (tostring(v) == LocalPlayer.Name or tonumber(v) == LocalPlayer.UserId)) then return b end
     end
     return nil
 end
+-- 9.2h: yours by the Owner value, else the boat in workspace.Boats you sit in, else the one that came out of your last
+-- purchase. Without the fallbacks an Owner value in another format made the hub buy a boat again and again.
+function X.myBoat()
+    local own = X.ownBoat()
+    if own then return own, "owner" end
+    local folder = Workspace:FindFirstChild("Boats")
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if folder and seat and seat:IsDescendantOf(folder) then
+        local b = seat
+        while b.Parent and b.Parent ~= folder do b = b.Parent end
+        if b.Parent == folder then return b, "seated" end
+    end
+    local ad = X.boatBuy and X.boatBuy.adopted
+    if ad and folder and ad:IsDescendantOf(folder) then return ad, "bought" end
+    return nil, nil
+end
 function X.boatSeatOf(boat)
     if not boat then return nil end
+    -- the driver's seat first: vihieufarm uses the boat's own child "VehicleSeat"; passenger Seats only as a last resort
+    local direct = boat:FindFirstChild("VehicleSeat")
+    if direct and direct:IsA("BasePart") then return direct end
     return boat:FindFirstChildWhichIsA("VehicleSeat", true) or boat:FindFirstChildWhichIsA("Seat", true)
+end
+function X.beli()
+    local d = LocalPlayer:FindFirstChild("Data")
+    local b = d and d:FindFirstChild("Beli")
+    return b and b:IsA("ValueBase") and tonumber(b.Value) or nil
 end
 -- boat names: the game's own boat models when it keeps them in ReplicatedStorage (folder "Boats", guessed path, checked
 -- at run time), then vihieufarm's list
@@ -3267,7 +3301,8 @@ X.boatBuy = { busy = false, t = -1e9, tries = 0, last = "not tried" }
 function X.getBoat(force)
     local B = X.boatBuy
     if B.busy or (not force and os.clock() - B.t < 30) then return end
-    if X.ownBoat() then return end
+    if not force and os.clock() < (B.pauseUntil or 0) then return end
+    if X.myBoat() then return end
     local dealer, dealerName, dealerModel = X.boatDealer()
     B.dealer = dealerName
     B.t = os.clock()
@@ -3286,6 +3321,12 @@ function X.getBoat(force)
             local at = dealer + Vector3.new(0, 3, 0)
             local t0, sets = os.clock(), 0
             B.last = "flying to " .. tostring(dealerName)
+            local h0 = getHum()
+            if h0 and h0.SeatPart then -- off the seat first, or the flight drags that boat along
+                h0.Sit = false
+                h0.Jump = true
+                task.wait(0.3)
+            end
             while true do
                 if State.unloaded then error("unloaded") end
                 local hrp = getHRP()
@@ -3313,27 +3354,57 @@ function X.getBoat(force)
             add(X.teamBoatName(State.seaBoatName))
             add(State.seaBoatName)
             local answers = {}
+            local folder = Workspace:FindFirstChild("Boats")
+            local before = {}
+            for _, b in ipairs(folder and folder:GetChildren() or {}) do before[b] = true end
+            local beli0 = X.beli()
             for _, name in ipairs(names) do
                 local okI, res = invokeCommF(cfg.BuyCommand, name)
                 B.tries = B.tries + 1
                 local said = formatValue(res, 0)
                 answers[#answers + 1] = name .. ": " .. tostring(okI) .. " " .. said
                 Log.add("info", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
-                local t1 = os.clock()
-                while os.clock() - t1 < 6 and not X.ownBoat() do task.wait(0.25) end
+                local t1, newBoat = os.clock(), nil
+                while os.clock() - t1 < 6 and not X.ownBoat() do
+                    task.wait(0.25)
+                    folder = folder or Workspace:FindFirstChild("Boats")
+                    for _, b in ipairs(folder and folder:GetChildren() or {}) do
+                        if not before[b] then
+                            local okP, cf = pcall(function() return b:GetPivot() end)
+                            if okP and (cf.Position - dealer).Magnitude <= cfg.AdoptRadius then newBoat = b end
+                        end
+                    end
+                    if newBoat then break end
+                end
+                local beli1 = X.beli()
+                local paid = (beli0 and beli1) and string.format(" (Beli %.0f -> %.0f)", beli0, beli1) or ""
                 if X.ownBoat() then
-                    B.last = "bought " .. name
+                    B.last, B.fails = "bought " .. name .. paid, 0
+                    notify("Boats", name .. " bought. Boarding it.", "ok")
+                    return
+                end
+                if newBoat then
+                    -- a new boat by the dealer, but its Owner value is not you in any form the hub knows: use it anyway
+                    local o = newBoat:FindFirstChild("Owner")
+                    B.adopted, B.fails = newBoat, 0
+                    B.last = "bought " .. name .. paid .. "; its Owner value (" .. (o and (o.ClassName .. " " .. tostring(o.Value)) or "none") .. ") does not name you, using it as yours"
+                    Log.add("warn", "boats: " .. B.last)
                     notify("Boats", name .. " bought. Boarding it.", "ok")
                     return
                 end
             end
-            error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")")
+            error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")" .. (beli0 and (", Beli " .. beli0) or ""))
         end)
         B.busy = false
         if not ok then
             B.last = tostring(err)
             B.t = os.clock()
-            notify("Boats", "No boat: " .. B.last .. ". Enough money? Right boat for your team (Sea > Boat to buy)?", "err")
+            B.fails = (B.fails or 0) + 1
+            local cfg = Config.SeaEvent
+            local paused = B.fails >= cfg.BuyFailMax
+            if paused then B.pauseUntil, B.fails = os.clock() + cfg.BuyFailPause, 0 end
+            notify("Boats", "No boat: " .. B.last .. ". Enough money? Right boat for your team (Sea > Boat to buy)?"
+                .. (paused and string.format(" Automatic buying waits %d min; Sea > Buy boat now still tries.", cfg.BuyFailPause / 60) or ""), "err")
         end
     end)
 end
@@ -3343,14 +3414,25 @@ function X.sitOnBoat(boat)
     local hum, hrp = getHum(), getHRP()
     local seat = X.boatSeatOf(boat)
     if not (hum and hrp and seat) then return false end
-    if hum.SeatPart == seat then return true end
+    local cur = hum.SeatPart
+    if cur and (cur == seat or cur:IsDescendantOf(boat)) then return true end
     if os.clock() - X.sit.t < 1.5 then return false end
     X.sit.t = os.clock()
+    if cur then
+        -- in another boat's seat: moving now would carry that boat along, so stand up first
+        hum.Sit = false
+        hum.Jump = true
+        return false
+    end
+    if seat:IsA("Seat") or seat:IsA("VehicleSeat") then
+        local okD, dis = pcall(function() return seat.Disabled end)
+        if okD and dis then notifyOnce("seatoff", "Boats", "Your boat's seat is disabled (Seat.Disabled), so nobody can sit on it.", "warn") end
+    end
     if (hrp.Position - seat.Position).Magnitude > 150 then
         -- far: fly there first (a goal of our own, so Teleport and reset leaves it alone)
         if not (State.goal and State.goal.key == "boatseat") then
             setGoal("boatseat", function()
-                local s2 = X.boatSeatOf(X.ownBoat())
+                local s2 = X.boatSeatOf((X.myBoat()))
                 return s2 and CFrame.new(s2.Position + Vector3.new(0, 4, 0)) or nil
             end, State.speed, true)
         end
@@ -3386,7 +3468,8 @@ function X.sailMove(target, speed, dt)
     X.sail.moved = X.sail.moved + step
     -- through rocks and other boats (vihieufarm turns the boat's collisions off while sailing)
     local boat = X.boatModel(seat)
-    if boat then
+    if boat and (X.sail.ncBoat ~= boat or os.clock() - (X.sail.ncT or 0) > 0.5) then
+        X.sail.ncBoat, X.sail.ncT = boat, os.clock()
         for _, p in ipairs(boat:GetDescendants()) do
             if p:IsA("BasePart") and p.CanCollide then
                 X.sail.noclip[p] = true
@@ -3458,7 +3541,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         -- Auto drive: onto your own boat, or buy one (9.2g; other players' boats do not take you)
         if drive and os.clock() - (Sea.autoSeatT or 0) > 1 then
             Sea.autoSeatT = os.clock()
-            local own = X.ownBoat()
+            local own = X.myBoat()
             if own then
                 X.sitOnBoat(own)
             elseif State.seaBuyBoat then
@@ -3782,7 +3865,7 @@ local function seaTick()
         Sea.phase = "waiting for a target"
         return
     end
-    local own = X.ownBoat()
+    local own = X.myBoat()
     if not own then
         Sea.sailTo = nil
         if State.seaBuyBoat then
@@ -6010,7 +6093,7 @@ function X.boatFlyFrame(dt)
     local seat = hum and hum.SeatPart
     if not seat then
         if B.boat then X.bflyRestoreMovers() end
-        local own = X.ownBoat and X.ownBoat()
+        local own = X.myBoat and X.myBoat()
         if own and hum then
             B.state = "getting onto your boat"
             X.sitOnBoat(own)
@@ -12054,7 +12137,8 @@ end)
         "Auto drive / Auto sea event: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
     seaTab.Dropdown("Boat to buy", X.boatNames(), State.seaBoatName, function(v) State.seaBoatName = v end, X.boatNames)
     seaTab.Button("Buy boat now", function()
-        if X.ownBoat() then notify("Boats", "You already have a boat: " .. X.ownBoat().Name .. ".", "ok") return end
+        local mine, how = X.myBoat()
+        if mine then notify("Boats", "You already have a boat: " .. mine.Name .. " (" .. how .. ").", "ok") return end
         X.getBoat(true)
     end)
     function X.seaDiagnose()
@@ -12069,7 +12153,8 @@ end)
             local seat = b:FindFirstChildWhichIsA("VehicleSeat", true) or b:FindFirstChildWhichIsA("Seat", true)
             L(string.format("  %s | Owner %s (%s) | seat %s", b.Name, o and tostring(o.Value) or "none", o and o.ClassName or "-", seat and seat.ClassName or "none"))
         end
-        L("your boat: " .. tostring(X.ownBoat() and X.ownBoat().Name or "none"))
+        local mb, mbHow = X.myBoat()
+        L("your boat: " .. (mb and (mb.Name .. " (by " .. mbHow .. ")") or "none"))
         local n = 0
         for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
             for _, c in ipairs(folder and folder:GetChildren() or {}) do
@@ -12085,7 +12170,7 @@ end)
             .. " | would buy " .. X.teamBoatName(State.seaBoatName))
         local seat = hum and hum.SeatPart
         L("seated on: " .. tostring(seat and seat:GetFullName() or "nothing"))
-        local boat = seat and X.boatModel(seat) or X.ownBoat()
+        local boat = seat and X.boatModel(seat) or X.myBoat()
         if boat then
             local kinds = {}
             for _, d in ipairs(boat:GetDescendants()) do
@@ -12118,7 +12203,7 @@ end)
     end
     seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end)
     seaTab.Button("Sit on my boat", function()
-        local own = X.ownBoat()
+        local own = X.myBoat()
         if not X.boatSeatOf(own) then notify("Boats", "You have no boat in workspace.Boats.", "err") return end
         task.spawn(function()
             local t0 = os.clock()
