@@ -3488,6 +3488,7 @@ end
 function X.sailRestore()
     for p in pairs(X.sail.noclip) do if p.Parent then pcall(function() p.CanCollide = true end) end end
     X.sail.noclip = {}
+    X.sail.ncBoat = nil -- the next sailMove takes the collisions off again at once
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -3932,6 +3933,8 @@ function X.seaSkills()
             end
         end)
         K.busy = false
+        -- the sea was switched off (or the target died) while the keys ran: the camera goes back here, seaTick may not run again
+        if not (Sea.target and Sea.target.Parent and (State.seaAuto or State.seaBeast)) then X.seaAimRestore() end
         if not ok then
             K.last = "error: " .. tostring(err)
             Log.add("err", "sea skills: " .. tostring(err))
