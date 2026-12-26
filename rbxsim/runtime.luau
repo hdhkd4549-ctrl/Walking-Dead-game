@@ -1050,6 +1050,17 @@ classGetters.Humanoid = {
     RootPart = function(inst, d) local p = d.Parent return p and methods.FindFirstChild(p, "HumanoidRootPart") end,
     SeatPart = function(inst, d) local sp = d.seatPart if sp and D(sp).Parent then return sp end return nil end,
 }
+classGetters.VehicleSeat = {
+    Occupant = function(inst, d) local h = d.occupant if h and D(h).seatPart == inst and D(h).Parent then return h end return nil end,
+}
+classGetters.Seat = classGetters.VehicleSeat
+function methods.Sit(seat, hum)
+    D(hum).seatPart = seat
+    D(seat).occupant = hum
+    local ch = D(hum).Parent
+    local hrp = ch and methods.FindFirstChild(ch, "HumanoidRootPart")
+    if hrp then hrp.CFrame = seat.CFrame + Vector3.new(0, 2, 0) end
+end
 classGetters.Model = {
     PrimaryPart = function(inst, d) return d._props.PrimaryPart or primary(inst) end,
 }

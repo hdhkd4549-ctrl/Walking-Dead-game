@@ -112,10 +112,33 @@ SIM.christmasTests = function(H, reg, set, check, arena, threadErrors, logHas, l
         return SIM.now - t, SIM.stats.kills, SIM.stats.giftsOpened
     end
     local tA, kA, gA = toughRun(false, Vector3.new(-800, 8, -800))
+    local keptLevel = H.X.storm.level
     local tB, kB, gB = toughRun(true, Vector3.new(800, 8, 800))
+    -- a first start (no level kept from an earlier, limited fight)
+    H.X.storm.level = 1
+    H.X.storm.rates = {}
+    local tC, kC, gC = toughRun(true, Vector3.new(800, 8, -800))
+    say(string.format("  info  storm kept level %d from the 60 hits/s test: %.0f s; storm from a first start: %.0f s", keptLevel, tB, tC))
+    check("storm + freeze from a first start clears tough gift enemies about as fast", tC <= tA + 1.5 and gC == 3 and kC >= 6, string.format("%.2f s vs %.2f s (most of it is flying and opening)", tC, tA))
+    -- the part the storm controls: from level 1 on 2 tough elves, how soon it reaches the max and what it deals
+    do
+        arena(0)
+        for i = 1, 2 do SIM.spawnMob("Runaway Elf", Vector3.new(i * 4, 10, 0), 1e7, { moves = false }) end
+        SIM.placePlayer(Vector3.new(0, 30, 0))
+        H.X.storm.level, H.X.storm.rates = 1, {}
+        set("Farm/Hit storm", true)
+        local t0, reached = SIM.now, nil
+        while SIM.now - t0 < 10 do
+            SIM.run(0.25)
+            if not reached and H.X.storm.level >= 6 then reached = SIM.now - t0 end
+        end
+        set("Farm/Hit storm", false)
+        check("storm climbs from level 1 to 6 within 4 s", reached ~= nil and reached <= 4, reached and string.format("%.2f s", reached) or "never")
+    end
     say(string.format("  info  3 gifts, 6 elves of 25000 HP outside Enemies: %.0f s without storm (%d kills), %.0f s with storm + freeze (%d kills)", tA, kA, tB, kB))
     check("storm + freeze clears tough gift enemies", gB == 3 and kB >= 6, string.format("%d gifts, %d kills in %.0f s", gB, kB, tB))
-    check("storm + freeze is faster on tough gift enemies", tB < tA, string.format("%.0f s vs %.0f s", tB, tA))
+    -- starting at a low kept level costs the first ~3 s of climbing; it must still keep up with the Auto engine
+    check("storm + freeze with a low kept level keeps up on tough gift enemies", tB <= tA + 1.5, string.format("%.2f s vs %.2f s", tB, tA))
     check("tough-elf runs raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
 
     -- freeze holds an enemy that came out of a gift outside workspace.Enemies

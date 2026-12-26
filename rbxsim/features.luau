@@ -152,5 +152,75 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     SIM.run(0.3)
     check("off the boat: label says sit first", H.X.boatFlyStatus():find("sit on a boat") ~= nil, H.X.boatFlyStatus())
     set("Sea/Boat fly", false)
+    say("\n== sea tab: own boat, buying one, danger zone")
+    local place0 = game.PlaceId
+    arena(0)
+    SIM.rules.moveCheck = false
+    -- leave the boat from the boat-fly test behind as somebody else's
+    for _, b in ipairs(workspace.Boats:GetChildren()) do b:Destroy() end
+    local nb = SIM.D(SIM.char.Humanoid)
+    nb.seatPart = nil
+    game.PlaceId = 2753915549 -- Sea 1
+    local before = #SIM.hubLog
+    set("Sea/Auto sea event", true)
+    SIM.run(1)
+    set("Sea/Auto sea event", false)
+    local warned = false
+    for i = before + 1, #SIM.hubLog do if SIM.hubLog[i]:find("First Sea") then warned = true end end
+    check("Sea 1: auto sea event says there are no sea events here", warned)
+    -- Sea 3, no boat of yours: fly to the dealer, buy, sit
+    game.PlaceId = 7449423635
+    SIM.addBoatDealer(Vector3.new(-600, 10, 300))
+    SIM.placePlayer(Vector3.new(0, 20, 0))
+    set("Sea/Boat to buy", "PirateSloop")
+    set("Sea/Auto drive", true)
+    local t0, sat = SIM.now, nil
+    while SIM.now - t0 < 25 do
+        SIM.run(0.5)
+        local h = SIM.char:FindFirstChildOfClass("Humanoid")
+        if h and h.SeatPart then sat = SIM.now - t0 break end
+    end
+    check("no boat: flies to the dealer and buys the chosen boat", SIM.boatsBought[1] == "PirateSloop", tostring(SIM.boatsBought[1]) .. " | " .. H.X.boatBuy.last)
+    check("then sits on its own boat", sat ~= nil and H.X.ownBoat() ~= nil, sat and string.format("seated after %.1f s", sat) or "not seated")
+    set("Sea/Drive mode", "Danger zone")
+    set("Sea/Danger zone (Sea 3)", "Lv 1")
+    local own = H.X.ownBoat()
+    local seat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
+    local p0 = seat and seat.Position
+    SIM.run(3)
+    local p1 = seat and seat.Position
+    local zone = H.Config and H.Config.SeaEvent and H.Config.SeaEvent.Zones["Lv 1"] or Vector3.new(-21998.375, 30, -682.3)
+    -- the sim does not move loose parts by their velocity, so this checks what the hub asks of the boat
+    local v = seat and seat.AssemblyLinearVelocity or Vector3.zero
+    local want = p1 and Vector3.new(zone.X - p1.X, 0, zone.Z - p1.Z).Unit or Vector3.zero
+    local flatV = Vector3.new(v.X, 0, v.Z)
+    local dot = flatV.Magnitude > 1 and flatV.Unit:Dot(want) or -1
+    check("danger zone mode steers and pushes the boat toward Lv 1", dot > 0.98 and flatV.Magnitude > 50, string.format("heading match %.3f, %.0f st/s", dot, flatV.Magnitude))
+    set("Sea/Auto drive", false)
+    SIM.D(SIM.char.Humanoid).seatPart = nil
+    game.PlaceId = place0
+
+    say("\n== mirage island hunt")
+    game.PlaceId = 7449423635
+    arena(0)
+    local isl = Instance.new("Model")
+    isl.Name = "MysticIsland"
+    local top = Instance.new("Part")
+    top.Name = "Top"
+    top.CFrame = CFrame.new(3000, 400, -2000)
+    top.Parent = isl
+    local hops0 = SIM.teleports or 0
+    set("Islands/Island hunter (hop servers until found)", true)
+    SIM.run(3)
+    check("no Mirage here: the hunter keeps looking (or hops)", H.State.isleHunt == true)
+    isl.Parent = workspace.Map
+    SIM.run(3)
+    check("Mirage Island (workspace.Map.MysticIsland) found: hunter stops", H.State.isleHunt == false and H.X.isle.mirage ~= nil)
+    check("and flies to it", H.State.goal ~= nil and H.State.goal.key == "travel", tostring(H.State.goal and H.State.goal.key))
+    H.clearGoal()
+    isl:Destroy()
+    say(string.format("  info  server hops asked during the hunt: %d", (SIM.teleports or 0) - hops0))
+    game.PlaceId = place0
+
     check("new features raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
 end

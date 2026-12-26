@@ -546,5 +546,34 @@ end
 function SIM.sit(seat)
     local h = SIM.char.Humanoid
     D(h).seatPart = seat
+    D(seat).occupant = h
     SIM.placePlayer(seat.Position + Vector3.new(0, 2, 0))
+end
+-- boat dealer: CommF_ "BuyBoat" next to an NPC named "Boat Dealer" gives you a boat with Owner = your name (invented,
+-- shaped after vihieufarm's CheckBoat / BuyBoat)
+SIM.rules.boatPrice = 0
+function SIM.addBoatDealer(pos)
+    local npc = new("Model", "Boat Dealer", workspace.NPCs)
+    local p = new("Part", "HumanoidRootPart", npc)
+    p.CFrame = CFrame.new(pos)
+    D(npc)._props.PrimaryPart = p
+    SIM.boatDealerPos = pos
+    return npc
+end
+SIM.boatsBought = {}
+local prevCommF = SIM.commF
+SIM.commF = function(cmd, ...)
+    if cmd == "BuyBoat" then
+        local name = ...
+        local me = SIM.char and SIM.char:FindFirstChild("HumanoidRootPart")
+        if not (SIM.boatDealerPos and me and (D(me)._props.CFrame.Position - SIM.boatDealerPos).Magnitude < 20) then return false end
+        local b, seat = SIM.spawnBoat(SIM.boatDealerPos + Vector3.new(30, -5, 0))
+        b.Name = tostring(name)
+        local o = new("StringValue", "Owner", b)
+        o.Value = game:GetService("Players").LocalPlayer.Name
+        SIM.boatsBought[#SIM.boatsBought + 1] = tostring(name)
+        return true
+    end
+    if prevCommF then return prevCommF(cmd, ...) end
+    return nil
 end

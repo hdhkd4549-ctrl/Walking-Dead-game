@@ -317,7 +317,29 @@ local Config = {
     -- recalled/guess: Workspace folders that hold sea beasts / event targets
     SeaFolders = { "SeaBeasts" },
     -- recalled/guess: lowercase substrings of Workspace.Enemies children that belong to sea events
-    SeaEnemyPatterns = { "terrorshark", "piranha", "fish crew", "seabeast" },
+    SeaEnemyPatterns = { "terrorshark", "piranha", "fish crew", "seabeast",
+        -- 9.2d, from vihieufarm's sea checks (read Dec 2026): Shark, Haunted Crew Member, FishBoat, PirateBrigade /
+        -- PirateGrandBrigade in workspace.Enemies
+        "shark", "haunted crew", "fishboat", "piratebrigade", "pirategrandbrigade" },
+    -- 9.2d Sea event, from vihieufarm (read Dec 2026; that script's values, not checked on your build):
+    --   your boat: a child of workspace.Boats whose Owner value is your name; buy: CommF_:InvokeServer("BuyBoat", <name>)
+    --   next to a boat dealer; the Sea 3 dealer it flies to; the Sea 3 danger zones it sails to (Lv 1 to Lv 6).
+    SeaEvent = {
+        BuyCommand = "BuyBoat",
+        Boats = { "Guardian", "PirateGrandBrigade", "MarineGrandBrigade", "PirateBrigade", "MarineBrigade", "PirateSloop", "MarineSloop", "Beast Hunter" },
+        DealerNames = { "boat dealer" }, -- lowercase part of an NPC name in workspace.NPCs (guess; the Sea 3 spot below is vihieufarm's)
+        Dealer = { ["Sea 3"] = Vector3.new(-16927.451, 9.086, 433.864) },
+        DealerReach = 12,
+        Zones = { -- Sea 3 only
+            ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
+            ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
+            ["Lv 3"] = Vector3.new(-31171.957, 30.0001011, -2256.93774),
+            ["Lv 4"] = Vector3.new(-34054.6875, 30.2187767, -2560.12012),
+            ["Lv 5"] = Vector3.new(-38887.5547, 30.0004578, -2162.99023),
+            ["Lv 6"] = Vector3.new(-44541.7617, 30.0003204, -1244.8584),
+        },
+        ZoneOrder = { "Lv 1", "Lv 2", "Lv 3", "Lv 4", "Lv 5", "Lv 6" },
+    },
 
     -- Optional manual overrides, checked before anything else. Empty by default: the quest list is read at runtime from the game's own Quests module (see QuestDB).
     -- How to fill it (per quest giver):
@@ -571,7 +593,7 @@ local State = {
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
     storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, godRate = 20, ocBoost = true, tpReset = false,
-    boatFly = false, boatFlySpeed = 150, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
+    boatFly = false, boatFlySpeed = 150, seaBuyBoat = true, seaBoatName = "PirateSloop", seaZone = "Lv 1", stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
     -- v1.7
@@ -2935,6 +2957,69 @@ maid:Give(RunService.Stepped:Connect(function()
     end
 end))
 
+-- 9.2d: your own boat and buying one (Config.SeaEvent, from vihieufarm)
+function X.ownBoat()
+    local folder = Workspace:FindFirstChild("Boats")
+    if not folder then return nil end
+    for _, b in ipairs(folder:GetChildren()) do
+        local o = b:FindFirstChild("Owner")
+        local v = o and o:IsA("ValueBase") and o.Value
+        if v == LocalPlayer or (v ~= nil and tostring(v) == LocalPlayer.Name) then return b end
+    end
+    return nil
+end
+function X.boatDealer()
+    local cfg = Config.SeaEvent
+    local hrp = getHRP()
+    local best, bestD
+    for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
+        for _, n in ipairs(folder and folder:GetChildren() or {}) do
+            local l = string.lower(n.Name)
+            for _, pat in ipairs(cfg.DealerNames) do
+                if string.find(l, pat, 1, true) then
+                    local ok, cf = pcall(function() return n:GetPivot() end)
+                    if ok and isFiniteVec(cf.Position) then
+                        local d = hrp and (cf.Position - hrp.Position).Magnitude or 0
+                        if not bestD or d < bestD then best, bestD = cf.Position, d end
+                    end
+                end
+            end
+        end
+    end
+    return best or cfg.Dealer[Config.Places[game.PlaceId] or ""]
+end
+X.boatBuy = { busy = false, t = -1e9, tries = 0, last = "not tried" }
+function X.getBoat()
+    local B = X.boatBuy
+    if B.busy or os.clock() - B.t < 12 then return end
+    if X.ownBoat() then return end
+    local dealer = X.boatDealer()
+    if not dealer then
+        notifyOnce("nodealer", "Boats", "No boat dealer found in workspace.NPCs here. Stand next to one and press Sea > Buy boat now.", "warn")
+        return
+    end
+    B.busy, B.t = true, os.clock()
+    local function buy()
+        local ok, res = invokeCommF(Config.SeaEvent.BuyCommand, State.seaBoatName)
+        B.tries = B.tries + 1
+        B.last = string.format("BuyBoat(%s): %s %s", State.seaBoatName, tostring(ok), tostring(res))
+        Log.add(ok and "info" or "err", "boats: " .. B.last)
+        task.delay(3, function()
+            B.busy = false
+            if X.ownBoat() then notify("Boats", State.seaBoatName .. " bought; boarding it.", "ok")
+            else notifyOnce("buyfail", "Boats", "No boat of yours showed up in workspace.Boats (" .. B.last .. "). Money, name or dealer may be wrong.", "err") end
+        end)
+    end
+    local hrp = getHRP()
+    if hrp and (hrp.Position - dealer).Magnitude <= Config.SeaEvent.DealerReach then
+        task.spawn(buy)
+    else
+        Log.add("info", "boats: no boat of yours, flying to the boat dealer")
+        travelTo(CFrame.new(dealer + Vector3.new(0, 3, 0)), function() task.spawn(buy) end)
+        task.delay(60, function() B.busy = false end)
+    end
+end
+
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
 local function restoreSeats()
     for seat, o in pairs(Sea.seatOrig) do
@@ -2951,6 +3036,15 @@ end
 
 local function driveTarget()
     local mode = State.seaAuto and "Patrol spots" or State.driveMode
+    local sea = Config.Places[game.PlaceId]
+    -- 9.2d: Auto sea event without saved spots sails to the danger zone (Sea 3), as vihieufarm does
+    if State.seaAuto and #Spots.list == 0 and sea == "Sea 3" then mode = "Danger zone" end
+    if mode == "Danger zone" then
+        if sea ~= "Sea 3" then return nil, mode, "Danger zones are Sea 3 places; this server is " .. (sea or "unknown") .. "." end
+        local z = Config.SeaEvent.Zones[State.seaZone]
+        if not z then return nil, mode, "Pick a danger zone." end
+        return z, mode
+    end
     if mode == "Spot" then
         local sp = State.driveSpot and findSpot(State.driveSpot)
         if not sp then return nil, mode, "Pick a spot for Spot mode (Teleport tab saves spots)." end
@@ -2984,13 +3078,21 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
             local folder = Workspace:FindFirstChild("Boats")
             local hrp = getHRP()
             local best, bestD
-            if folder and hrp then
+            -- 9.2d: your own boat first (other players' boats do not take you)
+            local own = X.ownBoat()
+            local ownSeat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
+            if ownSeat and not ownSeat.Occupant then best = ownSeat end
+            if not best and folder and hrp and not State.seaBuyBoat then
                 for _, candidate in ipairs(folder:GetDescendants()) do
                     if candidate:IsA("VehicleSeat") and not candidate.Occupant then
                         local d = (candidate.Position - hrp.Position).Magnitude
                         if not bestD or d < bestD then best, bestD = candidate, d end
                     end
                 end
+            end
+            if not best and State.seaBuyBoat then
+                X.getBoat()
+                return
             end
             if best and hum then
                 local targetSeat = best
@@ -3069,6 +3171,10 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
             if d.Magnitude < State.driveArrive then
                 if mode == "Patrol spots" then
                     Sea.patrolIdx = Sea.patrolIdx + (State.patrolReverse and -1 or 1)
+                elseif mode == "Danger zone" and State.seaAuto then
+                    -- in the zone: wait there for the event to come (vihieufarm sits in the zone the same way)
+                    root.AssemblyLinearVelocity = Vector3.zero
+                    Sea.inZone = true
                 else
                     State.autoDrive = false
                     if driveToggle then driveToggle.Set(false, true) end
@@ -3083,7 +3189,9 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         if newDir.Magnitude < 0.01 then newDir = desired end
         newDir = newDir.Unit
         local desiredSeat = CFrame.lookAt(seat.Position, seat.Position + newDir)
-        local newRoot = desiredSeat * seat.CFrame:ToObjectSpace(root.CFrame)
+        -- the seat as its own root: no offset to carry (carrying seat:Inverse() * seat frame after frame let rounding grow)
+        local newRoot = root == seat and desiredSeat or desiredSeat * seat.CFrame:ToObjectSpace(root.CFrame)
+        if not isFiniteVec(newRoot.Position) or not isFiniteVec(newRoot.LookVector) then return end
         local vy = root.AssemblyLinearVelocity.Y
         if boatNoclipActive() then
             -- without collisions the boat could sink, so hold the height it had when driving started
@@ -3130,6 +3238,9 @@ end))
 -- Auto sea beast / auto sea event: engage the nearest target, otherwise (sea event only) get back on the boat and let auto drive patrol.
 local function seaTick()
     if farmActive() then return end
+    if Config.Places[game.PlaceId] == "Sea 1" then
+        notifyOnce("sea1", "Sea", "This is the First Sea: sea beasts and sea events are in the Second and Third Sea. Nothing to fight here.", "warn")
+    end
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then return end
     local best = nearestSeaTarget()
@@ -3171,7 +3282,15 @@ local function seaTick()
                 travelTo(CFrame.new(seat.Position + Vector3.new(0, 4, 0)))
             end
         else
-            notifyOnce("noboat", "Auto sea event", "Sit on a boat first; no boat seat is remembered.", "warn")
+            local own = X.ownBoat()
+            local ownSeat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
+            if ownSeat then
+                Sea.boatSeat = ownSeat
+            elseif State.seaBuyBoat then
+                X.getBoat()
+            else
+                notifyOnce("noboat", "Auto sea event", "Sit on a boat first; no boat seat is remembered.", "warn")
+            end
         end
     end
 end
@@ -5371,11 +5490,16 @@ function X.stormLevel(now)
         if L > 1 and below and rate < below * 1.15 then
             S.level, S.holdUntil, S.held = L - 1, now + 20, true      -- this step adds nothing: one down
         elseif L < cap and above and above >= rate * 1.15 then
-            S.level, S.holdUntil, S.held = L + 1, now + 20, true      -- the step above was worth it: back up and stay
+            -- the step above was worth it: back up, and keep climbing while the next step is unmeasured (9.2d: holding
+            -- here for 20 s kept a level of 3 through a whole 10 s tough-elf fight)
+            S.level, S.held = L + 1, true
+            if S.rates[L + 2] then S.holdUntil = now + 20 end
         elseif L > 1 and not below and now >= S.holdUntil then
             S.level = L - 1                                           -- never measured below (a kept level): look once
         elseif L < cap and not above and now >= S.holdUntil and rate > 0 then
-            S.level = L + 1
+            -- the last step up paid off (no sign of a limit): go straight to the max and walk down from there if it
+            -- is too much. One step a window took ~7 s to reach 6, longer than a fight with tough elves (9.2d).
+            S.level = (below and rate >= below * 1.15) and cap or L + 1
         end
         if S.level ~= S.savedLevel and Cap.files then
             S.savedLevel = S.level
@@ -5469,8 +5593,17 @@ function X.stormFrame()
     local lost = X.watchDamage(now)
     S.dmgAcc = S.dmgAcc + lost
     if S.state == "hitting" then
-        S.winT = S.winT + dt
-        S.winDmg = S.winDmg + lost / math.max(S.mobs, 1)
+        -- 9.2d: a window in which the mobs changed (one died, new ones came, you moved to the next group) measures the
+        -- change, not the call count, and walked a kept level down on tough gift elves. Such a window is thrown away.
+        -- Damage shows up one round trip after the hit, so right after a level change it still belongs to the old
+        -- level; without this settle time the level flipped 1-2-1-2 every second on tough elves (sim, 9.2d).
+        if S.mobs ~= S.winMobs or S.level ~= S.winLevel then S.winDmg, S.winT, S.winMobs, S.winLevel, S.settleUntil = 0, 0, S.mobs, S.level, now + 0.4 end
+        if now >= (S.settleUntil or 0) then
+            S.winT = S.winT + dt
+            S.winDmg = S.winDmg + lost / math.max(S.mobs, 1)
+        end
+    else
+        S.winDmg, S.winT, S.winMobs, S.winLevel = 0, 0, nil, nil
     end
     local tool = char:FindFirstChildOfClass("Tool")
     if not X.stormWeaponOk(tool) then S.state = "hold a melee, sword or fruit" return end
@@ -11236,7 +11369,8 @@ driveToggle = seaTab.Toggle("Auto drive", false, function(v)
     State.autoDrive = v
     if v then Sea.patrolIdx = 1 end
 end, "Automatically boards the nearest free boat and drives it; no obstacle avoidance")
-seaTab.Dropdown("Drive mode", { "Hold heading", "Spot", "Patrol spots" }, State.driveMode, function(v) State.driveMode = v end)
+seaTab.Dropdown("Drive mode", { "Hold heading", "Spot", "Patrol spots", "Danger zone" }, State.driveMode, function(v) State.driveMode = v end)
+seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v) State.seaZone = v end)
 UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
 seaTab.Slider("Drive speed (uncalibrated)", 20, 400, State.driveSpeed, function(v) State.driveSpeed = v end, 5, " st/s")
 seaTab.Slider("Turn rate (uncalibrated)", 0.5, 6, State.turnRate, function(v) State.turnRate = v end, 0.1)
@@ -11284,6 +11418,20 @@ seaTab.Button("Log Workspace objects named sea/boat", function()
     notify("Sea", n .. " object(s), details in Console.")
 end)
 ;(function()
+    seaTab.Section("Your boat")
+    seaTab.Toggle("Buy a boat when you have none", true, function(v) State.seaBuyBoat = v end,
+        "Auto drive / Auto sea event: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
+    seaTab.Dropdown("Boat to buy", Config.SeaEvent.Boats, State.seaBoatName, function(v) State.seaBoatName = v end)
+    seaTab.Button("Buy boat now", function() X.boatBuy.t = -1e9 X.getBoat() end)
+    seaTab.Button("Sit on my boat", function()
+        local own = X.ownBoat()
+        local seat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
+        if not seat then notify("Boats", "You have no boat in workspace.Boats.", "err") return end
+        travelTo(CFrame.new(seat.Position + Vector3.new(0, 2.5, 0)), function()
+            local hum = getHum()
+            if hum and not seat.Occupant then pcall(function() seat:Sit(hum) end) end
+        end)
+    end)
     seaTab.Section("Boat fly")
     seaTab.Toggle("Boat fly", false, function(v) X.setBoatFly(v) end, "While you sit on a boat: it flies where the camera looks (W/S forward/back, A/D sideways, Space up, Shift down; phones use the joystick)")
     seaTab.Slider("Boat fly speed (uncalibrated)", 20, 375, State.boatFlySpeed, function(v) State.boatFlySpeed = v end, 5, " st/s")
@@ -13481,6 +13629,11 @@ local christmasTab = win.Tab("Christmas")
         christmasTab.Toggle("Hit storm + freeze on event enemies", false, function(v)
             local ok1 = X.regFind("Farm/Hit storm")
             local ok2 = X.regFind("Farm/Freeze mobs")
+            if v then
+                -- event fights are short: start at the max and let the auto level walk down if the server counts no
+                -- more (a low level kept from an earlier fight cost ~3 s of climbing per gift run in the sim, 9.2d)
+                X.storm.level, X.storm.rates, X.storm.holdUntil, X.storm.held = math.clamp(math.floor(State.stormCalls), 1, 6), {}, 0, false
+            end
             if ok1 then pcall(ok1.obj.Set, v) end
             if ok2 then pcall(ok2.obj.Set, v) end
         end, "Turns on Farm > Hit storm and Farm > Freeze mobs: gift and chimney enemies are held and hit every frame")
