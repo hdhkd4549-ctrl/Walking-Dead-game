@@ -559,7 +559,7 @@ local State = {
     logLines = 60, logSearch = "", logPause = false,
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
-    storm = false, stormCalls = 1, stormRange = 60, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
+    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
     -- v1.7
@@ -712,6 +712,9 @@ end
 -- Movement: one goal driven from Heartbeat (stepping CFrame toward a target at a fixed speed)
 -- ============================================================================
 local function stepToward(hrp, goalCF, speed, dt)
+    -- 9.2: after a lag spike Heartbeat reports a long frame (0.2-0.5 s). Moving speed * dt then is one 75-190 stud jump,
+    -- which is what the server pulls back. The step is capped at 1/30 s, so the speed stays the same and only the frame is lost.
+    dt = math.min(dt, 1 / 30)
     local pos = hrp.Position
     local delta = goalCF.Position - pos
     local dist = delta.Magnitude
@@ -726,38 +729,28 @@ local function stepToward(hrp, goalCF, speed, dt)
     return false
 end
 
-X.rb = { snaps = {} }
--- Called when the server pulls us back. First drop to 300, then 25 lower per 3 snaps in 10 s (floor 150).
+X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capUntil = 0, total = 0 }
+-- Called when the server pulls us back. 9.1 lowered the travel speed slider to 300 and never went above 300 again, so one
+-- pull-back made every later flight slower. 9.2 keeps your speed: it stops for 0.35 s where the server put you (client and
+-- server agree again), then flies on at full speed. Only 3 pull-backs within 10 s lower the speed, by 15 % and for 20 s.
 function X.onSnapBack(g)
     local rb, now = X.rb, os.clock()
     local keep = {}
     for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
     keep[#keep + 1] = now
-    rb.snaps = keep
-    rb.max, rb.lastT = rb.max or State.speed, now
-    local newSpeed
-    if State.speed > 300 then
-        newSpeed = 300
-    elseif #keep >= 3 and State.speed > 150 then
-        newSpeed = math.max(150, State.speed - 25)
-        rb.snaps = {}
+    rb.snaps, rb.total = keep, rb.total + 1
+    rb.pauseUntil = now + 0.35
+    if #keep >= 3 then
+        local base = rb.cap or State.speed
+        rb.cap, rb.capUntil, rb.snaps = math.max(150, math.floor(base * 0.85)), now + 20, {}
+        notifyOnce("snapback", "Anti snap-back", string.format("The server pulled you back 3 times in 10 s: flying at %d for 20 s, then %d again.", rb.cap, State.speed), "warn")
     end
-    if newSpeed then
-        State.speed = newSpeed
-        local e = X.regFind and X.regFind("Farm/Travel speed (uncalibrated)")
-        if e then pcall(e.obj.Set, newSpeed, true) end
-        notify("Anti snap-back", "The server pulled you back. Travel speed lowered to " .. newSpeed .. ".", "warn")
-    end
-    g.speed = math.min(g.speed, State.speed)
 end
--- a pull-back must not slow you down for the whole session: after a quiet minute the speed goes up again (300 at most)
-startLoop("speedback", 5, function()
+function X.travelSpeed(g)
     local rb = X.rb
-    if not rb.max or os.clock() - rb.lastT < 60 or State.speed >= math.min(rb.max, 300) then return end
-    State.speed, rb.lastT = math.min(State.speed + 25, rb.max, 300), os.clock()
-    local e = X.regFind and X.regFind("Farm/Travel speed (uncalibrated)")
-    if e then pcall(e.obj.Set, State.speed, true) end
-end)
+    if rb.cap and os.clock() > rb.capUntil then rb.cap = nil end
+    return math.min(g.speed, rb.cap or math.huge)
+end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
 end
@@ -798,8 +791,14 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         local moved = hrp.Position - rb.last
         if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then X.onSnapBack(g) end
     end
+    if os.clock() < rb.pauseUntil then
+        -- resync pause: stand still where the server put us
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        rb.last, rb.dir = hrp.Position, nil
+        return
+    end
     local before = hrp.Position
-    local arrived = stepToward(hrp, cf, g.speed, dt)
+    local arrived = stepToward(hrp, cf, X.travelSpeed(g), dt)
     local after = hrp.Position
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
@@ -4211,7 +4210,7 @@ function X.hitSpeedHelp(v)
         ["Normal"] = "Normal: 8 hits a second",
         ["Fast"] = "Fast: up to 20 hits a second",
         ["Super fast"] = "Super fast: up to a hit every frame (about 60 a second)",
-        ["God mode"] = "God mode: up to 6 hits every frame (about 360 a second). Climbs there in a few seconds; where the server stops counting, it stays one step lower and tries again later",
+        ["God mode"] = "God mode: turns on the hit storm (Farm > Hit storm): every frame, every body part of every mob in range, up to 6 calls a frame while damage keeps going up",
     }
     return help[v] or "Auto: tries faster until the damage stops going up, keeps the fastest that counts"
 end
@@ -5215,7 +5214,40 @@ end
 -- all body parts instead of at most 8 per mob, and its own frame loop instead of the farm tick.
 -- Nothing here is measured on a live build. The label shows damage per second; that number decides if it works.
 -- ============================================================================
-X.storm = { conn = nil, sent = 0, secSent = 0, rate = 0, dps = 0, dmgAcc = 0, secT = 0, mobs = 0, parts = 0, ensureT = -1e9, state = "off" }
+X.storm = { conn = nil, sent = 0, secSent = 0, rate = 0, dps = 0, dmgAcc = 0, secT = 0, mobs = 0, parts = 0, ensureT = -1e9, state = "off",
+    level = 1, rates = {}, winDmg = 0, winT = 0, holdUntil = 0, lastT = 0 }
+-- Auto calls: "Storm calls per frame" is the ceiling. Every second of hitting, the damage per mob of this step is compared
+-- with the step below; a step that adds less than 15 % is given up for 20 s, then tried again. A server without a limit
+-- ends at the ceiling, a server with a hit budget stays at the lowest step that reaches it (fewer calls for the same damage).
+-- A kept level is checked downward too: one step lower is measured, and the storm goes back up only if that cost damage.
+-- The step is kept when the storm is switched off and on, and saved to BFHub_storm.json for the next session.
+function X.stormLevel(now)
+    local S = X.storm
+    local cap = math.clamp(math.floor(State.stormCalls), 1, 6)
+    if not State.stormAuto then S.level = cap return cap end
+    if S.level > cap then S.level = cap end
+    if S.winT >= 1 then
+        local L, rate = S.level, S.winDmg / S.winT
+        S.rates[L] = rate
+        S.winDmg, S.winT = 0, 0
+        if S.held and now >= S.holdUntil then S.rates, S.held = { [L] = rate }, false end -- old numbers expire: look again
+        local below, above = S.rates[L - 1], S.rates[L + 1]
+        if L > 1 and below and rate < below * 1.15 then
+            S.level, S.holdUntil, S.held = L - 1, now + 20, true      -- this step adds nothing: one down
+        elseif L < cap and above and above >= rate * 1.15 then
+            S.level, S.holdUntil, S.held = L + 1, now + 20, true      -- the step above was worth it: back up and stay
+        elseif L > 1 and not below and now >= S.holdUntil then
+            S.level = L - 1                                           -- never measured below (a kept level): look once
+        elseif L < cap and not above and now >= S.holdUntil and rate > 0 then
+            S.level = L + 1
+        end
+        if S.level ~= S.savedLevel and Cap.files then
+            S.savedLevel = S.level
+            pcall(function() writefile("BFHub_storm.json", HttpService:JSONEncode({ v = 1, level = S.level })) end)
+        end
+    end
+    return S.level
+end
 function X.stormWeaponOk(tool)
     if not (tool and tool:IsA("Tool")) then return false end
     local cfg = Config.HitKey
@@ -5278,9 +5310,16 @@ function X.stormFrame()
         S.rate, S.dps = S.secSent / span, S.dmgAcc / span
         S.secSent, S.dmgAcc, S.secT = 0, 0, now
     end
+    local dt = math.min(now - S.lastT, 0.1)
+    S.lastT = now
     local char, hrp, hum = LocalPlayer.Character, getHRP(), getHum()
     if not (char and hrp and hum and hum.Health > 0) then S.state = "no character" return end
-    S.dmgAcc = S.dmgAcc + X.watchDamage(now)
+    local lost = X.watchDamage(now)
+    S.dmgAcc = S.dmgAcc + lost
+    if S.state == "hitting" then
+        S.winT = S.winT + dt
+        S.winDmg = S.winDmg + lost / math.max(S.mobs, 1)
+    end
     local tool = char:FindFirstChildOfClass("Tool")
     if not X.stormWeaponOk(tool) then S.state = "hold a melee, sword or fruit" return end
     local a, h = X.netRemotes()
@@ -5299,7 +5338,7 @@ function X.stormFrame()
         local kr, ks = X.keyRemotes()
         keyed = kr ~= nil and ks ~= nil
     end
-    local calls = math.clamp(math.floor(State.stormCalls), 1, 6)
+    local calls = X.stormLevel(now)
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
         local hitId = string.sub(tostring(LocalPlayer.UserId), 2, 4) .. string.sub(tostring(coroutine.running()), 11, 15)
@@ -5314,7 +5353,14 @@ function X.setStorm(on)
     local S = X.storm
     State.storm = on
     if on and not S.conn then
-        S.secT, S.secSent, S.dmgAcc = os.clock(), 0, 0
+        S.secT, S.secSent, S.dmgAcc, S.lastT = os.clock(), 0, 0, os.clock()
+        -- the step reached last time (this session or saved) is kept: only the measurements start again
+        if not S.loaded then
+            S.loaded = true
+            local ok, d = pcall(function() return Cap.files and isfile("BFHub_storm.json") and HttpService:JSONDecode(readfile("BFHub_storm.json")) or nil end)
+            if ok and type(d) == "table" and d.v == 1 and isFiniteNum(d.level) then S.level, S.savedLevel = math.clamp(math.floor(d.level), 1, 6), d.level end
+        end
+        S.rates, S.winDmg, S.winT, S.holdUntil, S.held = {}, 0, 0, 0, false
         S.conn = RunService.Heartbeat:Connect(function()
             local ok, err = pcall(X.stormFrame)
             if not ok and err ~= S.lastErr then
@@ -5333,8 +5379,9 @@ end
 function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
-    return string.format("Hit storm: %s | %d mobs, %d parts per hit | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, S.mobs, S.parts, S.rate, S.dps,
+    return string.format("Hit storm: %s | %d mobs, %d parts per hit | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
+        S.state, S.mobs, S.parts, State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+            or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
 end
 
@@ -5372,7 +5419,10 @@ function X.freezeFrame()
     end
     local canTell = type(isnetworkowner) == "function"
     local held, notMine, me, n = 0, 0, hrp.Position, 0
-    for _, m in ipairs(folder:GetChildren()) do
+    -- workspace.Enemies, plus enemies that came out of gifts and chimneys wherever the game put them (X.spawned)
+    local list = folder:GetChildren()
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= folder then list[#list + 1] = m end end
+    for _, m in ipairs(list) do
         n = n + 1
         if n > 300 then break end
         local L = Z.locks[m]
@@ -9548,7 +9598,19 @@ farmTab.Dropdown("Weapon", WeaponTypes, State.weaponType, function(v) State.weap
 -- how fast hits are sent. Auto measures and keeps the fastest speed the server still counts; the others are a ceiling the
 -- hub climbs to step by step (X.speedRamp).
 farmTab.Dropdown("Hit speed", X.hitSpeedNames, State.hitSpeed, function(v)
+    local wasGod = State.hitSpeed == "God mode"
     State.hitSpeed = v
+    -- 9.2: God mode is the hit storm (vihieufarm's loop, every frame, every body part) at up to 6 calls a frame
+    if v == "God mode" then
+        State.stormCalls, State.stormAuto = 6, true
+        local e = X.regFind("Farm/Storm calls per frame")
+        if e then pcall(e.obj.Set, 6) end
+        e = X.regFind("Farm/Hit storm")
+        if e then pcall(e.obj.Set, true) else X.setStorm(true) end -- saved settings: the storm switch is built further down
+    elseif wasGod then
+        local e = X.regFind("Farm/Hit storm")
+        if e then pcall(e.obj.Set, false) end
+    end
     X.fast.capUntil, X.fast.capWait, X.fast.capLevel, X.fast.caps, X.fast.rampOk = nil, nil, nil, 0, nil
     if UI.hitSpeedLbl then UI.hitSpeedLbl.Set(X.hitSpeedHelp(v)) end
     if X.fast.phase ~= "use" and X.fast.method ~= "none" then X.startSearch(os.clock()) end
@@ -9666,8 +9728,9 @@ end, "Needs network ownership of mobs")
     farmTab.Slider("Hit range", 20, 120, State.fastHitbox, function(v) State.fastHitbox = v end, 5, " st")
     farmTab.Slider("Multi-target hits", 1, 20, State.fastMulti, function(v) State.fastMulti = v end, 1, " mobs")
     farmTab.Section("Hit storm")
-    farmTab.Toggle("Hit storm", false, function(v) X.setStorm(v) end, "Every frame: one hit on every body part of every mob in range (vihieufarm style, no measuring)")
+    farmTab.Toggle("Hit storm", State.storm == true, function(v) X.setStorm(v) end, "Every frame: one hit on every body part of every mob in range (vihieufarm style, no measuring)")
     farmTab.Slider("Storm calls per frame", 1, 6, State.stormCalls, function(v) State.stormCalls = v end, 1, "x")
+    farmTab.Toggle("Storm: auto calls", true, function(v) State.stormAuto = v end, "Climbs to the slider's number only while damage keeps going up; off = always the slider's number")
     farmTab.Slider("Storm range", 10, 120, State.stormRange, function(v) State.stormRange = v end, 5, " st")
     farmTab.Toggle("Storm: keyed twin hit", true, function(v) State.stormKeyed = v end, "Also sends the keyed RegisterHit copy (Config.HitKey)")
     farmTab.Toggle("Storm: weapon click remote", true, function(v) State.stormClick = v end, "Fruits with LeftClickRemote also fire it at each mob")
@@ -13122,6 +13185,12 @@ local christmasTab = win.Tab("Christmas")
             end
         end
         christmasTab.Section("Extras")
+        christmasTab.Toggle("Hit storm + freeze on event enemies", false, function(v)
+            local ok1 = X.regFind("Farm/Hit storm")
+            local ok2 = X.regFind("Farm/Freeze mobs")
+            if ok1 then pcall(ok1.obj.Set, v) end
+            if ok2 then pcall(ok2.obj.Set, v) end
+        end, "Turns on Farm > Hit storm and Farm > Freeze mobs: gift and chimney enemies are held and hit every frame")
         christmasTab.Toggle("Auto grab the free North Pole fruit", false, function(v)
             S.fruit = v
             if v then startLoop("xmasFreeFruit", 5, fruitTick) else stopLoop("xmasFreeFruit") clearGoal("fruit") end
@@ -13162,6 +13231,8 @@ local christmasTab = win.Tab("Christmas")
             local function add(...) out[#out + 1] = string.format(...) end
             add("hub %s | place %d | build %s | sea %s", VERSION, game.PlaceId, tostring(game.PlaceVersion), tostring(Config.Places[game.PlaceId] or "?"))
             add("%s", X.fastStatus())
+            add("%s", X.stormStatus())
+            add("%s", X.freezeStatus())
             add("gift call: %s | opened %d | spawned enemies killed %d", G.call and (G.call.remote:GetFullName() .. ":" .. G.call.method) or "not learned", presentState.opened, presentState.killed)
             local kinds, order = {}, {}
             for _, p in ipairs(G.scan(true)) do
@@ -13307,6 +13378,7 @@ end)()
 ;(function()
     local tab = win.Tab("One Click")
     local OC = { on = false, startLevel = nil, startT = 0 }
+    X.oc = OC
     local function setReg(key, v)
         local e = X.regFind(key)
         if e then pcall(e.obj.Set, v) return true end
@@ -13573,15 +13645,19 @@ end)()
     tab.BigButton("Open all gifts", "Breaks every gift • searches island by island", function()
         X.enableFast(true)
         setReg("Farm/Kill aura", true)
+        setReg("Farm/Hit storm", true)
+        setReg("Farm/Freeze mobs", true)
         setReg("Christmas/Auto open gifts", true)
-        notify("One Click", "Opening gifts. Open one by hand first if they do not break.", "ok")
+        notify("One Click", "Opening gifts with hit storm + freeze on the enemies that come out. Open one by hand first if they do not break.", "ok")
     end, "gift")
     tab.BigButton("Christmas Candy rush", "Chimney deliveries • stops at the Candy cap", function()
         setReg("Christmas/Auto chimney delivery", true)
         setReg("Christmas/Stop farming at the Candy cap (" .. Config.ChristmasEvent.CandyCap .. ")", true)
         X.enableFast(true)
         setReg("Farm/Kill aura", true)
-        notify("One Click", "Candy rush on: chimneys + kill aura + Candy cap stop. Use the Christmas tab to stop.", "ok")
+        setReg("Farm/Hit storm", true)
+        setReg("Farm/Freeze mobs", true)
+        notify("One Click", "Candy rush on: chimneys + kill aura + hit storm + freeze + Candy cap stop. Use the Christmas tab to stop.", "ok")
     end, "candy")
     tab.BigButton("Hunt Mirage and full moon", "Server hops until a V4 trial server is found", function()
         local t = X.finder and X.finder.toggles.v4
@@ -13745,7 +13821,7 @@ miscTab.Dropdown("Speed", { "250", "275", "320", "325", "350", "375" }, tostring
     local n = tonumber(v)
     if not n then return end
     State.speed, State.ws = n, n
-    X.rb.max, X.rb.snaps = nil, {} -- your choice counts, not what an earlier pull-back lowered it to
+    X.rb.max, X.rb.snaps, X.rb.cap = nil, {}, nil -- your choice counts, not what an earlier pull-back lowered it to
     if State.goal then State.goal.speed = n end
     for _, key in ipairs({ "Farm/Travel speed (uncalibrated)", "Player/Walk speed value" }) do
         local e = X.regFind(key)
