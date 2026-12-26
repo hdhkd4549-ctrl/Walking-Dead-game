@@ -15362,7 +15362,7 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
 
 -- Console tab
 -- ============================================================================
--- Test tab (9.2h): one run checks this executor, this server and every feature that registered a probe, and gives one
+-- Test tab: one run checks this executor, this server and every feature that registered a probe, and gives one
 -- text to send. Areas register X.selfTest[name] = function(report, opts) ... end:
 --   report(kind, text)   kind "pass" / "fail" / "warn" / "info" (report.pass(text) and friends, report.section(name))
 --   opts.live            false in the quick test: read only, no movement, no deaths, no purchases, no hit calls
@@ -15687,9 +15687,11 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         end)
         local ok, err = pcall(function()
             setStatus("header")
-            header(opts)
+            local okH, errH = pcall(header, opts)
+            if not okH then count("fail", "report header stopped: " .. tostring(errH)) end
             setStatus("resolver")
-            resolver(makeReport())
+            local okR, errR = pcall(resolver, makeReport())
+            if not okR then count("fail", "resolver section stopped: " .. tostring(errR)) end
             local names, seen = {}, {}
             for _, n in ipairs(TC.Order) do names[#names + 1] = n seen[n] = true end
             local extra = {}
@@ -16148,7 +16150,7 @@ local function unload()
     maid:Clean()
     GENV.BFHub = nil
 end
--- 9.2h self test: once per load, is this the newest published build? Quiet when it is.
+-- self test: once per load, is this the newest published build? Quiet when it is.
 task.spawn(function()
     task.wait(6)
     if not State.unloaded and X.buildCheck then pcall(X.buildCheck, true) end

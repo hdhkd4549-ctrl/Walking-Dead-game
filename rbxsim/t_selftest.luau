@@ -1,5 +1,5 @@
 --!nocheck
--- Test tab (9.2h): the quick test only reads, the report has every part, the build check reads the published
+-- Test tab: the quick test only reads, the report has every part, the build check reads the published
 -- VERSION right (stubbed GitHub copy), the full test hands opts.live to the probes, errors and timeouts are caught.
 local SIM = SIM
 SIM.extraTests = SIM.extraTests or {}
