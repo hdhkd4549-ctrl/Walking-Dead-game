@@ -671,6 +671,7 @@ local State = {
 -- [defaults: christmas]
 
 -- [defaults: self test]
+State.testBuy = false
 
 -- [defaults: compatibility]
 
@@ -15360,6 +15361,439 @@ miscTab.Label("New in 9.1: one window for phones and PCs, only larger on a big m
 miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also when one address is dead, and never twice; the fly buttons stop when your finger lifts, also beside the button; walk speed goes back to the game's own value when the hub unloads or the switch goes off (8.0 left 350); kill aura rests while nothing is in range; the level farm finishes a half-done quest before a boss quest; auto board sits when the flight arrives; aim lock smoothing feels the same at any frame rate; fruit alerts use the fruit webhook; macros find objects whose names contain dots; warnings are amber and still show when pop-ups are muted; status lines refresh only for the tab on screen; toasts no longer cover the STOP, search and minimise buttons.")
 
 -- Console tab
+-- ============================================================================
+-- Test tab (9.2h): one run checks this executor, this server and every feature that registered a probe, and gives one
+-- text to send. Areas register X.selfTest[name] = function(report, opts) ... end:
+--   report(kind, text)   kind "pass" / "fail" / "warn" / "info" (report.pass(text) and friends, report.section(name))
+--   opts.live            false in the quick test: read only, no movement, no deaths, no purchases, no hit calls
+--                        true in the full test: the probe may move you, hit, and kill you once
+--   opts.buy             true only with "Allow buying in the test" on (full test only)
+-- Each probe runs in its own thread, at most TC.ProbeTimeout seconds; errors and timeouts become fail lines.
+-- ============================================================================
+;(function()
+    local TC = {
+        RawUrl = "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/claude/keen-keller-t19olz/BrandzHub10.lua",
+        ReportFile = "BFHub_test_report.txt",
+        ProbeTimeout = 30,  -- seconds per area probe
+        ConfirmWindow = 5,  -- seconds for the second tap of "Run full test"
+        KeepLines = 400,    -- Console lines kept for the report (the Console tab itself keeps 150)
+        SendLines = 200,
+        RespawnWait = 20,   -- full test: how long to wait for a live character after a probe
+        Order = { "teleport", "sea", "hitting", "christmas", "pvp", "raid" },
+    }
+    X.testCfg = TC
+    X.selfTest = X.selfTest or {}
+
+    -- the Console keeps 150 lines; the report bundle wants more, so every line is kept here as well
+    local mirror = {}
+    for _, l in ipairs(Log.lines) do mirror[#mirror + 1] = l end
+    local logAdd = Log.add
+    Log.add = function(kind, msg)
+        logAdd(kind, msg)
+        mirror[#mirror + 1] = Log.lines[#Log.lines]
+        if #mirror > TC.KeepLines then table.remove(mirror, 1) end
+    end
+
+    -- "9.2" < "9.2b" < "9.2g" < "9.3" < "9.10"; -1 when a is older than b, 0 the same, 1 newer
+    function X.versionCmp(a, b)
+        local function tokens(v)
+            local out = {}
+            for tok in string.gmatch(tostring(v), "%d+%a*") do
+                local n, w = string.match(tok, "^(%d+)(%a*)$")
+                out[#out + 1] = tonumber(n)
+                if w ~= "" then out[#out + 1] = string.lower(w) end
+            end
+            return out
+        end
+        local ta, tb = tokens(a), tokens(b)
+        for i = 1, math.max(#ta, #tb) do
+            local x, y = ta[i], tb[i]
+            if x == nil then return -1 end
+            if y == nil then return 1 end
+            if type(x) ~= type(y) then return type(x) == "number" and 1 or -1 end
+            if x ~= y then return x < y and -1 or 1 end
+        end
+        return 0
+    end
+    function X.loaderLine()
+        return 'loadstring(game:HttpGet("' .. TC.RawUrl .. '?v=" .. os.time()))()'
+    end
+
+    -- is this the newest published build? The query string makes GitHub's cache hand out a fresh copy.
+    X.build = { state = "not checked", text = "not checked yet", remote = nil, told = false }
+    function X.buildCheck(quiet)
+        local B = X.build
+        local src, err = httpGet(TC.RawUrl .. "?v=" .. tostring(os.time()))
+        if not src then
+            B.state, B.text = "unknown", "could not read the newest copy (" .. tostring(err) .. ")"
+        else
+            local remote = string.match(src, 'local VERSION = "([^"]+)"')
+            if not remote then
+                B.state, B.text = "unknown", "the newest copy has no VERSION line (" .. #src .. " bytes)"
+            else
+                B.remote = remote
+                local c = X.versionCmp(VERSION, remote)
+                if c < 0 then
+                    B.state, B.text = "older", string.format("you run %s, the newest is %s: run the loadstring below", VERSION, remote)
+                    if not B.told then
+                        B.told = true
+                        notify("Old build", "You run Brandz Hub " .. VERSION .. ", the newest is " .. remote .. ". Load it with: " .. X.loaderLine()
+                            .. " (Test > Copy the newest loadstring)", "warn")
+                    end
+                elseif c > 0 then
+                    B.state, B.text = "newer", string.format("you run %s, newer than the published %s", VERSION, remote)
+                else
+                    B.state, B.text = "same", "you run the newest build (" .. VERSION .. ")"
+                end
+            end
+        end
+        if not quiet or B.state == "older" or B.state == "newer" then
+            Log.add(B.state == "older" and "warn" or "info", "Build check: " .. B.text)
+        end
+        if UI.testBuildLbl then UI.testBuildLbl.Set("Build: " .. B.text) end
+        return B.state, B.text
+    end
+
+    local T = { running = false, lines = {}, text = "", counts = { pass = 0, fail = 0, warn = 0, info = 0 }, armedT = -1e9, step = "idle", late = 0, runs = 0 }
+    X.testState = T
+    local kindMap = { pass = "pass", ok = "pass", good = "pass", fail = "fail", err = "fail", error = "fail", bad = "fail",
+        warn = "warn", warning = "warn", info = "info", note = "info" }
+    local function addLine(text)
+        T.lines[#T.lines + 1] = text
+        Log.add("test", text)
+    end
+    local function count(kind, text)
+        T.counts[kind] = T.counts[kind] + 1
+        addLine("[" .. string.upper(kind) .. "] " .. tostring(text))
+    end
+    -- accepts report(kind, text), report(text), report:add(kind, text), report.pass(text), report:pass(text)
+    local function makeReport()
+        local R = { closed = false }
+        local function add(a, b, c)
+            if a == R then a, b = b, c end
+            if R.closed then T.late = T.late + 1 return end
+            if b == nil then a, b = "info", a end
+            count(kindMap[string.lower(tostring(a))] or "info", b)
+        end
+        R.add = add
+        for _, k in ipairs({ "pass", "fail", "warn", "info" }) do
+            R[k] = function(a, b) add(k, a == R and b or a) end
+        end
+        R.section = function(a, b)
+            if R.closed then return end
+            addLine("== " .. tostring(a == R and b or a) .. " ==")
+        end
+        return setmetatable(R, { __call = function(_, a, b) add(a, b) end })
+    end
+    local function describe(v)
+        if typeof(v) == "Instance" then return v:GetFullName() end
+        return tostring(v)
+    end
+    local function yn(v) return v and "yes" or "no" end
+    local function kids(inst) return inst and (#inst:GetChildren() .. " children") or nil end
+
+    local function header(opts)
+        addLine("== Brandz Hub self test ==")
+        count("info", string.format("Hub: Brandz Hub %s | %s test | buying allowed: %s | run %d", VERSION, opts.live and "full" or "quick", yn(opts.buy), T.runs))
+        if httpGet then X.buildCheck(true) end
+        local B = X.build
+        count(B.state == "older" and "warn" or (B.state == "same" and "pass" or "info"), "Build: " .. B.text)
+        local okE, exName, exVer = pcall(function() return identifyexecutor() end)
+        count("info", "Executor: " .. (okE and (tostring(exName) .. " " .. tostring(exVer or "")) or Platform.executor))
+        local keys = {}
+        for k in pairs(Cap) do keys[#keys + 1] = k end
+        table.sort(keys)
+        local caps = {}
+        for _, k in ipairs(keys) do caps[#caps + 1] = k .. "=" .. yn(Cap[k]) end
+        count("info", "Executor features: " .. table.concat(caps, ", "))
+        local fns = {
+            { "fireproximityprompt", fireproximityprompt }, { "fireclickdetector", fireclickdetector }, { "firetouchinterest", firetouchinterest },
+            { "isnetworkowner", isnetworkowner }, { "sethiddenproperty", sethiddenproperty }, { "setsimulationradius", setsimulationradius },
+            { "hookmetamethod", hookmetamethod }, { "getnamecallmethod", getnamecallmethod }, { "hookfunction", hookfunction },
+            { "newcclosure", newcclosure }, { "getconnections", getconnections }, { "firesignal", firesignal }, { "getrawmetatable", getrawmetatable },
+            { "mousemoveabs", mousemoveabs }, { "mouse1click", mouse1click }, { "keypress", keypress }, { "setclipboard", setclipboard },
+            { "writefile", writefile }, { "request", request }, { "queue_on_teleport", queue_on_teleport }, { "getcustomasset", getcustomasset },
+        }
+        local have = {}
+        for _, f in ipairs(fns) do have[#have + 1] = f[1] .. " " .. yn(type(f[2]) == "function") end
+        have[#have + 1] = "Drawing " .. yn(type(Drawing) == "table" and type(Drawing.new) == "function")
+        have[#have + 1] = "VirtualInputManager " .. yn(X.vim ~= nil)
+        count("info", "Executor functions: " .. table.concat(have, ", "))
+        count("info", "Device: " .. Platform.name)
+        local sea = Config.Places[game.PlaceId]
+        count(sea and "info" or "warn", string.format("Place: %s = %s | place version %s | server %s | players %d/%s", tostring(game.PlaceId),
+            sea or "unknown (not in Config.Places)", tostring(game.PlaceVersion), string.sub(tostring(game.JobId), 1, 8), #Players:GetPlayers(), tostring(Players.MaxPlayers)))
+        local hum, hrp = getHum(), getHRP()
+        local p = hrp and hrp.Position
+        count("info", string.format("You: level %s | team %s | health %s | position %s | seated on %s", tostring(Res.Level()), tostring(LocalPlayer.Team and LocalPlayer.Team.Name),
+            hum and string.format("%.0f/%.0f", hum.Health, hum.MaxHealth) or "no character", p and string.format("(%.0f, %.0f, %.0f)", p.X, p.Y, p.Z) or "?",
+            tostring(hum and hum.SeatPart and hum.SeatPart:GetFullName() or "nothing")))
+        local ping = X.pingMs and X.pingMs()
+        count("info", string.format("Time: %s | FPS %.0f | ping %s ms", os.date("%Y-%m-%d %H:%M:%S"), X.fps or 0, ping and string.format("%.0f", ping) or "?"))
+    end
+
+    local function resolver(R)
+        R.section("resolver")
+        local function probe(label, fn, missing)
+            local ok, v, extra = pcall(fn)
+            if not ok then R("fail", label .. ": error " .. tostring(v))
+            elseif v == nil or v == false then R(missing or "warn", label .. ": not found" .. (extra and (" (" .. extra .. ")") or ""))
+            else R("pass", label .. ": " .. (extra or describe(v))) end
+        end
+        probe("Remotes.CommF_", function() return Res.CommF() end, "fail")
+        probe("workspace.Enemies", function()
+            local f = Res.Enemies()
+            if not f then return nil end
+            local alive = 0
+            for _, m in ipairs(f:GetChildren()) do
+                local h = m:FindFirstChildOfClass("Humanoid")
+                if h and h.Health > 0 then alive = alive + 1 end
+            end
+            return f, string.format("%d models, %d alive", #f:GetChildren(), alive)
+        end)
+        probe("workspace.Map", function() local m = Res.Map() return m, kids(m) end)
+        probe("workspace.NPCs", function() local n = Res.NPCs() return n, kids(n) end)
+        probe("_WorldOrigin.EnemySpawns", function() local e = Res.EnemySpawns() return e, kids(e) end)
+        probe("Player.Data", function() return LocalPlayer:FindFirstChild("Data") end, "fail")
+        probe("Data.Level", function() return Res.Level() end)
+        probe("Data.Points", function() return Res.Points() end)
+        local okQ, q = pcall(Res.QuestActive)
+        if not okQ then R("fail", "Quest gui: error " .. tostring(q)) elseif q == nil then R("warn", "Quest gui (PlayerGui.Main.Quest): not found")
+        else R("pass", "Quest gui: found, a quest is open: " .. yn(q)) end
+        local okH, hk = pcall(Res.HasHaki)
+        if not okH then R("fail", "Haki flag: error " .. tostring(hk)) elseif hk == nil then R("warn", "Haki flag (HasBuso): not found")
+        else R("pass", "Haki flag: found, value " .. tostring(hk)) end
+        local qn = QuestDB.count()
+        R(qn > 0 and "pass" or "warn", string.format("Quest database: %d entries (%s)", qn, tostring(QuestDB.source)))
+        local givers = 0
+        for _ in pairs(QuestDB.givers or {}) do givers = givers + 1 end
+        R("info", "Learned quest givers: " .. givers .. ", manual quest overrides: " .. #Farm.valid)
+        probe("workspace.SeaBeasts", function() local f = Workspace:FindFirstChild("SeaBeasts") return f, kids(f) end, "info")
+        probe("workspace.Boats", function() local f = Workspace:FindFirstChild("Boats") return f, kids(f) end, "info")
+        probe("Remotes.Redeem", function() local r = ReplicatedStorage:FindFirstChild("Remotes") return r and r:FindFirstChild("Redeem") end)
+        local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+        for _, n in ipairs({ "RE/RegisterAttack", Config.HitKey.HitName, Config.HitKey.SeedRemote }) do
+            probe("Modules.Net." .. n .. " (name from vihieufarm)", function() return net and net:FindFirstChild(n) end)
+        end
+        probe("keyed hit remote", function()
+            local rem, seed = X.keyRemotes()
+            if not rem then return nil, "no RemoteEvent with an " .. Config.HitKey.Attribute .. " attribute in " .. table.concat(Config.HitKey.Folders, "/") end
+            return rem, rem:GetFullName() .. " (Id " .. tostring(X.key.id) .. "), seed " .. (seed and seed:GetFullName() or "missing")
+        end)
+        local okT, tips = pcall(listToolTips)
+        R("info", "Tool ToolTips you own: " .. (okT and tips ~= "" and tips or "none"))
+    end
+
+    -- only used for the four main areas when their own probe is not there: facts the resolvers give, nothing else
+    local generic = {}
+    function generic.teleport(R)
+        R("info", string.format("Teleport and reset: %s, method %s | last: %s | works: %s | used %d, failed %d", State.tpReset and "on" or "off",
+            tostring(State.tpResetMethod), tostring(X.tpr.last), tostring(X.tpr.good), X.tpr.uses or 0, X.tpr.fails or 0))
+        local okP, pts = pcall(X.tpr.islandPoints)
+        R(okP and #pts > 0 and "pass" or "warn", "Island points for teleport and reset: " .. (okP and #pts or ("error " .. tostring(pts))))
+        local wo = Workspace:FindFirstChild("_WorldOrigin")
+        if not wo then R("warn", "workspace._WorldOrigin: not found") return end
+        local names = {}
+        for i, c in ipairs(wo:GetChildren()) do
+            if i > 30 then break end
+            names[#names + 1] = c.Name .. "(" .. #c:GetChildren() .. ")"
+        end
+        R("info", "_WorldOrigin children: " .. table.concat(names, ", "))
+        local ps = wo:FindFirstChild("PlayerSpawns") -- path recalled from public scripts, unverified
+        R(ps and "info" or "warn", "_WorldOrigin.PlayerSpawns (recalled path): " .. (ps and kids(ps) or "not found"))
+    end
+    function generic.sea(R)
+        R("info", "Sea from the place id: " .. tostring(X.seaName and X.seaName() or Config.Places[game.PlaceId]))
+        local own = X.ownBoat and X.ownBoat()
+        R("info", "Your boat: " .. (own and own:GetFullName() or "none"))
+        if X.boatDealer then
+            local pos, name = X.boatDealer()
+            R(pos and "pass" or "warn", "Boat dealer: " .. (pos and (tostring(name) .. " at " .. tostring(pos)) or "not found"))
+        end
+        local okS, list = pcall(scanSeaTargets)
+        R("info", "Sea targets now: " .. (okS and #list or ("error " .. tostring(list))))
+        R(X.vim and "pass" or "warn", "VirtualInputManager for skills: " .. yn(X.vim))
+        R(Cap.hook and "pass" or "warn", "Hook for aiming skills at sea targets: " .. yn(Cap.hook))
+    end
+    function generic.hitting(R)
+        if X.stormStatus then R("info", X.stormStatus()) end
+        if X.fastStatus then R("info", X.fastStatus()) end
+        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        R("info", "Held tool: " .. (tool and (tool.Name .. ", ToolTip " .. tostring(tool.ToolTip) .. ", " .. Config.HitKey.WeaponAttr .. " " .. tostring(tool:GetAttribute(Config.HitKey.WeaponAttr))) or "none"))
+    end
+    function generic.christmas(R)
+        local hits = {}
+        for _, c in ipairs(Workspace:GetChildren()) do
+            local l = string.lower(c.Name)
+            if string.find(l, "gift", 1, true) or string.find(l, "christmas", 1, true) or string.find(l, "chimney", 1, true) or string.find(l, "santa", 1, true) then
+                hits[#hits + 1] = c.Name .. "(" .. #c:GetChildren() .. ")"
+            end
+        end
+        R(#hits > 0 and "info" or "warn", "Christmas objects in workspace: " .. (#hits > 0 and table.concat(hits, ", ") or "none"))
+        local santa = 0
+        for _, n in ipairs(Res.NPCs() and Res.NPCs():GetChildren() or {}) do
+            if string.find(string.lower(n.Name), "santa", 1, true) then santa = santa + 1 end
+        end
+        R("info", "NPCs named Santa: " .. santa)
+    end
+
+    local function liveCharacter()
+        local hum = getHum()
+        return hum and hum.Health > 0 and getHRP() ~= nil
+    end
+    local function runProbe(name, fn, opts)
+        local R = makeReport()
+        local res
+        local th = task.spawn(function() res = table.pack(pcall(fn, R, opts)) end)
+        local t0 = os.clock()
+        while not res and os.clock() - t0 < TC.ProbeTimeout and not State.unloaded do task.wait(0.1) end
+        R.closed = true
+        if not res then
+            pcall(task.cancel, th)
+            count("fail", string.format("%s: no answer within %d s, stopped", name, TC.ProbeTimeout))
+        elseif not res[1] then
+            count("fail", name .. ": error: " .. tostring(res[2]))
+        elseif res[2] == false then
+            count("fail", name .. ": " .. tostring(res[3] or "the probe said it failed"))
+        end
+    end
+
+    local function setStatus(text)
+        T.step = text
+        if UI.testLbl then UI.testLbl.Set("Test: " .. text) end
+    end
+    function X.runSelfTest(opts)
+        if T.running then
+            notify("Test", "A test is running (" .. T.step .. ").", "warn")
+            return false
+        end
+        opts = { live = opts and opts.live == true, buy = opts and opts.live == true and opts.buy == true }
+        T.running, T.lines, T.late = true, {}, 0
+        T.counts = { pass = 0, fail = 0, warn = 0, info = 0 }
+        T.runs = T.runs + 1
+        local t0 = os.clock()
+        local hrp0 = getHRP()
+        local pos0 = hrp0 and hrp0.Position
+        local deaths, active = 0, true
+        local conns = {}
+        local function watch(char)
+            local h = char and char:FindFirstChildOfClass("Humanoid")
+            if h then conns[#conns + 1] = h.Died:Connect(function() deaths = deaths + 1 end) end
+        end
+        watch(LocalPlayer.Character)
+        conns[#conns + 1] = LocalPlayer.CharacterAdded:Connect(function(c)
+            task.wait(0.5)
+            if active then watch(c) end
+        end)
+        local ok, err = pcall(function()
+            setStatus("header")
+            header(opts)
+            setStatus("resolver")
+            resolver(makeReport())
+            local names, seen = {}, {}
+            for _, n in ipairs(TC.Order) do names[#names + 1] = n seen[n] = true end
+            local extra = {}
+            for n in pairs(X.selfTest) do if not seen[n] then extra[#extra + 1] = n end end
+            table.sort(extra)
+            for _, n in ipairs(extra) do names[#names + 1] = n end
+            for i, name in ipairs(names) do
+                local fn = X.selfTest[name]
+                if type(fn) == "function" or generic[name] then
+                    setStatus(string.format("%d/%d %s", i, #names, name))
+                    addLine("== " .. name .. (type(fn) == "function" and "" or " (generic: this area has no probe of its own yet)") .. " ==")
+                    runProbe(name, type(fn) == "function" and fn or generic[name], opts)
+                    if opts.live and not liveCharacter() then
+                        local w = os.clock()
+                        while not liveCharacter() and os.clock() - w < TC.RespawnWait and not State.unloaded do task.wait(0.25) end
+                        if not liveCharacter() then count("warn", "no live character " .. TC.RespawnWait .. " s after " .. name) end
+                    end
+                end
+                if State.unloaded then return end
+            end
+        end)
+        active = false
+        for _, c in ipairs(conns) do c:Disconnect() end
+        if not ok then count("fail", "test runner: " .. tostring(err)) end
+        addLine("== checks of the run ==")
+        local hrp1 = getHRP()
+        if not opts.live then
+            local moved = pos0 and hrp1 and (hrp1.Position - pos0).Magnitude
+            count(moved and moved < 5 and "pass" or "warn", "quick test left you where you were" .. (moved and string.format(" (moved %.1f studs)", moved) or " (no character)"))
+            count(deaths == 0 and "pass" or "fail", "quick test: deaths " .. deaths)
+        else
+            count("info", "full test: deaths " .. deaths)
+        end
+        if T.late > 0 then count("warn", T.late .. " line(s) came after their probe's time was up and were dropped") end
+        local C = T.counts
+        local summary = string.format("Summary: %d pass, %d fail, %d warn, %d info | %s test | %.1f s | Brandz Hub %s", C.pass, C.fail, C.warn, C.info,
+            opts.live and "full" or "quick", os.clock() - t0, VERSION)
+        addLine(summary)
+        T.text = table.concat(T.lines, "\n")
+        T.running = false
+        setStatus(string.format("done, %d pass, %d fail, %d warn. Copy the report and send it.", C.pass, C.fail, C.warn))
+        notify("Test", summary, C.fail > 0 and "warn" or "ok")
+        return true
+    end
+    function X.testTapFull()
+        if T.running then
+            notify("Test", "A test is running (" .. T.step .. ").", "warn")
+            return false
+        end
+        if os.clock() - T.armedT <= TC.ConfirmWindow then
+            T.armedT = -1e9
+            task.spawn(X.runSelfTest, { live = true, buy = State.testBuy })
+            return true
+        end
+        T.armedT = os.clock()
+        notify("Test", "Tap Run full test again within " .. TC.ConfirmWindow .. " s to start. It may move you, hit mobs and kill you once (Teleport and reset). "
+            .. (State.testBuy and "Buying is ALLOWED (spends Beli)." or "Nothing is bought."), "warn")
+        return false
+    end
+    -- what to send: the report, then the Console without the report's own lines
+    function X.testBundle()
+        local parts = { T.text ~= "" and T.text or "(no test run yet: tap Run quick test first)" }
+        local cons = {}
+        for _, l in ipairs(mirror) do
+            if string.sub(l, 1, 6) ~= "[test]" then cons[#cons + 1] = l end
+        end
+        local first = math.max(1, #cons - TC.SendLines + 1)
+        parts[#parts + 1] = string.format("---- Console, last %d lines ----", #cons - first + 1)
+        parts[#parts + 1] = table.concat(cons, "\n", first, #cons)
+        return table.concat(parts, "\n")
+    end
+
+    local tab = win.Tab("Test")
+    tab.Section("Self test")
+    UI.testLbl = tab.Label("Test: not run yet. Quick test reads only; full test may move you, hit and kill you once.")
+    UI.testBuildLbl = tab.Label("Build: " .. X.build.text)
+    tab.Button("Run quick test (safe, reads only)", function() task.spawn(X.runSelfTest, { live = false }) end)
+    tab.Button("Run full test (tap twice)", function() X.testTapFull() end)
+    tab.Toggle("Allow buying in the test (spends Beli)", false, function(v) State.testBuy = v end, "Full test only: the Sea probe may buy a boat")
+    tab.Section("Send the result")
+    tab.Button("Copy report + last " .. TC.SendLines .. " Console lines (send this)", function()
+        if copyText(X.testBundle()) then notify("Test", "Report and Console copied. Paste it in the chat.", "ok") else notify("Test", "No clipboard API: use Save test report to file.", "err") end
+    end)
+    tab.Button("Copy test report", function()
+        if T.text == "" then notify("Test", "Run a test first.", "warn") return end
+        if copyText(T.text) then notify("Test", "Report copied.", "ok") else notify("Test", "No clipboard API: use Save test report to file.", "err") end
+    end)
+    tab.Button("Save test report to file", function()
+        if type(writefile) ~= "function" then notify("Test", "No file API in this executor.", "err") return end
+        local okW, errW = pcall(writefile, TC.ReportFile, X.testBundle())
+        if okW then notify("Test", "Saved as " .. TC.ReportFile .. " in the executor's workspace folder (report + Console).", "ok") else notify("Test", tostring(errW), "err") end
+    end)
+    tab.Section("Build")
+    tab.Button("Check for a newer build", function()
+        task.spawn(function()
+            local st, text = X.buildCheck(false)
+            notify("Build", text, st == "older" and "warn" or "ok")
+        end)
+    end)
+    tab.Button("Copy the newest loadstring", function()
+        if copyText(X.loaderLine()) then notify("Build", "Loadstring copied: " .. X.loaderLine(), "ok") else notify("Build", X.loaderLine(), "warn") end
+    end)
+end)()
+
 local consoleTab = win.Tab("Console")
 consoleTab.Section("Log")
 UI.logCountLbl = consoleTab.Label("0 lines stored")
@@ -15371,7 +15805,7 @@ end)
 consoleTab.Button("Copy log", function()
     if copyText(table.concat(Log.lines, "\n")) then notify("Console", "Log copied.", "ok") else notify("Console", "No clipboard API.", "err") end
 end)
-consoleTab.Dropdown("Show", { "All", "err", "cmd", "remote", "macro", "quest", "probe", "farm", "sea", "fruit", "learn", "info", "warn" }, "All", function(v)
+consoleTab.Dropdown("Show", { "All", "err", "cmd", "remote", "macro", "quest", "probe", "farm", "sea", "fruit", "learn", "info", "warn", "test" }, "All", function(v)
     State.logFilter = v
     Log.dirty = true
 end)
@@ -15713,6 +16147,11 @@ local function unload()
     maid:Clean()
     GENV.BFHub = nil
 end
+-- 9.2h self test: once per load, is this the newest published build? Quiet when it is.
+task.spawn(function()
+    task.wait(6)
+    if not State.unloaded and X.buildCheck then pcall(X.buildCheck, true) end
+end)
 GENV.BFHub = { Unload = unload, Version = VERSION }
 
 Spots.onChange = function(selected)
