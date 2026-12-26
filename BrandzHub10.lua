@@ -7174,8 +7174,10 @@ function X.raidStatus()
     local what
     if X.raidState then
         what = string.format("ACTIVE %.0f s, island %d", now - (X.raidStarted or now), X.raidIdx or 1)
-    elseif X.raidPending then
+    elseif X.raidPending and now - (X.raidPendingT or now) <= Config.Raid.StartTimeout then
         what = string.format("summon pressed %.0f s ago, waiting for the raid", now - (X.raidPendingT or now))
+    elseif X.raidPending then
+        what = string.format("summon pressed %.0f s ago, no raid started", now - (X.raidPendingT or now))
     elseif State.goal and State.goal.key == "raidsummon" then
         what = "on the way to the summon button"
     elseif X.raidStarting then
