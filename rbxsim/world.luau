@@ -136,7 +136,11 @@ end
 makeCharacter()
 SIM.tools = { combat = makeTool("Combat", "Melee"), katana = makeTool("Katana", "Sword"), gun = makeTool("Musket", "Gun", "Gun") }
 SIM.respawn = function()
-    if SIM.char then SIM.char:Destroy() end
+    -- the game hands your tools back after a respawn; the sim keeps the same tool objects
+    if SIM.char then
+        for _, c in ipairs(SIM.char:GetChildren()) do if c:IsA("Tool") then c.Parent = lp.Backpack end end
+        SIM.char:Destroy()
+    end
     makeCharacter()
 end
 function SIM.equip(tool) SIM.char.Humanoid:EquipTool(tool) end
@@ -455,4 +459,89 @@ local prevServer = SIM.server
 SIM.server = function(dt)
     if prevServer then prevServer(dt) end
     moveCheck()
+end
+
+
+-- ============================================================================ flood rule, respawn, islands, boat (invented)
+-- floodLimit: more hit calls than this within 1 s and the server ignores every hit from you for floodBan seconds.
+SIM.rules.floodLimit = nil
+SIM.rules.floodBan = 3
+local flood = { calls = {}, banUntil = -1e9 }
+SIM.flood = flood
+local function floodHit()
+    if not SIM.rules.floodLimit then return true end
+    local keep = {}
+    for _, t in ipairs(flood.calls) do if SIM.now - t < 1 then keep[#keep + 1] = t end end
+    keep[#keep + 1] = SIM.now
+    flood.calls = keep
+    if #keep > SIM.rules.floodLimit then flood.banUntil = SIM.now + SIM.rules.floodBan end
+    return SIM.now >= flood.banUntil
+end
+for _, r in ipairs({ SIM.netRemotes.hit, SIM.keyedRemote }) do
+    local inner = D(r).server
+    D(r).server = function(...)
+        if not floodHit() then SIM.stats.ignoredFlood = (SIM.stats.ignoredFlood or 0) + 1 return end
+        return inner(...)
+    end
+end
+
+-- islands with spawn points; after a death you come back at the spawn point nearest to where you died (the user's
+-- description of Blox Fruits; set SIM.rules.respawnNear = false for "always the home spawn")
+SIM.rules.respawnNear = true
+SIM.rules.respawnTime = 1
+SIM.islands = {}
+local spawns = new("Folder", "SpawnPoints", WS)
+function SIM.addIsland(name, pos)
+    local sp = new("SpawnLocation", name, spawns)
+    sp.CFrame = CFrame.new(pos)
+    SIM.islands[#SIM.islands + 1] = { name = name, pos = pos }
+end
+SIM.addIsland("Home", Vector3.new(0, 10, 0))
+SIM.addIsland("Sky Island", Vector3.new(-4800, 900, -2900))
+SIM.addIsland("Desert", Vector3.new(1000, 10, 4400))
+SIM.deaths = 0
+local watching
+local function watchChar(ch)
+    local h = ch:FindFirstChildOfClass("Humanoid")
+    if not h or watching == h then return end
+    watching = h
+    h.Died:Connect(function()
+        SIM.deaths = SIM.deaths + 1
+        local hrp = ch:FindFirstChild("HumanoidRootPart")
+        task.delay(SIM.rules.respawnTime, function()
+            -- where the body is when the respawn happens
+            local at = hrp and D(hrp)._props.CFrame.Position or Vector3.new(0, 10, 0)
+            local best, bd = SIM.islands[1].pos, nil
+            if SIM.rules.respawnNear then
+                for _, isl in ipairs(SIM.islands) do
+                    local d = (isl.pos - at).Magnitude
+                    if not bd or d < bd then best, bd = isl.pos, d end
+                end
+            end
+            SIM.respawn()
+            SIM.placePlayer(best + Vector3.new(0, 3, 0))
+            if SIM.move then SIM.move.good = nil end
+            watchChar(SIM.char)
+        end)
+    end)
+end
+watchChar(SIM.char)
+
+-- a boat with a VehicleSeat
+function SIM.spawnBoat(pos)
+    local boats = WS:FindFirstChild("Boats") or new("Folder", "Boats", WS)
+    local b = new("Model", "PirateSloop")
+    local hull = new("Part", "Hull", b)
+    hull.Size = Vector3.new(10, 3, 24)
+    hull.CFrame = CFrame.new(pos)
+    local seat = new("VehicleSeat", "VehicleSeat", b)
+    seat.CFrame = CFrame.new(pos + Vector3.new(0, 2, 0))
+    D(b)._props.PrimaryPart = hull
+    b.Parent = boats
+    return b, seat
+end
+function SIM.sit(seat)
+    local h = SIM.char.Humanoid
+    D(h).seatPart = seat
+    SIM.placePlayer(seat.Position + Vector3.new(0, 2, 0))
 end

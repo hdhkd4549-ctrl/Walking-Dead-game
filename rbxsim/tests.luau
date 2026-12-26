@@ -301,9 +301,12 @@ if SIM.christmasTests then SIM.christmasTests(H, reg, set, check, arena, threadE
 
 if SIM.travelTests then SIM.travelTests(H, reg, set, check, arena, threadErrors) end
 
+if SIM.featureTests then SIM.featureTests(H, reg, set, check, arena, threadErrors) end
+
 -- God mode = hit storm
 section("god mode")
 arena(3, 1e6)
+H.X.god.rate = nil -- fresh pace, as after a new start
 set("Farm/Hit speed", "God mode")
 SIM.run(0.5)
 check("God mode turns the hit storm on at 6 calls max", H.State.storm == true and H.State.stormCalls == 6, H.X.stormStatus())
@@ -314,9 +317,10 @@ local shapes = {}
 for _, c in ipairs(SIM.calls) do
     if c.remote == SIM.netRemotes.hit and c.t >= since then shapes[c.args.n] = (shapes[c.args.n] or 0) + 1 end
 end
-check("God mode sends vihieufarm part 1 hits (head, list)", (shapes[2] or 0) > 30, tostring(shapes[2]) .. " calls in 1 s")
-check("God mode sends vihieufarm part 3 hits (one per mob, with id)", (shapes[5] or 0) > 90, tostring(shapes[5]) .. " calls in 1 s (3 mobs)")
-check("God mode still sends the storm hits", (shapes[4] or 0) > 30, tostring(shapes[4]) .. " calls in 1 s")
+local beats = shapes[2] or 0
+check("God mode sends vihieufarm part 1 hits (head, list) on its beat", beats >= 8 and beats <= 21, beats .. " beats in 1 s (start pace 10, slider 20)")
+check("God mode sends vihieufarm part 3 hits: one per mob per beat", (shapes[5] or 0) == beats * 3, tostring(shapes[5]) .. " calls for 3 mobs")
+check("God mode sends one storm hit per beat", (shapes[4] or 0) == beats, tostring(shapes[4]) .. " calls")
 local godDps = SIM.stats.dmg
 say(string.format("  info  God mode damage in 1 s (3 mobs, no server limit): %.0f; %s", godDps, H.X.stormStatus()))
 set("Farm/Hit speed", "Normal")

@@ -386,6 +386,14 @@ local Config = {
         EnsureFn = "RemoteEvent", EnsureName = "RegisterHit",
     },
     MaxNormalLevel = 2800,
+    -- One Click early boost, asked by the user (Dec 2026): from level 10, farm the mobs of the level 150 quest (without
+    -- taking that quest, it is above your level) until you are level 150. That those kills level faster is the user's
+    -- experience, not measured here. The mob is whatever QuestDB.pick(150) returns on this build.
+    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 150 },
+    -- Teleport and reset, as vihieufarm's BTP() does it (read Dec 2026; vihieufarm defines it but never calls it): set
+    -- Humanoid.Health = 0 and put the root on the target every 0.5 s until the new character stands within 2000 studs.
+    -- The user reports that you then respawn on the island you died over (islands only). Not measured here.
+    TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12 },
     SecretLevelsText = "secret levels available",
     XpCodes = {
         { "SUB2GAMERROBOT_EXP1", 30 }, { "EASTEREXP", 20 }, { "LIGHTNINGABUSE", 20 }, { "SUB2CAPTAINMAUI", 20 }, { "Axiore", 20 }, { "Bluxxy", 20 }, { "JCWK", 20 }, { "TantaiGaming", 15 },
@@ -559,7 +567,8 @@ local State = {
     logLines = 60, logSearch = "", logPause = false,
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
-    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
+    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, godRate = 20, ocBoost = true, tpReset = false,
+    boatFly = false, boatFlySpeed = 150, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
     -- v1.7
@@ -729,6 +738,38 @@ local function stepToward(hrp, goalCF, speed, dt)
     return false
 end
 
+-- Teleport and reset (Config.TpReset, Farm > "Teleport and reset (islands)")
+X.tpr = { active = false, doneT = -1e9, uses = 0, fails = 0 }
+function X.tpr.recent() return X.tpr.active or os.clock() - X.tpr.doneT < 15 end
+function X.tpr.run(target)
+    local T, cfg = X.tpr, Config.TpReset
+    if T.active then return end
+    T.active, T.uses = true, T.uses + 1
+    task.spawn(function()
+        local tries = 0
+        while not State.unloaded and tries < cfg.MaxTries do
+            tries = tries + 1
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hrp and (hrp.Position - target).Magnitude <= cfg.Arrive and hum and hum.Health > 0 and tries > 1 then break end
+            if hum and hrp then
+                -- over the target first, then dead: the body is already there whenever the game reads where you died
+                pcall(function() hrp.CFrame = CFrame.new(target) end)
+                pcall(function() hum.Health = 0 end)
+            end
+            task.wait(cfg.Interval)
+        end
+        local hrp = getHRP()
+        local ok = hrp and (hrp.Position - target).Magnitude <= cfg.Arrive
+        if not ok then
+            T.fails = T.fails + 1
+            notifyOnce("tpr", "Teleport and reset", "You did not respawn near the target: flying instead. Works only over islands.", "warn")
+        end
+        T.active, T.doneT, T.lastOk = false, os.clock(), ok
+        T.cool = os.clock() + (ok and 5 or 60)
+    end)
+end
 X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capUntil = 0, total = 0 }
 -- Called when the server pulls us back. 9.1 lowered the travel speed slider to 300 and never went above 300 again, so one
 -- pull-back made every later flight slower. 9.2 keeps your speed: it stops for 0.35 s where the server put you (client and
@@ -790,6 +831,11 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     if rb.last and rb.dir then
         local moved = hrp.Position - rb.last
         if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then X.onSnapBack(g) end
+    end
+    if X.tpr.active then return end
+    if State.tpReset and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
+        local hum = getHum()
+        if hum and hum.Health > 0 and not hum.SeatPart then X.tpr.run(cf.Position) return end
     end
     if os.clock() < rb.pauseUntil then
         -- resync pause: stand still where the server put us
@@ -1723,14 +1769,16 @@ local function farmTick()
             clearGoal()
             return
         end
-        local quest = QuestDB.pick(level)
-        if not quest then
+        local boostQ = X.ocBoostQuest and X.ocBoostQuest(level)
+        local quest = not boostQ and QuestDB.pick(level) or nil
+        if not quest and not boostQ then
             if os.clock() - (Farm.noQuestT or -1e9) > 120 then
                 Farm.noQuestT = os.clock()
                 notify("Auto farm by level", "No quest fits level " .. string.format("%.0f", level) .. " here, so I farm the nearest enemies until one does.", "err")
             end
         end
-        mobName = nil
+        mobName = boostQ and boostQ.mob or nil
+        Farm.boost = boostQ
         if quest then
             quest = QuestDB.holdOpen(quest) or quest
             mobName = quest.mob
@@ -4210,7 +4258,7 @@ function X.hitSpeedHelp(v)
         ["Normal"] = "Normal: 8 hits a second",
         ["Fast"] = "Fast: up to 20 hits a second",
         ["Super fast"] = "Super fast: up to a hit every frame (about 60 a second)",
-        ["God mode"] = "God mode: hit storm (every frame, every body part, up to 6 calls) plus vihieufarm's other two hit loops, each with its own target search",
+        ["God mode"] = "God mode: the storm hit plus vihieufarm's other two hit loops on one beat (Farm > God mode hits per second); slows down by itself when the server stops counting",
     }
     return help[v] or "Auto: tries faster until the damage stops going up, keeps the fastest that counts"
 end
@@ -4241,7 +4289,7 @@ function X.guardStep()
     if not hum or hum.Health <= 0 then
         if hum and g.hum ~= hum then
             g.hum = hum -- this character died: count it once
-            X.tooMany()
+            if not X.tpr.recent() then X.tooMany() end -- a teleport-and-reset death is not the mobs' doing
         end
         g.dodge, g.flee = false, false
         return
@@ -5208,6 +5256,86 @@ function X.keyStatus()
 end
 
 -- ============================================================================
+-- Boat fly (9.2b). The boat you sit on (Humanoid.SeatPart) is moved as one model, in the camera's direction, at
+-- State.boatFlySpeed; velocities are zeroed every frame so it neither falls nor drifts. Steps are capped at 1/30 s like
+-- travel, so a lag frame is not a jump. Only a boat this client simulates moves for the server (the driver normally does).
+-- ============================================================================
+X.bfly = { conn = nil, moved = 0, state = "off" }
+function X.boatModel(seat)
+    local best, cur = nil, seat
+    while cur and cur ~= Workspace do
+        if cur:IsA("Model") then best = cur end
+        cur = cur.Parent
+    end
+    return best
+end
+function X.boatFlyFrame(dt)
+    local B = X.bfly
+    if not State.boatFly then return end
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if not seat then B.state = "sit on a boat first" return end
+    local boat = X.boatModel(seat)
+    if not boat then B.state = "seat is not in a boat model" return end
+    dt = math.min(dt, 1 / 30)
+    local cam = Workspace.CurrentCamera
+    local look = cam and cam.CFrame.LookVector or seat.CFrame.LookVector
+    local right = cam and cam.CFrame.RightVector or seat.CFrame.RightVector
+    local move = Vector3.zero
+    local function key(k) return UserInputService:IsKeyDown(k) end
+    if key(Enum.KeyCode.W) then move = move + look end
+    if key(Enum.KeyCode.S) then move = move - look end
+    if key(Enum.KeyCode.D) then move = move + right end
+    if key(Enum.KeyCode.A) then move = move - right end
+    if key(Enum.KeyCode.Space) then move = move + Vector3.yAxis end
+    if key(Enum.KeyCode.LeftShift) then move = move - Vector3.yAxis end
+    local md = hum.MoveDirection
+    if move.Magnitude < 0.01 and md.Magnitude > 0.01 then
+        -- phones: the joystick gives a flat direction; tilt it with the camera so looking up climbs
+        local flat = Vector3.new(look.X, 0, look.Z)
+        local f = flat.Magnitude > 0.01 and md:Dot(flat.Unit) or 0
+        move = md + Vector3.yAxis * look.Y * math.max(f, 0)
+    end
+    local pivot = boat:GetPivot()
+    local pos = pivot.Position
+    if move.Magnitude > 0.01 then pos = pos + move.Unit * State.boatFlySpeed * dt end
+    local flatLook = Vector3.new(look.X, 0, look.Z)
+    local face = flatLook.Magnitude > 0.01 and CFrame.lookAt(pos, pos + flatLook.Unit) or (CFrame.new(pos) * pivot.Rotation)
+    if not isFiniteVec(pos) then return end
+    boat:PivotTo(face)
+    for _, p in ipairs(boat:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.AssemblyLinearVelocity = Vector3.zero
+            p.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+    B.moved = B.moved + (pos - pivot.Position).Magnitude
+    B.state = move.Magnitude > 0.01 and "flying" or "hovering"
+end
+function X.setBoatFly(on)
+    local B = X.bfly
+    State.boatFly = on
+    if on and not B.conn then
+        B.conn = RunService.Heartbeat:Connect(function(dt)
+            local ok, err = pcall(X.boatFlyFrame, dt)
+            if not ok and err ~= B.lastErr then
+                B.lastErr = err
+                Log.add("err", "boat fly: " .. tostring(err))
+            end
+        end)
+        maid:Give(B.conn)
+    elseif not on and B.conn then
+        B.conn:Disconnect()
+        B.conn = nil
+    end
+    if not on then B.state = "off" end
+end
+function X.boatFlyStatus()
+    local B = X.bfly
+    return string.format("Boat fly: %s | flown %.0f studs | speed %d", B.state, B.moved, State.boatFlySpeed)
+end
+
+-- ============================================================================
 -- Hit storm (9.2): the hit loop of the public script vihieufarm, on the hub's resolvers.
 -- Every frame (Heartbeat), "calls" times: RegisterAttack, then ONE RegisterHit that holds every BasePart of every mob in
 -- range, then the keyed twin (Config.HitKey). Differences to the Auto engine above: no measuring and no slowing down,
@@ -5330,7 +5458,11 @@ function X.stormFrame()
     end
     local pairsOut, recs, mobs = X.stormTargets(hrp, State.stormRange)
     S.mobs, S.parts = mobs, #pairsOut
-    if mobs == 0 then S.state = "no mob in range" return end
+    if mobs == 0 then
+        S.state = "no mob in range"
+        if State.hitSpeed == "God mode" then X.godGate(now, lost, false) end
+        return
+    end
     if State.noCooldown then X.clearCooldown(now) end
     local head = recs[1].part
     local keyed = State.stormKeyed and type(bit32) == "table"
@@ -5338,7 +5470,9 @@ function X.stormFrame()
         local kr, ks = X.keyRemotes()
         keyed = kr ~= nil and ks ~= nil
     end
-    local calls = X.stormLevel(now)
+    local god = State.hitSpeed == "God mode"
+    if god and not X.godGate(now, lost, true) then S.state = "hitting" return end
+    local calls = god and 1 or X.stormLevel(now)
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
         local hitId = string.sub(tostring(LocalPlayer.UserId), 2, 4) .. string.sub(tostring(coroutine.running()), 11, 15)
@@ -5362,7 +5496,29 @@ end
 --   part 3 (auto melee): every model in Enemies with root and HP > 0 within 60 studs; RegisterAttack() once, then per mob
 --     RegisterHit(root, { {mob, root} }, nil, nil, <UserId digits 2-4> .. random 10000-99999) and
 --     CombatUtil:ApplyDamageHighlight(mob, character, CombatUtil:GetWeaponName(tool), root, nil) (a client effect).
-X.god = { p1 = 0, p3 = 0, cu = nil, cuT = -1e9 }
+X.god = { p1 = 0, p3 = 0, cu = nil, cuT = -1e9, rate = nil, nextT = 0, hurtT = 0, seenT = 0, upT = 0, holdUntil = 0, cuts = 0 }
+-- 9.2b: God mode is paced. All three loops share one beat of "God mode hits per second" (the slider is the most it
+-- uses). A server that stops counting hits when they come too fast is noticed (mobs in range, no damage for 0.8 s):
+-- the beat is halved (never below 4 a second) and held for 10 s; while hits land it rises 20 % every 2 s back to the slider.
+function X.godGate(now, lost, hasTargets)
+    local G = X.god
+    local cap = math.max(4, State.godRate)
+    G.rate = math.min(G.rate or math.min(10, cap), cap)
+    if lost > 0 then G.hurtT = now end
+    if not hasTargets then G.seenT = now return false end
+    if now - G.seenT > 1.5 then G.hurtT = math.max(G.hurtT, now) end -- targets just came: give the hits time to land
+    G.seenT = now
+    if now - G.hurtT > 0.8 then
+        if now - (G.cutT or -1e9) > 1 then
+            G.rate, G.cutT, G.holdUntil, G.hurtT, G.cuts = math.max(4, G.rate * 0.5), now, now + 10, now, G.cuts + 1
+        end
+    elseif now > G.holdUntil and now - G.upT > 2 and now - G.hurtT < 0.5 then
+        G.rate, G.upT = math.min(cap, G.rate * 1.2), now
+    end
+    if now < G.nextT then return false end
+    G.nextT = math.max(G.nextT + 1 / G.rate, now - 0.05)
+    return true
+end
 function X.godPart1(char, tool)
     local a, h = X.netRemotes()
     if not h or tool.ToolTip == "Gun" then return end
@@ -5459,10 +5615,11 @@ function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
     return string.format("Hit storm: %s | %d mobs, %d parts per hit | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, S.mobs, S.parts, State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+        S.state, S.mobs, S.parts, State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
-        .. (State.hitSpeed == "God mode" and string.format(" | God mode: vihieufarm part 1 x%d, part 3 x%d", X.god.p1, X.god.p3) or "")
+        .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",
+            X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) or "")
 end
 
 -- ============================================================================
@@ -9726,6 +9883,8 @@ farmTab.Section("Settings")
 farmTab.Toggle("Dodge when I lose HP", State.autoDodge, function(v) State.autoDodge = v end, "Goes higher and keeps hitting; leaves only when HP is really low")
 farmTab.Slider("Height above mob", 2, 45, State.height, function(v) State.height = v end, 1, " st")
 farmTab.Slider("Travel speed (uncalibrated)", 50, 375, State.speed, function(v) State.speed = v end, 5, " st/s")
+farmTab.Toggle("Teleport and reset (islands)", false, function(v) State.tpReset = v end,
+    "Trips longer than " .. Config.TpReset.MinDistance .. " studs: dies over the target and respawns there. Only over islands")
 farmTab.Slider("Attack interval (uncalibrated)", 0.01, 1, State.attackInterval, function(v) State.attackInterval = v end, 0.01, " s")
 farmTab.Toggle("Auto equip weapon", true, function(v) State.autoEquip = v end)
 farmTab.Toggle("Auto Haki", false, function(v)
@@ -9810,6 +9969,7 @@ end, "Needs network ownership of mobs")
     farmTab.Section("Hit storm")
     farmTab.Toggle("Hit storm", State.storm == true, function(v) X.setStorm(v) end, "Every frame: one hit on every body part of every mob in range (vihieufarm style, no measuring)")
     farmTab.Slider("Storm calls per frame", 1, 6, State.stormCalls, function(v) State.stormCalls = v end, 1, "x")
+    farmTab.Slider("God mode hits per second", 4, 60, State.godRate, function(v) State.godRate = v end, 1, "/s")
     farmTab.Toggle("God mode: also hit players", false, function(v) State.godPlayers = v end, "vihieufarm's first loop also hits workspace.Characters (other players); off = mobs only")
     farmTab.Toggle("Storm: auto calls", true, function(v) State.stormAuto = v end, "Climbs to the slider's number only while damage keeps going up; off = always the slider's number")
     farmTab.Slider("Storm range", 10, 120, State.stormRange, function(v) State.stormRange = v end, 5, " st")
@@ -11096,6 +11256,10 @@ seaTab.Button("Log Workspace objects named sea/boat", function()
     notify("Sea", n .. " object(s), details in Console.")
 end)
 ;(function()
+    seaTab.Section("Boat fly")
+    seaTab.Toggle("Boat fly", false, function(v) X.setBoatFly(v) end, "While you sit on a boat: it flies where the camera looks (W/S forward/back, A/D sideways, Space up, Shift down; phones use the joystick)")
+    seaTab.Slider("Boat fly speed (uncalibrated)", 20, 375, State.boatFlySpeed, function(v) State.boatFlySpeed = v end, 5, " st/s")
+    UI.boatFlyLbl = seaTab.Label("Boat fly: off")
     seaTab.Section("Boat tools")
     seaTab.Toggle("Boat noclip", false, function(v) State.boatNoclip = v end, "Always on while seated, not only when driving")
     seaTab.Toggle("Noclip during auto drive", true, function(v) State.driveNoclip = v end, "Holds boat height so it cannot sink")
@@ -13460,6 +13624,23 @@ end)()
     local tab = win.Tab("One Click")
     local OC = { on = false, startLevel = nil, startT = 0 }
     X.oc = OC
+    -- the quest whose mobs One Click farms instead of your own (Config.OneClickBoost), or nil
+    function X.ocBoostLevel(level)
+        local B = Config.OneClickBoost
+        if not (OC.on and State.ocBoost and level) then return nil end
+        if level >= B.FromLevel and level < B.UntilLevel then return B.MobLevel end
+        return nil
+    end
+    function X.ocBoostQuest(level)
+        local lv = X.ocBoostLevel(level)
+        if not lv then return nil end
+        local q = QuestDB.pick(lv)
+        if q and q.mob and q ~= OC.boostTold then
+            OC.boostTold = q
+            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d.", level, q.mob, lv, Config.OneClickBoost.UntilLevel), "ok")
+        end
+        return q
+    end
     local function setReg(key, v)
         local e = X.regFind(key)
         if e then pcall(e.obj.Set, v) return true end
@@ -13468,6 +13649,8 @@ end)()
     end
     tab.Section("Level farm")
     tab.BigButton("Auto farm to max", "Quests • right sea • no hit cooldown", function() OC.tapMax() end, "trend")
+    tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v) State.ocBoost = v end,
+        "Until level " .. Config.OneClickBoost.UntilLevel .. ", without their quest; then quests for your level as usual")
     local status = tab.Label("Auto farm to max: OFF")
     local stats = tab.Label("Level: ? | Points: ?")
     -- the real state of the farm decides, never a remembered flag: other features can stop the farm too
@@ -13554,7 +13737,7 @@ end)()
         notify("One Click", "Auto farm to max stopped.", "ok")
     end
     OC.deaths = 0
-    maid:Give(LocalPlayer.CharacterAdded:Connect(function() if OC.on then OC.deaths = OC.deaths + 1 end end))
+    maid:Give(LocalPlayer.CharacterAdded:Connect(function() if OC.on and not X.tpr.recent() then OC.deaths = OC.deaths + 1 end end))
     OC.autoSea = true
     function OC.tapMax()
         if OC.on and (farming() or OC.moving) then stopMax() else startMax() end
@@ -14400,6 +14583,7 @@ function X.uiTick()
     if X.seen(UI.fastLbl) then UI.fastLbl.Set(X.fastStatus()) end
     if X.seen(UI.stormLbl) then UI.stormLbl.Set(X.stormStatus()) end
     if X.seen(UI.freezeLbl) then UI.freezeLbl.Set(X.freezeStatus()) end
+    if X.seen(UI.boatFlyLbl) then UI.boatFlyLbl.Set(X.boatFlyStatus()) end
     if X.seen(UI.farmTargetLbl) then
         local ft = Farm.target
         if ft and enemyOk(ft) then
@@ -14569,6 +14753,7 @@ local function unload()
     X.finderTick()
     X.setStorm(false)
     X.setFreezeMobs(false)
+    X.setBoatFly(false)
     X.cleanup()
     clearSeaESP()
     clearMobESP()

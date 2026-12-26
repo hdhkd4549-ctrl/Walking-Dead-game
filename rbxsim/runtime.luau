@@ -1048,7 +1048,7 @@ classGetters.BasePart = {
 }
 classGetters.Humanoid = {
     RootPart = function(inst, d) local p = d.Parent return p and methods.FindFirstChild(p, "HumanoidRootPart") end,
-    SeatPart = function() return nil end,
+    SeatPart = function(inst, d) local sp = d.seatPart if sp and D(sp).Parent then return sp end return nil end,
 }
 classGetters.Model = {
     PrimaryPart = function(inst, d) return d._props.PrimaryPart or primary(inst) end,
@@ -1278,7 +1278,8 @@ function methods.GetTextBoundsAsync(_, p) return V2(100, 14) end
 function methods.GetGuiInset() return V2(0, 36), V2(0, 0) end
 function methods.GetMouseLocation() return V2(640, 360) end
 function methods.GetMouseDelta() return V2(0, 0) end
-function methods.IsKeyDown() return false end
+SIM.keys = {}
+function methods.IsKeyDown(_, k) return SIM.keys[k] == true end
 function methods.IsMouseButtonPressed() return false end
 function methods.GetFocusedTextBox() return nil end
 function methods.GetLastInputType() return Enum.UserInputType.MouseMovement end
