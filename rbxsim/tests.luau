@@ -329,6 +329,15 @@ if SIM.travelTests then SIM.travelTests(H, reg, set, check, arena, threadErrors)
 
 if SIM.featureTests then SIM.featureTests(H, reg, set, check, arena, threadErrors) end
 
+-- 9.2h: area test files rbxsim/t_<area>.luau add { name = ..., fn = function(H, reg, set, check, arena, threadErrors) } here
+for _, t in ipairs(SIM.extraTests or {}) do
+    SIM.realPrint("\n== " .. tostring(t.name))
+    local m0 = #SIM.errors + 1
+    local ok, err = pcall(t.fn, H, reg, set, check, arena, threadErrors)
+    check(tostring(t.name) .. ": test file ran to its end", ok, ok and nil or tostring(err))
+    check(tostring(t.name) .. ": no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
+end
+
 -- God mode = hit storm
 section("god mode")
 arena(3, 1e6)

@@ -25,7 +25,8 @@ parts = []
 for name in ("runtime.luau", "world.luau"):
     parts.append("do\n" + open(os.path.join(here, name), encoding="utf-8").read() + "\nend\n")
 parts.append("SIM.HUB = function(...)\n" + hub + "\nend\n")
-for name in ("christmas.luau", "travel.luau", "features.luau", "tests.luau"):
+extra = sorted(n for n in os.listdir(here) if n.startswith("t_") and n.endswith(".luau"))
+for name in ["christmas.luau", "travel.luau", "features.luau"] + extra + ["tests.luau"]:
     path = os.path.join(here, name)
     if os.path.exists(path):
         parts.append("do\n" + open(path, encoding="utf-8").read() + "\nend\n")

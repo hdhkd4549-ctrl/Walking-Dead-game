@@ -1552,3 +1552,18 @@ function SIM.run(seconds)
     local n = math.floor(seconds / SIM.dt + 0.5)
     for _ = 1, n do SIM.step() end
 end
+
+-- 9.2h: internals for the area test files (rbxsim/t_<area>.luau)
+SIM.methods, SIM.classGetters = methods, classGetters
+
+-- [sim runtime: teleport]
+
+-- [sim runtime: sea]
+
+-- [sim runtime: hitting and farm]
+
+-- [sim runtime: christmas]
+
+-- [sim runtime: self test]
+
+-- [sim runtime: compatibility]

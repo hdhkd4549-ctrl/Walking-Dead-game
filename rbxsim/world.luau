@@ -638,3 +638,15 @@ SIM.commF = function(cmd, ...)
     if prevCommF then return prevCommF(cmd, ...) end
     return nil
 end
+
+-- [sim world: teleport]
+
+-- [sim world: sea]
+
+-- [sim world: hitting and farm]
+
+-- [sim world: christmas]
+
+-- [sim world: self test]
+
+-- [sim world: compatibility]

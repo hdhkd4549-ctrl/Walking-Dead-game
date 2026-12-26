@@ -661,6 +661,19 @@ local State = {
     srvMin = 1, srvMax = 20,
     autoHopMin = 0, autoRejoinMin = 0, autoMacroMin = 0, autoEquipSec = 0, autoResetMin = 0, autoStopMin = 0,
 }
+-- 9.2h: new settings go below the marker of their area, one field per line (several agents edit this file at once)
+-- [defaults: teleport]
+
+-- [defaults: sea]
+
+-- [defaults: hitting and farm]
+
+-- [defaults: christmas]
+
+-- [defaults: self test]
+
+-- [defaults: compatibility]
+
 
 local Loops = {}
 local function startLoop(name, interval, fn)
@@ -15510,6 +15523,18 @@ function X.uiTick()
     if X.seen(UI.boatFlyLbl) then UI.boatFlyLbl.Set(X.boatFlyStatus()) end
     if X.seen(UI.seaLbl) then UI.seaLbl.Set(X.seaStatus()) end
     if X.seen(UI.tprLbl) then UI.tprLbl.Set("Teleport and reset: " .. tostring(X.tpr.last or "not used yet") .. (X.tpr.good and (" | works: " .. X.tpr.good) or "")) end
+    -- [labels: teleport]
+
+    -- [labels: sea]
+
+    -- [labels: hitting and farm]
+
+    -- [labels: christmas]
+
+    -- [labels: self test]
+
+    -- [labels: compatibility]
+
     if X.seen(UI.farmTargetLbl) then
         local ft = Farm.target
         if ft and enemyOk(ft) then
