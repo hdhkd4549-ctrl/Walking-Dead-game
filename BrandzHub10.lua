@@ -440,8 +440,18 @@ local Config = {
         WeaponAttr = "WeaponType", WeaponTypes = { Melee = true, Sword = true, ["Blox Fruit"] = true, DevilFruit = true },
         -- vihieufarm puts every BasePart of every mob in range into one RegisterHit. Caps here only bound the table size.
         StormMaxParts = 20, StormMaxMobs = 40,
+        -- 9.2h, my choice (not measured): {model, part} pairs in one storm call. Every mob in range keeps one part (its
+        -- Head, else its root, as vihieufarm's auto melee sends one part per mob); more parts only while the call stays
+        -- under this. 9.2g sent up to 40 x 20 = 800 pairs per call, several calls a frame, when One Click pulled every
+        -- kind of mob together: crowds then got the biggest calls of all.
+        StormPairsPerCall = 60,
         -- vihieufarm calls Net:RemoteEvent("RegisterHit", true) before hitting; the hub calls it only while RegisterHit is missing
         EnsureFn = "RemoteEvent", EnsureName = "RegisterHit",
+    },
+    -- 9.2h: farm points over the sea (user: "auto farm level just drags you in water, which you die")
+    FarmWater = {
+        Plane = "WaterBase-Plane", -- workspace.Map child that is the sea (recalled, unverified; the sea code reads the same part)
+        Above = 8,                 -- my choice: studs your root stays over the water where no land or deck is under the point
     },
     MaxNormalLevel = 2800,
     -- One Click early boost, asked by the user (Dec 2026): from level 10, farm the mobs of the level 150 quest (without
@@ -1329,6 +1339,7 @@ end
 -- Giver positions: Config.Quests.giver > learned from your own quest accepts (file) > unknown.
 -- ============================================================================
 local QuestDB = { entries = {}, givers = {}, source = "none", avail = {}, missing = {} }
+X.questDB = QuestDB -- for the self-test and rbxsim
 
 local function mobAvailable(mob, count)
     -- looked everywhere this server knows and never saw one: another sea's quest (seen: Sweet Thief taken in Sea 2)
@@ -1529,6 +1540,62 @@ function Farm.placesFor(mobName)
     end
     return out, true
 end
+-- 9.2h: no farm point in the sea. A point near or under the water level is checked from above: land or a deck under
+-- it keeps it (also under a mob on purpose, "Below"); sea or nothing under it puts it Config.FarmWater.Above studs over
+-- the water. Sea = the water plane, a hit with Material Water, or no hit at all.
+Farm.wet = { t = -1e9, top = false, cells = {}, fixes = 0 }
+function Farm.waterTop()
+    local W = Farm.wet
+    if os.clock() - W.t < 10 then return W.top or nil end
+    W.t = os.clock()
+    local map = Res.Map()
+    local wb = map and map:FindFirstChild(Config.FarmWater.Plane)
+    W.top = (wb and wb:IsA("BasePart")) and (wb.Position.Y + wb.Size.Y * 0.5) or false
+    return W.top or nil
+end
+-- the first surface under pos from high above: its height and whether it is water; nil when nothing is under it
+function Farm.surfaceAt(pos)
+    local W, now = Farm.wet, os.clock()
+    local key = math.floor(pos.X / 8) .. ":" .. math.floor(pos.Z / 8)
+    local c = W.cells[key]
+    if c and now - c.t < 3 then return c.y, c.water end
+    if now - (W.sweepT or 0) > 30 then W.cells, W.sweepT = {}, now end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = {}
+    for _, inst in ipairs({ LocalPlayer.Character or false, Res.Enemies() or false, Workspace:FindFirstChild("Characters") or false,
+        Res.NPCs() or false, Workspace:FindFirstChild("Boats") or false, Workspace:FindFirstChild("_WorldOrigin") or false }) do
+        if inst then ignore[#ignore + 1] = inst end
+    end
+    params.FilterDescendantsInstances = ignore
+    pcall(function() params.RespectCanCollide = true end) -- big invisible zones are no ground
+    local top = Farm.waterTop() or 0
+    local fromY = math.max(pos.Y, top) + 80
+    local ok, hit = pcall(function() return Workspace:Raycast(Vector3.new(pos.X, fromY, pos.Z), Vector3.new(0, top - fromY - 400, 0), params) end)
+    local y, water
+    if ok and hit then
+        y = hit.Position.Y
+        water = hit.Material == Enum.Material.Water or (hit.Instance ~= nil and hit.Instance.Name == Config.FarmWater.Plane)
+    end
+    W.cells[key] = { t = now, y = y, water = water }
+    return y, water
+end
+function Farm.dry(cf)
+    if typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then return cf end
+    local p, top, above = cf.Position, Farm.waterTop(), Config.FarmWater.Above
+    if top and p.Y >= top + above then return cf end -- well over any water: nothing to check
+    local y, water = Farm.surfaceAt(p)
+    if y and not water then return cf end
+    local level = (water and y) or top or 0
+    if p.Y >= level + above then return cf end
+    local W = Farm.wet
+    W.fixes = W.fixes + 1
+    if W.fixes == 1 or W.fixes % 200 == 0 then
+        Log.add("info", string.format("farm: a point at %.0f, %.0f, %.0f was in the sea (%s under it); kept %d studs over the water (%d times)",
+            p.X, p.Y, p.Z, water and "water" or "nothing", above, W.fixes))
+    end
+    return cf + Vector3.new(0, level + above - p.Y, 0)
+end
 -- no mob alive in view: go round the known places, nearest unvisited first
 function Farm.patrol(mobName)
     local hrp, now = getHRP(), os.clock()
@@ -1552,7 +1619,7 @@ function Farm.patrol(mobName)
             notify("Auto farm", Farm.status .. ".", "err")
         end
         if not State.goal then
-            local stay = hrp.CFrame
+            local stay = Farm.dry(hrp.CFrame) -- standing still in the sea is no wait
             setGoal("spawnwait", function() return stay end, State.speed, false)
         end
         return
@@ -1573,7 +1640,7 @@ function Farm.patrol(mobName)
     pt.pos, pt.arrived = best, nil
     Farm.status = exploring and ("Searching the islands for " .. (mobName or "enemies"))
         or ("No " .. (mobName or "enemy") .. " alive here, checking the next spawn")
-    setGoal("spawn", function() return CFrame.new(best + Vector3.new(0, State.height + 5, 0)) end, State.speed, false)
+    setGoal("spawn", function() return Farm.dry(CFrame.new(best + Vector3.new(0, State.height + 5, 0))) end, State.speed, false)
 end
 
 local function hoverCF(mobHRP)
@@ -1692,6 +1759,26 @@ function QuestDB.findWindow(mob)
     end
     return nil
 end
+-- 9.2h: what the quest UI looks like on this build, for the log: every PlayerGui object (not the hub's) whose name
+-- holds "quest", at most 8. PlayerGui.Main.Quest is the recalled path; the user's Delta log (9.2g, Sea 2) did not have it.
+function QuestDB.probeGui()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local out, n = {}, 0
+    for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+        n = n + 1
+        if n > 20000 or #out >= 8 then break end
+        if string.find(string.lower(d.Name), "quest", 1, true) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
+            local shown = d:IsA("GuiObject") and (d.Visible and " shown" or " hidden") or (d:IsA("ScreenGui") and (d.Enabled and " on" or " off") or "")
+            out[#out + 1] = d:GetFullName() .. " (" .. d.ClassName .. shown .. ")"
+        end
+    end
+    return out
+end
+function QuestDB.windowNote()
+    if Res.QuestActive() ~= nil then return "PlayerGui.Main.Quest" end
+    if QuestDB.win and QuestDB.win.title.Parent then return "found by its text: " .. QuestDB.win.title:GetFullName() end
+    return nil
+end
 -- true / false = a quest is open / not open, nil = there is no window that could tell
 function QuestDB.open()
     local w = QuestDB.win
@@ -1784,9 +1871,12 @@ function QuestDB.take(q, run)
     end
     local function flyTo(pos, near)
         local hrp = getHRP()
-        if not hrp then return false end
-        local at = pos + Vector3.new(0, 2, 3)
+        -- 9.2h: a farm switched off during the last wait must not start a new flight (the tester's "keeps going when you
+        -- turn it off": the camp flight below had no check, and its goal outlived the worker)
+        if not hrp or not alive() then return false end
+        local at = Farm.dry(CFrame.new(pos + Vector3.new(0, 2, 3))).Position -- a giver spot in the sea is asked from over the water
         setGoal("quest" .. q.quest, function() return CFrame.new(at) end, State.speed, false)
+        run.goal = State.goal
         return waitFor((hrp.Position - at).Magnitude / math.max(State.speed, 50) * 1.5 + 6, function()
             local r = getHRP()
             return r and (r.Position - at).Magnitude < near
@@ -1909,6 +1999,8 @@ function QuestDB.keep(q)
     Farm.target = nil
     task.spawn(function()
         local ok, got = pcall(QuestDB.take, q, run)
+        -- the worker's own flight ends with it, also when the farm was switched off meanwhile (Farm.qRun cleared)
+        if run.goal and State.goal == run.goal then State.goal = nil end
         if Farm.qRun ~= run then return end
         Farm.qRun = nil
         clearGoal("quest")
@@ -1968,8 +2060,8 @@ local function farmTick()
         local hpPct = hum.Health / math.max(hum.MaxHealth, 1) * 100
         if hpPct < State.safeHP and not Farm.retreating then
             Farm.retreating = true
-            local up = hrp.Position + Vector3.new(0, 200, 0)
-            setGoal("retreat", function() return CFrame.new(up) end, State.speed, false)
+            local up = Farm.dry(CFrame.new(hrp.Position + Vector3.new(0, 200, 0)))
+            setGoal("retreat", function() return up end, State.speed, false)
             notifyOnce("retreat", "Auto farm", "HP low, retreating until it recovers.", "warn")
         end
         if Farm.retreating then
@@ -2064,7 +2156,7 @@ local function farmTick()
                     setGoal("raidisland", function()
                         local p = X.raidTarget()
                         if not p then return nil end
-                        return CFrame.new(p + Vector3.new(0, State.height + 20, 0))
+                        return Farm.dry(CFrame.new(p + Vector3.new(0, State.height + 20, 0)))
                     end, State.speed, false)
                 end
                 return
@@ -2081,7 +2173,8 @@ local function farmTick()
         setGoal(key, function()
             local cur = Farm.target
             if not enemyOk(cur) then return nil end
-            return hoverCF(cur.HumanoidRootPart)
+            -- a mob in or at the water (knocked into the sea, on a low deck) with a low stand, or "Below": not into the sea
+            return Farm.dry(hoverCF(cur.HumanoidRootPart))
         end, State.speed, false)
     end
 
@@ -5691,7 +5784,9 @@ function X.replayFire(list)
 end
 function X.netRemotes()
     local f = X.fast
-    if f.netT and os.clock() - f.netT < 10 then return f.netA, f.netH end
+    -- 9.2h: missing or removed remotes are looked for again after 2 s (they were kept for 10 s)
+    local age = f.netT and os.clock() - f.netT
+    if age and (age < 2 or (f.netA and f.netA.Parent and f.netH and f.netH.Parent and age < 10)) then return f.netA, f.netH end
     f.netT = os.clock()
     local mods = ReplicatedStorage:FindFirstChild("Modules")
     local net = mods and mods:FindFirstChild("Net")
@@ -5714,7 +5809,11 @@ end
 X.key = { busy = 0, sent = 0, dropped = 0, bad = 0, asked = 0, same = 0, seedT = -1e9 }
 function X.keyRemotes()
     local K, cfg = X.key, Config.HitKey
-    if K.t and os.clock() - K.t < 10 then return K.remote, K.seedRF end
+    -- 9.2h: a remote that was removed (or none found yet) is looked for again after 2 s, not after 10 s of lost hits
+    local age = K.t and os.clock() - K.t
+    local whole = K.remote and K.remote.Parent and K.seedRF and K.seedRF.Parent
+    if age and (age < 2 or (whole and age < 10)) then return K.remote, K.seedRF end
+    local before = K.remote
     K.t, K.remote, K.id, K.seedRF = os.clock(), nil, nil, nil
     for _, name in ipairs(cfg.Folders) do
         local folder = ReplicatedStorage:FindFirstChild(name)
@@ -5732,12 +5831,32 @@ function X.keyRemotes()
     if K.remote and K.seedRF and not K.told then
         K.told = true
         Log.add("ok", "keyed hit call found: " .. K.remote:GetFullName() .. " (Id " .. tostring(K.id) .. "), seed " .. K.seedRF:GetFullName())
+    elseif K.told and K.remote and before and K.remote ~= before and (K.swaps or 0) < 5 then
+        K.swaps = (K.swaps or 0) + 1
+        Log.add("info", "keyed hit call replaced by the game: now " .. K.remote:GetFullName() .. " (Id " .. tostring(K.id) .. ")")
     end
     return K.remote, K.seedRF
+end
+-- The seed answer: a number, or (seen on the live game, user's logs Dec 2026: "1301798", "-2621682") a string of
+-- digits with an optional minus sign. vihieufarm multiplies the answer by 2 and lets Luau turn the string into a number,
+-- so the same string is read as that number here. Returns the integer, or nil.
+function X.seedValue(s)
+    if type(s) == "string" then
+        local t = string.match(s, "^%s*([%+%-]?%d+)%s*$")
+        s = t and tonumber(t) or nil
+    end
+    if isFiniteNum(s) and s == math.floor(s) and math.abs(s) < 2 ^ 52 then return s end
+    return nil
 end
 function X.keyTwin(head, pairsOut)
     local K, cfg = X.key, Config.HitKey
     if not (K.remote and K.remote.Parent and K.seedRF and K.seedRF.Parent and K.id) then return end
+    -- the Id is read at send time: the game may change it on the same remote
+    local fresh = K.remote:GetAttribute(cfg.Attribute)
+    if isFiniteNum(fresh) and fresh == math.floor(fresh) and fresh ~= K.id then
+        Log.add("info", "keyed hit: Id changed on " .. K.remote.Name .. ": " .. tostring(K.id) .. " -> " .. tostring(fresh))
+        K.id = fresh
+    end
     local remote, id = K.remote, K.id
     local function send(seed)
         if not (head.Parent and remote.Parent) then return end
@@ -5757,11 +5876,16 @@ function X.keyTwin(head, pairsOut)
     if K.busy >= 3 then K.dropped = K.dropped + 1 return end
     K.busy = K.busy + 1
     task.spawn(function()
-        local ok, s = pcall(function() return K.seedRF:InvokeServer() end)
+        local ok, raw = pcall(function() return K.seedRF:InvokeServer() end)
         K.busy = math.max(0, K.busy - 1)
-        -- seen on the live game (user's log, Dec 2026): the seed comes back as a string of digits
-        if ok and type(s) == "string" and string.match(s, "^%-?%d+$") then s = tonumber(s) end
-        if not ok or not isFiniteNum(s) or s ~= math.floor(s) then
+        local s = ok and X.seedValue(raw) or nil
+        if not K.seedTold and s then
+            -- what the server answered, once: a string of digits is normal on the live game, not a fault
+            K.seedTold = true
+            Log.add("info", string.format("keyed hit: the seed call answers %s %s (read as %d)", type(raw), tostring(raw), s))
+        end
+        if not s then
+            s = raw
             K.bad = K.bad + 1
             if K.bad == 3 then Log.add("warn", "keyed hit: the seed call answers " .. (ok and (type(s) .. " " .. tostring(s)) or ("an error: " .. tostring(s)))) end
             return
@@ -6444,6 +6568,14 @@ end
 function X.enableFast(on)
     State.fastAttack = on
     if on and Cap.hook then installRemoteHook() end
+    if on and not Cap.hook and not X.noHookTold then
+        -- 9.2h (tester on Solara): say once what the missing hook turns off; no way of hitting needs it
+        X.noHookTold = true
+        local text = "No hookmetamethod in this executor: copying the game's own hit call and the remote logger are off. "
+            .. "Hit storm, God mode, No hit cooldown and fast attack's net, keyed and click ways work without it."
+        Log.add("info", text)
+        notifyOnce("nohook", "Fast attack", text, "warn")
+    end
     updateHookEnabled()
 end
 function X.fastStatus()
@@ -6453,8 +6585,11 @@ function X.fastStatus()
     for n in pairs(X.cd.found) do cds[#cds + 1] = n end
     return string.format("Hits: %s | %s | way: %s, distance %d, speed: %s | copied hit: %s | net %s, controller %s | cooldowns cleared: %s",
         ago < 3 and "LANDING" or (ago < 1e6 and string.format("last %.0fs ago", ago) or "none yet"), f.phase == "use" and "ready" or "testing",
-        f.method, (X.standoff()), X.speedNames[f.speed],
-        f.hit and f.hit.remote.Name or (Cap.hook and "not yet" or "not possible in this executor"), f.netH and "found" or "no", f.ctrl and "found" or "no",
+        f.method, (X.standoff()), X.speedNames[f.speed] .. ((f.dropFrom and f.speed < f.dropFrom) and string.format(
+            " (slowed after a second without damage; %s again after %d s of hits)", X.speedNames[f.dropFrom], math.max(0, math.ceil((f.dropT or 0) + (f.dropHold or 0) - os.clock()))) or ""),
+        f.hit and f.hit.remote.Name or (Cap.hook and "not yet" or "not possible in this executor"), f.netH and "found" or "no",
+        -- "controller" is the old PlayerScripts.CombatFramework (recalled); the net, keyed and storm hits never use it
+        f.ctrl and "found" or "no (old CombatFramework, not needed)",
         #cds > 0 and table.concat(cds, ", ") or "none found") .. X.keyStatus() .. X.capStatus()
 end
 function X.capStatus()
@@ -6718,22 +6853,26 @@ end
 -- pairs = { {model, part}, ... } for RegisterHit; recs = { {model=, part=}, ... } for the hub's own senders
 function X.stormTargets(hrp, range)
     local cfg, f, now, me = Config.HitKey, X.fast, os.clock(), hrp.Position
-    local pairsOut, recs, seen, mobs = {}, {}, {}, 0
+    local pairsOut, recs, seen, mobs, extra = {}, {}, {}, 0, {}
     local function add(m)
         if seen[m] or mobs >= cfg.StormMaxMobs or not enemyOk(m) then return end
         seen[m] = true
         local root = m.HumanoidRootPart
         if (root.Position - me).Magnitude > range then return end
         mobs = mobs + 1
-        recs[#recs + 1] = { model = m, part = m:FindFirstChild("Head") or root }
-        local n = 0
+        local main = m:FindFirstChild("Head")
+        if not (main and main:IsA("BasePart")) then main = root end
+        recs[#recs + 1] = { model = m, part = main }
+        pairsOut[#pairsOut + 1] = { m, main }
+        local more, n = {}, 1
         for _, p in ipairs(m:GetChildren()) do
-            if p:IsA("BasePart") then
+            if n >= cfg.StormMaxParts then break end
+            if p ~= main and p:IsA("BasePart") then
                 n = n + 1
-                pairsOut[#pairsOut + 1] = { m, p }
-                if n >= cfg.StormMaxParts then break end
+                more[#more + 1] = { m, p }
             end
         end
+        extra[#extra + 1] = more
         local hum = m:FindFirstChildOfClass("Humanoid")
         if hum and f.seenHP[m] == nil then f.seenHP[m] = hum.Health end
         f.sentT[m] = now
@@ -6742,6 +6881,20 @@ function X.stormTargets(hrp, range)
     local folder = Res.Enemies()
     for _, m in ipairs(folder and folder:GetChildren() or {}) do add(m) end
     for m in pairs(X.spawned) do add(m) end
+    -- the other parts, one per mob in turn, while the call stays under Config.HitKey.StormPairsPerCall
+    local budget, k, any = cfg.StormPairsPerCall or math.huge, 1, true
+    while any and #pairsOut < budget do
+        any = false
+        for _, more in ipairs(extra) do
+            local pr = more[k]
+            if pr then
+                any = true
+                if #pairsOut >= budget then break end
+                pairsOut[#pairsOut + 1] = pr
+            end
+        end
+        k = k + 1
+    end
     return pairsOut, recs, mobs
 end
 function X.stormEnsure(now)
@@ -6965,6 +7118,106 @@ function X.stormStatus()
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
         .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",
             X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) or "")
+end
+
+-- 9.2h self-test of hitting and farm. report(kind, text), kind = "pass" | "fail" | "warn" | "info". Without opts.live
+-- nothing moves and no hit call is sent (the seed call is asked once: it changes nothing). With opts.live: a 3 s hit storm
+-- on the nearest enemy within 60 studs, with its HP before and after.
+X.selfTest = X.selfTest or {}
+X.selfTest["hitting"] = function(report, opts)
+    opts = opts or {}
+    local cfg, K = Config.HitKey, X.key
+    local mods = ReplicatedStorage:FindFirstChild("Modules")
+    local netMod = mods and mods:FindFirstChild("Net")
+    report(netMod and "pass" or "fail", "Modules.Net: " .. (netMod and (netMod:GetFullName() .. " (" .. netMod.ClassName .. ")") or "not found"))
+    X.fast.netT = nil
+    local a, h = X.netRemotes()
+    report(a and "pass" or "fail", "RE/RegisterAttack: " .. (a and a:GetFullName() or "not found"))
+    report(h and "pass" or "fail", "RE/RegisterHit: " .. (h and h:GetFullName() or "not found"))
+    K.t = nil
+    local kr, ks = X.keyRemotes()
+    if kr then
+        report("pass", string.format("keyed hit call: %s (%s %s)", kr:GetFullName(), cfg.Attribute, tostring(K.id)))
+    else
+        report("warn", "keyed hit call: no RemoteEvent with attribute " .. cfg.Attribute .. " in ReplicatedStorage " .. table.concat(cfg.Folders, ", ") .. " (storm and net hits still work)")
+    end
+    if ks then
+        local done, ok, raw
+        local t0 = os.clock()
+        task.spawn(function()
+            ok, raw = pcall(function() return ks:InvokeServer() end)
+            done = true
+        end)
+        while not done and os.clock() - t0 < 5 do task.wait(0.05) end
+        if not done then
+            report("fail", "seed " .. ks:GetFullName() .. ": no answer within 5 s")
+        else
+            local v = ok and X.seedValue(raw) or nil
+            report(v and "pass" or "fail", string.format("seed %s answers %s %s in %.0f ms: %s", ks:GetFullName(), ok and type(raw) or "error", tostring(raw),
+                (os.clock() - t0) * 1000, v and ("read as " .. string.format("%d", v)) or "not a whole number, keyed hits stay off"))
+        end
+    else
+        report("warn", "seed: Modules.Net." .. cfg.SeedRemote .. " not found (keyed hits off)")
+    end
+    report("info", type(bit32) == "table" and "bit32: yes" or "bit32: missing (keyed hits off)")
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        local okW = X.stormWeaponOk(tool)
+        report(okW and "pass" or "warn", string.format("held weapon: %s | %s = %s | ToolTip %q | hit storm takes it: %s", tool.Name, cfg.WeaponAttr,
+            tostring(tool:GetAttribute(cfg.WeaponAttr)), tool.ToolTip, okW and "yes" or "no"))
+    else
+        report("warn", "held weapon: none (hit storm and fast attack need a melee, sword or fruit in hand)")
+    end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local tips = {}
+    for _, t in ipairs(bp and bp:GetChildren() or {}) do
+        if t:IsA("Tool") and #tips < 12 then tips[#tips + 1] = string.format("%s [%s / %s]", t.Name, tostring(t:GetAttribute(cfg.WeaponAttr)), t.ToolTip) end
+    end
+    report("info", "backpack weapons [" .. cfg.WeaponAttr .. " / ToolTip]: " .. (#tips > 0 and table.concat(tips, ", ") or "none"))
+    local where = QuestDB.windowNote()
+    if where then
+        report("pass", "quest window: " .. where .. " | text: " .. QuestDB.text())
+    else
+        local seen = QuestDB.probeGui()
+        report("info", "quest window: not at PlayerGui.Main.Quest; the farm finds it by its text once a quest is open (farming is not blocked). Named *quest* in PlayerGui: "
+            .. (#seen > 0 and table.concat(seen, "; ") or "none"))
+    end
+    local lv = Res.Level()
+    report(lv and "pass" or "fail", "level: " .. tostring(lv) .. ((lv and lv >= Config.MaxNormalLevel) and " (max normal level: One Click's \"When I reach level\" choice applies)" or ""))
+    report("info", Cap.hook and "hookmetamethod: yes (copied hit and remote logger can work)"
+        or "hookmetamethod: no (copied hit and remote logger are off; hit storm, God mode, net and keyed hits do not need it)")
+    report("info", string.format("storm range %d studs, hit speed %s, storm %s, fast attack %s", State.stormRange, tostring(State.hitSpeed),
+        State.storm and "on" or "off", State.fastAttack and "on" or "off"))
+    if not opts.live then
+        report("info", "live hit test skipped: it needs permission to send hit calls")
+        return
+    end
+    local hrp = getHRP()
+    if not (hrp and tool and X.stormWeaponOk(tool)) then
+        report("warn", "live: needs your character and a melee, sword or fruit in hand")
+        return
+    end
+    local best, bd
+    local folder = Res.Enemies()
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+        if enemyOk(m) then
+            local d = (m.HumanoidRootPart.Position - hrp.Position).Magnitude
+            if d <= 60 and (not bd or d < bd) then best, bd = m, d end
+        end
+    end
+    if not best then
+        report("warn", "live: no enemy within 60 studs; stand next to one and run it again")
+        return
+    end
+    local hum = best:FindFirstChildOfClass("Humanoid")
+    local hp0, sent0, k0, was = hum.Health, X.storm.sent, K.sent, State.storm
+    if not was then X.setStorm(true) end
+    task.wait(3)
+    if not was then X.setStorm(false) end
+    local hp1 = best.Parent and hum.Health or 0
+    report(hp1 < hp0 and "pass" or "fail", string.format("live: %s at %.0f studs, HP %.0f -> %.0f in 3 s, %d storm calls, %d keyed calls (storm: %s)",
+        best.Name, bd, hp0, hp1, X.storm.sent - sent0, K.sent - k0, X.storm.state))
 end
 
 -- ============================================================================
@@ -15490,7 +15743,9 @@ end)()
         -- "multi everything" (the user, 9.2g): every mob around is pulled in and hit, not only the quest mob
         setReg("Farm/Multi-target hits", 20)
         setReg("Farm/Bring every kind of mob", true)
-        if State.stormRange < 80 then setReg("Farm/Storm range", 80) end
+        -- vihieufarm hits mobs within 60 studs ("Magnitude <= 60"); further ones may be out of the server's reach, so the
+        -- pull (bring every kind) brings them in instead of a longer range (9.2g used 80)
+        if State.stormRange < 60 then setReg("Farm/Storm range", 60) end
         setReg("Farm/Dodge when I lose HP", true)
         if State.height < 20 then setReg("Farm/Height above mob", 25) end -- out of the mobs' reach
         setReg("Farm/Auto equip weapon", true)
@@ -15523,6 +15778,8 @@ end)()
     end
     local function stopMax()
         OC.on, OC.run, OC.moving = false, nil, false
+        -- 9.2h: a sea move asked before the stop must not start One Click again in the new server
+        if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
         setReg("Farm/Auto farm by level", false)
         setReg("Farm/Auto farm nearest (any mob)", false)
         setReg("Farm/Bring mobs", false)
@@ -15536,7 +15793,23 @@ end)()
     OC.deaths = 0
     maid:Give(LocalPlayer.CharacterAdded:Connect(function() if OC.on and not X.tpr.recent() then OC.deaths = OC.deaths + 1 end end))
     OC.autoSea = true
+    -- 9.2h: Panic ends One Click too. Its 15 s max-level check still saw OC.on and switched the gift opening back on after a
+    -- Panic (user's Solara log: "Panic: Every toggle switched off." then One Click again), and a sea move could resume it.
+    function X.oneClickPanic()
+        OC.on, OC.run, OC.moving, OC.maxGifts = false, nil, false, false
+        if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
+    end
     function OC.tapMax()
+        -- 9.2h: at max level One Click switched over to gifts; a tap then stops those instead of starting the farm again
+        -- (which went to max level and back to gifts 15 s later: the user needed Panic to stop it)
+        if OC.maxGifts then
+            OC.maxGifts = false
+            setReg("Christmas/Auto open gifts", false)
+            setReg("Farm/Freeze mobs", false)
+            status.Set("Auto farm to max: OFF (gift opening stopped)")
+            notify("One Click", "Gift opening stopped.", "ok")
+            return
+        end
         if OC.on and (farming() or OC.moving) then stopMax() else startMax() end
     end
     tab.Toggle("Go to the best sea for my level", true, function(v) OC.autoSea, OC.seaRefused = v, false end, "Sea 2 from level 700, Sea 3 from 1500")
@@ -15588,6 +15861,7 @@ end)()
         notify("One Click", string.format("Level %.0f: quests and mobs give no more levels. The last levels to 3000 come from the 40 First Sea Island Secrets (5 levels each): One Click > Open the First Sea Secrets tab.", level), "ok")
         if OC.atMax == "Open gifts instead" then
             stopMax()
+            OC.maxGifts = true
             setReg("Christmas/Auto open gifts", true)
             status.Set("Auto farm to max: max level reached, opening gifts instead")
         elseif OC.atMax == "Stop farming" then
@@ -15703,7 +15977,15 @@ end)()
     end)
 
     tab.Section("More one-click modes")
-    tab.BigButton("Open all gifts", "Breaks every gift • searches island by island", function()
+    tab.BigButton("Open all gifts", "Breaks every gift • tap again to stop", function()
+        local on = X.regFind("Christmas/Auto open gifts")
+        if on and on.obj.Get() then
+            setReg("Christmas/Auto open gifts", false)
+            setReg("Farm/Freeze mobs", false)
+            OC.maxGifts = false
+            notify("One Click", "Gift opening stopped (kill aura and hit storm stay on).", "ok")
+            return
+        end
         X.enableFast(true)
         setReg("Farm/Kill aura", true)
         setReg("Farm/Hit storm", true)
@@ -15711,7 +15993,14 @@ end)()
         setReg("Christmas/Auto open gifts", true)
         notify("One Click", "Opening gifts with hit storm + freeze on the enemies that come out. Open one by hand first if they do not break.", "ok")
     end, "gift")
-    tab.BigButton("Christmas Candy rush", "Chimney deliveries • stops at the Candy cap", function()
+    tab.BigButton("Christmas Candy rush", "Chimney deliveries • tap again to stop", function()
+        local on = X.regFind("Christmas/Auto chimney delivery")
+        if on and on.obj.Get() then
+            setReg("Christmas/Auto chimney delivery", false)
+            setReg("Farm/Freeze mobs", false)
+            notify("One Click", "Candy rush stopped (kill aura and hit storm stay on).", "ok")
+            return
+        end
         setReg("Christmas/Auto chimney delivery", true)
         setReg("Christmas/Stop farming at the Candy cap (" .. Config.ChristmasEvent.CandyCap .. ")", true)
         X.enableFast(true)
@@ -15964,6 +16253,12 @@ miscTab.Button("Resolver status", function()
     line("Data.Level", Res.Level(), tostring(Res.Level()))
     line("Data.Points", Res.Points(), tostring(Res.Points()))
     line("Quest gui", Res.QuestActive(), tostring(Res.QuestActive()))
+    do -- 9.2h: where the quest window is on this build, and what PlayerGui holds named *quest*
+        local where = QuestDB.windowNote()
+        local seen = QuestDB.probeGui()
+        Log.add("probe", "Quest window   " .. (where or "none yet (the farm finds it by its text once a quest is open)")
+            .. " | named *quest*: " .. (#seen > 0 and table.concat(seen, "; ") or "none"))
+    end
     line("HasBuso", Res.HasHaki(), tostring(Res.HasHaki()))
     line("Quests module", Res.QuestModule() and #QuestDB.entries > 0 or nil, QuestDB.count() .. " usable entries")
     line("EnemySpawns", Res.EnemySpawns())
@@ -16090,6 +16385,7 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
             if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" then pcall(e.obj.Set, false) end
         end
         Macro.stop()
+        if X.oneClickPanic then pcall(X.oneClickPanic) end
         clearGoal()
         notify("Panic", "Every toggle switched off.", "warn")
     end
@@ -17059,7 +17355,6 @@ function X.bootChecks()
             local probes = {
                 { "workspace.Enemies", Res.Enemies }, { "Remotes.CommF_", Res.CommF }, { "workspace.Map", Res.Map }, { "workspace.NPCs", Res.NPCs },
                 { "_WorldOrigin.EnemySpawns", Res.EnemySpawns }, { "Player.Data", function() return LocalPlayer:FindFirstChild("Data") end },
-                { "PlayerGui.Main.Quest", function() return Res.QuestActive() ~= nil or nil end },
             }
             local miss = {}
             for _, p in ipairs(probes) do
@@ -17067,6 +17362,15 @@ function X.bootChecks()
                 if not ok or v == nil then miss[#miss + 1] = p[1] end
             end
             local found = #probes - #miss
+            -- 9.2h: the quest window is not a required path. Without PlayerGui.Main.Quest the farm finds the window by its
+            -- text once a quest is open, and until then asks for the quest again after the kills it needs: never blocked.
+            local okQ, where = pcall(QuestDB.windowNote)
+            if not (okQ and where) then
+                local okP, seen = pcall(QuestDB.probeGui)
+                Log.add("info", "Quest window: not at PlayerGui.Main.Quest on this build. Auto farm by level reads the window by its text "
+                    .. "(mob name + 0/5) once a quest is open, and asks again after the kills until then; farming is not blocked. "
+                    .. "Objects named *quest* in PlayerGui: " .. ((okP and #seen > 0) and table.concat(seen, "; ") or "none"))
+            end
             if #miss == 0 then return "ok", found .. " of " .. #probes .. " found" end
             Log.add("warn", "Game paths not found: " .. table.concat(miss, ", ") .. ". Misc > Resolver status shows every probe.")
             return Res.CommF() and "warn" or "err", found .. " of " .. #probes .. " found"
