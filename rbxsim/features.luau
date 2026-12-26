@@ -82,81 +82,87 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     check("no boost while One Click is off", H.X.ocBoostLevel(50) == nil)
     oc.on = wasOn
 
-    say("\n== teleport and reset")
+    say("\n== teleport and reset (island trips only)")
     arena(0)
     SIM.rules.moveCheck = false
+    local T = H.X.tpr
     local target = SIM.islands[2].pos + Vector3.new(30, 5, 0) -- Sky Island, 5600 studs away
-    local function trip(useReset)
+    local function trip(useReset, how, goal)
         SIM.placePlayer(Vector3.new(0, 30, 0))
         set("Farm/Teleport and reset (islands)", useReset)
-        H.X.tpr.cool = 0
+        T.cool = 0
         local done = false
-        H.travelTo(CFrame.new(target), function() done = true end)
+        local cf = CFrame.new(goal or target)
+        if how == "travel" then
+            H.travelTo(cf, function() done = true end)
+        elseif how == "gift" then
+            H.setGoal("gifttour", function() return cf end, H.State.speed, true, function() done = true end)
+        else
+            H.X.travelIsland(cf, function() done = true end)
+        end
         local t0 = SIM.now
         while not done and SIM.now - t0 < 60 do SIM.step() end
         H.clearGoal()
         set("Farm/Teleport and reset (islands)", false)
         return done, SIM.now - t0
     end
+    -- the user was reset next to Santa and on chimney tops: trips that are not island trips must fly
+    local dN = SIM.deaths
+    local okA = trip(true, "travel")
+    local okB = trip(true, "gift")
+    check("not an island trip (Santa, chimneys, gifts, NPCs, sea): flies, never resets", okA and okB and SIM.deaths == dN, (SIM.deaths - dN) .. " deaths")
     local deaths0 = SIM.deaths
     local okFly, tFly = trip(false)
     local okTp, tTp = trip(true)
-    say(string.format("  info  5600 studs to Sky Island: flying %.1f s, teleport and reset %.1f s (%d deaths)", tFly, tTp, SIM.deaths - deaths0))
-    check("teleport and reset arrives", okTp, string.format("%.1f s", tTp))
-    check("teleport and reset is faster than flying 5600 studs", tTp < tFly, string.format("%.1f s vs %.1f s", tTp, tFly))
+    say(string.format("  info  5600 studs to Sky Island: flying %.1f s, teleport and reset %.1f s (%d deaths) | %s", tFly, tTp, SIM.deaths - deaths0, tostring(T.last)))
+    check("island trip: teleport and reset arrives", okTp, string.format("%.1f s", tTp))
+    check("island trip: faster than flying 5600 studs", tTp < tFly, string.format("%.1f s vs %.1f s", tTp, tFly))
     check("exactly one death for one trip", SIM.deaths - deaths0 == 1, (SIM.deaths - deaths0) .. " deaths")
-    -- where the game sends you home instead, the hub must notice and fly
+    check("the way that worked is remembered", T.good == "Die there", tostring(T.good))
+    -- a server where you come back where you set your spawn: "Die there" fails once, "Set spawn" works and is kept
+    SIM.rules.respawnAtSpawnPoint, SIM.spawnPointSet = true, nil
+    T.good, T.failed = nil, {}
+    local d2 = SIM.deaths
+    local s1 = trip(true)
+    local last1 = tostring(T.last)
+    local s2, ts2 = trip(true)
+    say(string.format("  info  set-spawn server: trip 1 %s | trip 2 %s (%.1f s)", last1, tostring(T.last), ts2))
+    check("set-spawn server: the first way fails, the second works and is kept", s1 and s2 and T.good == "Set spawn" and SIM.deaths - d2 == 2,
+        string.format("good %s, %d deaths", tostring(T.good), SIM.deaths - d2))
+    SIM.rules.respawnAtSpawnPoint, SIM.spawnPointSet = false, nil
+    -- a server that always sends you home: each way tried once, then only flying
     SIM.rules.respawnNear = false
-    local okHome, tHome = trip(true)
+    T.good, T.failed = nil, {}
+    local d3 = SIM.deaths
+    local h1, h2, h3 = trip(true), trip(true), trip(true)
     SIM.rules.respawnNear = true
-    check("respawn at home: falls back to flying and still arrives", okHome, string.format("%.1f s, %d fails", tHome, H.X.tpr.fails))
-    check("respawn at home: only one death, then no resets for a while", (H.X.tpr.cool or 0) - os.clock() > 200, tostring(H.X.tpr.last))
-    -- a goal out at sea far from every island: never die over water
+    check("home-respawn server: each way tried once, then it only flies (and still arrives)", h1 and h2 and h3 and SIM.deaths - d3 == 2,
+        string.format("%d deaths | %s", SIM.deaths - d3, tostring(T.last)))
+    T.good, T.failed = nil, {}
+    -- a goal far out at sea is no island trip
     do
         local d1 = SIM.deaths
-        SIM.placePlayer(Vector3.new(0, 30, 0))
-        set("Farm/Teleport and reset (islands)", true)
-        H.X.tpr.cool = 0
-        local fin = false
-        H.travelTo(CFrame.new(6000, 30, 6000), function() fin = true end)
-        SIM.run(3)
-        H.clearGoal()
-        set("Farm/Teleport and reset (islands)", false)
-        local last = tostring(H.X.tpr.last)
-        check("goal in open water: never dies over the water (only over an island on the way, or flies)", SIM.deaths == d1 or (last:find("Desert") ~= nil and not last:find("goal itself")), last)
+        trip(true, nil, Vector3.new(6000, 30, 6000))
+        check("goal far out at sea: flies, never dies over water", SIM.deaths == d1 and tostring(T.last):find("not on an island") ~= nil, tostring(T.last))
     end
-    -- goal over water next to an island: dies over the island's ground, not over the water
+    -- goal over water next to an island: dies on the island's ground, flies the rest
     do
         local d1 = SIM.deaths
-        SIM.placePlayer(Vector3.new(0, 30, 0))
-        set("Farm/Teleport and reset (islands)", true)
-        H.X.tpr.cool = 0
-        local fin = false
-        local isl = SIM.islands[3].pos -- Desert
-        H.travelTo(CFrame.new(isl + Vector3.new(700, 0, 0)), function() fin = true end)
-        local t0 = SIM.now
-        while not fin and SIM.now - t0 < 40 do SIM.step() end
-        H.clearGoal()
-        set("Farm/Teleport and reset (islands)", false)
-        local me = SIM.char.HumanoidRootPart.Position
-        check("goal by the water: one death over the island, then arrives", fin and SIM.deaths == d1 + 1, string.format("%s, %d deaths, %s", fin and "arrived" or "not arrived", SIM.deaths - d1, tostring(H.X.tpr.last)))
+        local fin = trip(true, nil, SIM.islands[3].pos + Vector3.new(700, 0, 0))
+        check("goal by the water: one death on the island, then arrives", fin and SIM.deaths == d1 + 1, string.format("%s, %d deaths, %s", fin and "arrived" or "not arrived", SIM.deaths - d1, tostring(T.last)))
     end
-    check("short trips never reset", (function()
+    do
         local d1 = SIM.deaths
-        SIM.placePlayer(Vector3.new(0, 30, 0))
-        set("Farm/Teleport and reset (islands)", true)
-        H.X.tpr.cool = 0
-        local done = false
-        H.travelTo(CFrame.new(800, 30, 0), function() done = true end)
-        for _ = 1, 600 do if done then break end SIM.step() end
-        H.clearGoal()
-        set("Farm/Teleport and reset (islands)", false)
-        return done and SIM.deaths == d1
-    end)())
+        local fin = trip(true, nil, Vector3.new(800, 30, 0))
+        check("short island trips never reset", fin and SIM.deaths == d1)
+    end
 
     say("\n== boat fly")
     arena(0)
     local boat, seat = SIM.spawnBoat(Vector3.new(200, 2, 200))
+    local float = Instance.new("BodyPosition")
+    float.MaxForce = Vector3.new(4e5, 4e5, 4e5)
+    float.Parent = boat:FindFirstChild("Hull")
     SIM.sit(seat)
     local cam = workspace.CurrentCamera
     cam.CFrame = CFrame.lookAt(Vector3.new(200, 20, 230), Vector3.new(200, 20, 100))
@@ -168,86 +174,218 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     SIM.keys[Enum.KeyCode.W] = nil
     local p1 = boat:GetPivot().Position
     local moved = (p1 - p0).Magnitude
-    check("boat flies forward where the camera looks", moved > 250 and moved < 330 and p1.Z < p0.Z, string.format("%.0f studs in 2 s at 150", moved))
-    SIM.keys[Enum.KeyCode.Space] = true
+    check("W: boat flies forward where the camera looks", moved > 250 and moved < 330 and p1.Z < p0.Z, string.format("%.0f studs in 2 s at 150", moved))
+    check("the boat's float mover is off while it flies", float.MaxForce.Magnitude == 0, tostring(float.MaxForce))
+    check("you stay on the seat with the boat", (SIM.char.HumanoidRootPart.Position - seat.Position).Magnitude < 5,
+        string.format("%.1f studs from the seat", (SIM.char.HumanoidRootPart.Position - seat.Position).Magnitude))
+    SIM.keys[Enum.KeyCode.E] = true
     SIM.run(1)
-    SIM.keys[Enum.KeyCode.Space] = nil
+    SIM.keys[Enum.KeyCode.E] = nil
     local p2 = boat:GetPivot().Position
-    check("Space lifts the boat", p2.Y > p1.Y + 100, string.format("%.0f -> %.0f", p1.Y, p2.Y))
+    check("E lifts the boat (Space would throw you out of the seat)", p2.Y > p1.Y + 100, string.format("%.0f -> %.0f", p1.Y, p2.Y))
+    -- phones: the joystick writes the seat's throttle, Humanoid.MoveDirection stays zero in a seat
+    seat.ThrottleFloat = 1
+    SIM.run(1)
+    seat.ThrottleFloat = 0
+    local p2b = boat:GetPivot().Position
+    check("phone joystick (seat throttle): the boat flies", (p2b - p2).Magnitude > 120 and p2b.Z < p2.Z, string.format("%.0f studs | %s", (p2b - p2).Magnitude, H.X.boatFlyStatus()))
     SIM.run(2)
     local p3 = boat:GetPivot().Position
-    check("no keys: the boat hovers in place", (p3 - p2).Magnitude < 0.5, string.format("%.2f studs", (p3 - p2).Magnitude))
+    check("no input: the boat hovers in place", (p3 - p2b).Magnitude < 0.5, string.format("%.2f studs", (p3 - p2b).Magnitude))
     check("boat fly label", H.X.boatFlyStatus():find("hovering") ~= nil, H.X.boatFlyStatus())
-    D = SIM.D
-    D(SIM.char.Humanoid).seatPart = nil
-    SIM.run(0.3)
-    check("off the boat: label says what is missing", H.X.boatFlyStatus():find("no boat") ~= nil or H.X.boatFlyStatus():find("sit") ~= nil, H.X.boatFlyStatus())
+    set("Sea/Keep flying forward (phones)", true)
+    local p4 = boat:GetPivot().Position
+    SIM.run(1)
+    local p5 = boat:GetPivot().Position
+    set("Sea/Keep flying forward (phones)", false)
+    check("phones: \"Keep flying forward\" flies on where the camera looks with no input", (p5 - p4).Magnitude > 120 and p5.Z < p4.Z,
+        string.format("%.0f studs | %s", (p5 - p4).Magnitude, H.X.boatFlyStatus()))
     set("Sea/Boat fly", false)
-    say("\n== sea tab: own boat, buying one, danger zone")
+    check("boat fly off: the float mover is back", float.MaxForce.Magnitude > 1, tostring(float.MaxForce))
+    SIM.D(SIM.char.Humanoid).seatPart = nil
+    SIM.run(0.1)
+    set("Sea/Boat fly", true)
+    SIM.run(0.3)
+    check("off the boat, none of yours: label says what is missing", H.X.boatFlyStatus():find("no boat") ~= nil, H.X.boatFlyStatus())
+    set("Sea/Boat fly", false)
+
+    say("\n== sea: buying, sitting, sailing")
     local place0 = game.PlaceId
     arena(0)
     SIM.rules.moveCheck = false
-    -- leave the boat from the boat-fly test behind as somebody else's
     for _, b in ipairs(workspace.Boats:GetChildren()) do b:Destroy() end
-    local nb = SIM.D(SIM.char.Humanoid)
-    nb.seatPart = nil
-    game.PlaceId = 2753915549 -- Sea 1
+    SIM.D(SIM.char.Humanoid).seatPart = nil
+    game.PlaceId = 85211729168715 -- Sea 1, one of the newer ids
     local before = #SIM.hubLog
     set("Sea/Auto sea event", true)
     SIM.run(1)
     set("Sea/Auto sea event", false)
     local warned = false
     for i = before + 1, #SIM.hubLog do if SIM.hubLog[i]:find("First Sea") then warned = true end end
-    check("Sea 1: auto sea event says there are no sea events here", warned)
-    -- Sea 3, no boat of yours: fly to the dealer, buy, sit
+    check("Sea 1 (new place id): auto sea event says there are no sea events here", warned)
+    check("Sea 1: and buys nothing", #SIM.boatsBought == 0)
+    -- Sea 3, a marine without a boat: fly to the dealer, buy the marine version, sit
     game.PlaceId = 7449423635
+    local team = Instance.new("Team")
+    team.Name = "Marines"
+    game:GetService("Players").LocalPlayer.Team = team
+    SIM.rules.teamBoats = true
     SIM.addBoatDealer(Vector3.new(-600, 10, 300))
     SIM.placePlayer(Vector3.new(0, 20, 0))
     set("Sea/Boat to buy", "PirateSloop")
-    set("Sea/Auto drive", true)
-    local t0, sat = SIM.now, nil
-    while SIM.now - t0 < 25 do
+    set("Sea/Auto sea event", true)
+    local t0, sat, stolen = SIM.now, nil, false
+    while SIM.now - t0 < 30 do
         SIM.run(0.5)
-        local h = SIM.char:FindFirstChildOfClass("Humanoid")
-        if h and h.SeatPart then sat = SIM.now - t0 break end
+        -- another task takes the movement once on the way (9.2f lost the purchase then)
+        if not stolen and SIM.now - t0 > 1 then stolen = true H.travelTo(CFrame.new(500, 60, 500)) end
+        local hh = SIM.char:FindFirstChildOfClass("Humanoid")
+        if hh and hh.SeatPart then sat = SIM.now - t0 break end
     end
-    check("no boat: flies to the dealer and buys the chosen boat", SIM.boatsBought[1] == "PirateSloop", tostring(SIM.boatsBought[1]) .. " | " .. H.X.boatBuy.last)
-    check("then sits on its own boat", sat ~= nil and H.X.ownBoat() ~= nil, sat and string.format("seated after %.1f s", sat) or "not seated")
-    set("Sea/Drive mode", "Danger zone")
-    set("Sea/Danger zone (Sea 3)", "Lv 1")
+    check("no boat: flies to the dealer and buys (even after another task took the movement)", SIM.boatsBought[1] ~= nil, tostring(SIM.boatsBought[1]) .. " | " .. H.X.boatBuy.last)
+    check("marine: buys the marine version of the chosen boat", SIM.boatsBought[1] == "MarineSloop", table.concat(SIM.boatAnswers, ", "))
+    check("then sits on its own boat", sat ~= nil and H.X.ownBoat() ~= nil, sat and string.format("seated after %.1f s", sat) or ("not seated | " .. H.X.seaStatus()))
     local own = H.X.ownBoat()
-    local seat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
-    local p0 = seat and seat.Position
+    local oseat = own and H.X.boatSeatOf(own)
+    local zone = H.Config.SeaEvent.Zones["Lv 1"]
+    local sp0 = oseat and oseat.Position
     SIM.run(3)
-    local p1 = seat and seat.Position
-    local zone = H.Config and H.Config.SeaEvent and H.Config.SeaEvent.Zones["Lv 1"] or Vector3.new(-21998.375, 30, -682.3)
-    -- the sim does not move loose parts by their velocity, so this checks what the hub asks of the boat
-    local v = seat and seat.AssemblyLinearVelocity or Vector3.zero
-    local want = p1 and Vector3.new(zone.X - p1.X, 0, zone.Z - p1.Z).Unit or Vector3.zero
-    local flatV = Vector3.new(v.X, 0, v.Z)
-    local dot = flatV.Magnitude > 1 and flatV.Unit:Dot(want) or -1
-    check("danger zone mode steers and pushes the boat toward Lv 1", dot > 0.98 and flatV.Magnitude > 50, string.format("heading match %.3f, %.0f st/s", dot, flatV.Magnitude))
-    set("Sea/Auto drive", false)
-    SIM.D(SIM.char.Humanoid).seatPart = nil
-    -- boat fly with your boat nearby but not seated: it seats you, then flies
-    SIM.placePlayer(seat.Position + Vector3.new(40, 5, 0))
-    set("Sea/Boat fly", true)
-    SIM.run(0.5)
-    local h = SIM.char:FindFirstChildOfClass("Humanoid")
-    check("boat fly sits you on your own boat", h.SeatPart == seat, H.X.boatFlyStatus())
-    SIM.keys[Enum.KeyCode.Space] = true
-    local y0 = own:GetPivot().Position.Y
-    SIM.run(1)
-    SIM.keys[Enum.KeyCode.Space] = nil
-    check("and then it flies", own:GetPivot().Position.Y > y0 + 100, string.format("%.0f -> %.0f", y0, own:GetPivot().Position.Y))
-    set("Sea/Boat fly", false)
+    local sp1 = oseat and oseat.Position
+    local gain = sp0 and ((Vector3.new(zone.X, 0, zone.Z) - Vector3.new(sp0.X, 0, sp0.Z)).Magnitude - (Vector3.new(zone.X, 0, zone.Z) - Vector3.new(sp1.X, 0, sp1.Z)).Magnitude) or 0
+    say("  info  " .. H.X.seaStatus())
+    check("seated, nothing in sight: sails the boat to danger zone Lv 1 at sail speed", gain > 700 and gain < 1000, string.format("%.0f studs closer in 3 s at 300", gain))
+    check("boat parts lose collision while sailing", own ~= nil and (function()
+        for _, d in ipairs(own:GetDescendants()) do if d:IsA("BasePart") and d.CanCollide then return false end end
+        return true
+    end)())
+
+    say("\n== sea: fights")
+    if not oseat then
+        check("sea fights need the bought boat from above", false)
+        set("Sea/Auto sea event", false)
+        game.PlaceId = place0
+        return
+    end
+    local hrp = SIM.char.HumanoidRootPart
+    -- a shark next to the boat
+    local shark = SIM.spawnMob("Shark", oseat.Position + Vector3.new(0, -2, 40), 1e5, { moves = false, respawn = false })
+    set("Farm/Hit storm", true)
+    local hp0 = shark.Humanoid.Health
+    local stood, hit, fought = false, false, false
+    for _ = 1, 50 do
+        SIM.run(0.1)
+        if not SIM.char.Humanoid.SeatPart then stood = true end
+        local hm = shark:FindFirstChildOfClass("Humanoid")
+        if not shark.Parent or not hm or hm.Health < hp0 then hit = true end
+        if H.X.seaStatus():find("fighting Shark") then fought = true end
+        if stood and hit and fought then break end
+    end
+    check("a sea mob shows up: you stand up from the seat to fight it", stood and fought, H.X.seaStatus())
+    check("and it gets hit", hit, string.format("%.0f -> %s", hp0, tostring(shark:FindFirstChildOfClass("Humanoid") and shark:FindFirstChildOfClass("Humanoid").Health)))
+    shark:Destroy()
+    set("Farm/Hit storm", false)
+    -- a sea beast: hover over the water above it, skills aimed at it
+    local beasts = workspace:FindFirstChild("SeaBeasts") or Instance.new("Folder")
+    beasts.Name = "SeaBeasts"
+    beasts.Parent = workspace
+    local beast = Instance.new("Model")
+    beast.Name = "SeaBeast1"
+    local broot = Instance.new("Part")
+    broot.Name = "HumanoidRootPart"
+    broot.CFrame = CFrame.new(oseat.Position + Vector3.new(150, -20, 0))
+    broot.Parent = beast
+    local bhp = Instance.new("NumberValue")
+    bhp.Name = "Health"
+    bhp.Value = 1000
+    bhp.Parent = beast
+    beast.Parent = beasts
+    local k0 = #SIM.keyEvents
+    SIM.run(6)
+    local me = hrp.Parent and SIM.char.HumanoidRootPart.Position
+    local presses, keys = 0, {}
+    for i = k0 + 1, #SIM.keyEvents do
+        local e = SIM.keyEvents[i]
+        if e.down then presses = presses + 1 keys[#keys + 1] = tostring(e.key):gsub("Enum.KeyCode.", "") end
+    end
+    check("sea beast: hovers over the water above it", me and math.abs(me.Y - 200) < 10 and (Vector3.new(me.X, 0, me.Z) - Vector3.new(broot.Position.X, 0, broot.Position.Z)).Magnitude < 10,
+        me and tostring(me) or "?")
+    check("sea beast: skills are pressed", presses >= 3, presses .. " presses: " .. table.concat(keys, " "))
+    check("sea beast: the skill aim points at it", H.X.aim.pos and (H.X.aim.pos - broot.Position).Magnitude < 1, tostring(H.X.aim.pos))
+    bhp.Value = 0
+    SIM.run(0.6)
+    beast:Destroy()
+    -- an enemy boat: stand at its Engine, vihieufarm's spot
+    local eb = Instance.new("Model")
+    eb.Name = "FishBoat"
+    local engine = Instance.new("Part")
+    engine.Name = "Engine"
+    engine.CFrame = CFrame.new(oseat.Position + Vector3.new(-120, 0, 60))
+    engine.Parent = eb
+    local ebSeat = Instance.new("VehicleSeat")
+    ebSeat.CFrame = engine.CFrame
+    ebSeat.Parent = eb
+    local ebhp = Instance.new("NumberValue")
+    ebhp.Name = "Health"
+    ebhp.Value = 3000
+    ebhp.Parent = eb
+    eb.Parent = workspace.Enemies
+    SIM.run(4)
+    local want = (engine.CFrame * CFrame.new(H.Config.SeaEvent.BoatOffset.FishBoat)).Position
+    me = SIM.char.HumanoidRootPart.Position
+    check("enemy boat (FishBoat): stands at its Engine spot", (me - want).Magnitude < 10, string.format("%.1f studs off | %s", (me - want).Magnitude, H.X.seaStatus()))
+    eb:Destroy()
+    SIM.run(4)
+    hh = SIM.char:FindFirstChildOfClass("Humanoid")
+    check("nothing left: back on your boat", hh.SeatPart == oseat, H.X.seaStatus())
+    set("Sea/Auto sea event", false)
+    -- the aim rewrite itself (the sim has no namecall hook, so the hook's function is called directly)
+    do
+        local tool = SIM.tools.combat
+        SIM.char.Humanoid:EquipTool(tool)
+        local re = Instance.new("RemoteEvent")
+        re.Name = "RemoteEvent"
+        re.Parent = tool
+        H.X.aim.pos = Vector3.new(1, 2, 3)
+        local a1 = table.pack(Vector3.new(9, 9, 9), "x")
+        local a2 = table.pack("TAP", Vector3.new(9, 9, 9))
+        local a3 = table.pack(true)
+        local ok1, ok2, ok3 = H.X.aimArgs(re, a1), H.X.aimArgs(re, a2), H.X.aimArgs(re, a3)
+        check("skill aim: the position in the held tool's skill call becomes the target's", ok1 and a1[1] == Vector3.new(1, 2, 3) and a1[2] == "x")
+        check("skill aim: \"TAP\" calls get it in the second place", ok2 and a2[2] == Vector3.new(1, 2, 3))
+        check("skill aim: calls without a position are left alone", not ok3 and a3[1] == true)
+        re:Destroy()
+        H.X.aim.pos = nil
+    end
     SIM.D(SIM.char.Humanoid).seatPart = nil
     local before2 = #SIM.hubLog
     H.X.seaDiagnose()
     local diag = 0
     for i = before2 + 1, #SIM.hubLog do if SIM.hubLog[i]:find("%[sea%]") then diag = diag + 1 end end
-    check("Sea diagnose writes its report", diag >= 6, diag .. " lines")
+    check("Sea diagnose writes its report", diag >= 8, diag .. " lines")
+    game:GetService("Players").LocalPlayer.Team = nil
+    SIM.rules.teamBoats = false
     game.PlaceId = place0
+
+    say("\n== bring every kind of mob")
+    arena(0)
+    SIM.rules.clientOwnable = true
+    local mA = SIM.spawnMob("Bandit", Vector3.new(0, 10, 0), 1e7, { moves = false, respawn = false })
+    local mB = SIM.spawnMob("Monkey", Vector3.new(90, 10, 0), 1e7, { moves = false, respawn = false })
+    SIM.placePlayer(Vector3.new(0, 30, 10))
+    set("Farm/Bring mobs", true)
+    set("Farm/Bring every kind of mob", false)
+    set("Farm/Auto farm nearest (any mob)", true)
+    SIM.run(2)
+    local apart = (mB.HumanoidRootPart.Position - mA.HumanoidRootPart.Position).Magnitude
+    set("Farm/Bring every kind of mob", true)
+    SIM.run(2)
+    local together = (mB.HumanoidRootPart.Position - mA.HumanoidRootPart.Position).Magnitude
+    set("Farm/Auto farm nearest (any mob)", false)
+    set("Farm/Bring every kind of mob", false)
+    set("Farm/Bring mobs", false)
+    check("bring mobs alone leaves the other kind where it is", apart > 60, string.format("%.0f studs apart", apart))
+    check("bring every kind of mob pulls the other kind onto the target too", together < 5, string.format("%.1f studs apart", together))
+    SIM.clearMobs()
 
     say("\n== mirage island hunt")
     game.PlaceId = 7449423635

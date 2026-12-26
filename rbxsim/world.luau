@@ -527,7 +527,10 @@ local function watchChar(ch)
             -- where the body is when the respawn happens
             local at = hrp and D(hrp)._props.CFrame.Position or Vector3.new(0, 10, 0)
             local best, bd = SIM.islands[1].pos, nil
-            if SIM.rules.respawnNear then
+            if SIM.rules.respawnAtSpawnPoint then
+                -- "set spawn" servers: you come back where you last set your spawn (home until then)
+                best = SIM.spawnPointSet or best
+            elseif SIM.rules.respawnNear then
                 for _, isl in ipairs(SIM.islands) do
                     local d = (isl.pos - at).Magnitude
                     if not bd or d < bd then best, bd = isl.pos, d end
@@ -542,6 +545,30 @@ local function watchChar(ch)
 end
 watchChar(SIM.char)
 
+-- seat weld: while you sit, you and the boat are one assembly. Whichever of the two a script moved this frame drags
+-- the other along.
+local weld = {}
+SIM.postFrame = SIM.postFrame or {}
+table.insert(SIM.postFrame, function()
+    local ch = SIM.char
+    local h = ch and ch:FindFirstChildOfClass("Humanoid")
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local seat = h and D(h).seatPart
+    if not (seat and hrp and D(seat).Parent) then weld.seat = nil return end
+    local boat = seat.Parent
+    local rp, sp = D(hrp)._props.CFrame.Position, D(seat)._props.CFrame.Position
+    if weld.seat == seat and weld.root and weld.seatPos then
+        local dr, ds = rp - weld.root, sp - weld.seatPos
+        if dr.Magnitude > 1e-3 and ds.Magnitude < 1e-3 and boat and boat:IsA("Model") then
+            boat:PivotTo(boat:GetPivot() + dr)
+            sp = D(seat)._props.CFrame.Position
+        elseif ds.Magnitude > 1e-3 and dr.Magnitude < 1e-3 then
+            D(hrp)._props.CFrame = CFrame.new(sp + Vector3.new(0, 2, 0))
+            rp = sp + Vector3.new(0, 2, 0)
+        end
+    end
+    weld.seat, weld.root, weld.seatPos = seat, rp, sp
+end)
 -- a boat with a VehicleSeat
 function SIM.spawnBoat(pos)
     local boats = WS:FindFirstChild("Boats") or new("Folder", "Boats", WS)
@@ -573,9 +600,31 @@ function SIM.addBoatDealer(pos)
     return npc
 end
 SIM.boatsBought = {}
+SIM.boatAnswers = {}
+SIM.rules.respawnAtSpawnPoint = false
+SIM.spawnPointSet = nil
 local prevCommF = SIM.commF
 SIM.commF = function(cmd, ...)
+    if cmd == "SetSpawnPoint" then
+        -- invented: sets your spawn to the island you stand on (within 400 studs), else answers false
+        local me = SIM.char and SIM.char:FindFirstChild("HumanoidRootPart")
+        local at = me and D(me)._props.CFrame.Position
+        for _, isl in ipairs(SIM.islands) do
+            if at and (Vector3.new(at.X, 0, at.Z) - Vector3.new(isl.pos.X, 0, isl.pos.Z)).Magnitude < 400 then
+                SIM.spawnPointSet = isl.pos
+                return true
+            end
+        end
+        return false
+    end
     if cmd == "BuyBoat" then
+        local name0 = ...
+        SIM.boatAnswers[#SIM.boatAnswers + 1] = tostring(name0)
+        -- a boat for the other team is refused (invented, after the Pirate.../Marine... names)
+        local team = game:GetService("Players").LocalPlayer.Team
+        if SIM.rules.teamBoats and team and ((team.Name == "Marines" and tostring(name0):sub(1, 6) == "Pirate") or (team.Name == "Pirates" and tostring(name0):sub(1, 6) == "Marine")) then
+            return false
+        end
         local name = ...
         local me = SIM.char and SIM.char:FindFirstChild("HumanoidRootPart")
         if not (SIM.boatDealerPos and me and (D(me)._props.CFrame.Position - SIM.boatDealerPos).Magnitude < 20) then return false end

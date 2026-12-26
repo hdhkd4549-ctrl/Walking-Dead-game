@@ -18,7 +18,7 @@ hub = open(hub_path, encoding="utf-8").read()
 hook = "GENV.BFHub = { Unload = unload, Version = VERSION }"
 if hub.count(hook) != 1:
     sys.exit("hook line not found once in " + hub_path)
-hub = hub.replace(hook, hook + "\nSIM.hubPending = { X = X, State = State, Log = Log, Farm = Farm, Config = Config, UI = UI, win = win, unload = unload, VERSION = VERSION, travelTo = travelTo, clearGoal = clearGoal }")
+hub = hub.replace(hook, hook + "\nSIM.hubPending = { X = X, State = State, Log = Log, Farm = Farm, Config = Config, UI = UI, win = win, unload = unload, VERSION = VERSION, travelTo = travelTo, clearGoal = clearGoal, setGoal = setGoal, Sea = Sea }")
 hub = hub.rstrip() + "\nSIM.hub = SIM.hubPending\n"
 
 parts = []

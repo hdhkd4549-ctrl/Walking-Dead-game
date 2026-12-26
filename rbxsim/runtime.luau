@@ -646,9 +646,12 @@ end
 SIM.sig = sig
 function SIM.fire(inst, name, ...) local s = D(inst)._sig[name] if s then s:Fire(...) end end
 
+local propOverMethod = { Humanoid = { Sit = true } } -- Humanoid.Sit is a property, Seat:Sit() a method
 InstMt.__index = function(inst, k)
     local d = D(inst)
     if k == "Name" or k == "ClassName" or k == "Parent" then return d[k] end
+    local pom = propOverMethod[d.ClassName]
+    if pom and pom[k] then return d._props[k] end
     local m = methods[k]
     if m then return m end
     local cls = d.ClassName
@@ -710,7 +713,9 @@ InstMt.__newindex = function(inst, k, v)
     local d = D(inst)
     if k == "Parent" then setParent(inst, v) return end
     if readOnly[k] then error(k .. " is read-only", 2) end
-    if methods[k] then error("cannot assign to method " .. k, 2) end
+    local setter0 = SIM.setters[d.ClassName]
+    -- a name that is a method on one class can be a property on another (Seat:Sit() vs Humanoid.Sit)
+    if methods[k] and not (setter0 and setter0[k]) then error("cannot assign to method " .. k, 2) end
     if k == "Name" then
         d.Name = tostring(v)
     else
@@ -1052,6 +1057,13 @@ classGetters.Humanoid = {
 }
 classGetters.VehicleSeat = {
     Occupant = function(inst, d) local h = d.occupant if h and D(h).seatPart == inst and D(h).Parent then return h end return nil end,
+    -- the occupant's controls (keyboard or phone joystick) write these on the client
+    ThrottleFloat = function(inst, d) return d._props.ThrottleFloat or 0 end,
+    SteerFloat = function(inst, d) return d._props.SteerFloat or 0 end,
+    Throttle = function(inst, d) return d._props.Throttle or 0 end,
+    MaxSpeed = function(inst, d) return d._props.MaxSpeed or 25 end,
+    Torque = function(inst, d) return d._props.Torque or 10 end,
+    TurnSpeed = function(inst, d) return d._props.TurnSpeed or 1 end,
 }
 classGetters.Seat = classGetters.VehicleSeat
 function methods.Sit(seat, hum)
@@ -1096,6 +1108,15 @@ SIM.setters.Humanoid = {
         d._props.Health = v
         if v ~= old then SIM.fire(inst, "HealthChanged", v) end
         if v <= 0 and old > 0 then d.state = Enum.HumanoidStateType.Dead SIM.fire(inst, "Died") end
+    end,
+    -- Sit = false stands you up from a seat
+    Sit = function(inst, d, v)
+        d._props.Sit = v
+        if not v and d.seatPart then
+            local sp = d.seatPart
+            d.seatPart = nil
+            if D(sp).occupant == inst then D(sp).occupant = nil end
+        end
     end,
 }
 SIM.setters.Player = {
@@ -1291,6 +1312,14 @@ function methods.GetMouseLocation() return V2(640, 360) end
 function methods.GetMouseDelta() return V2(0, 0) end
 SIM.keys = {}
 function methods.IsKeyDown(_, k) return SIM.keys[k] == true end
+-- VirtualInputManager: key events go into SIM.keyEvents (and SIM.onKey), held keys show in IsKeyDown
+SIM.keyEvents = {}
+function methods.SendKeyEvent(_, down, key)
+    SIM.vimKeys = (SIM.vimKeys or 0) + 1
+    SIM.keyEvents[#SIM.keyEvents + 1] = { down = down, key = key, t = SIM.now }
+    SIM.keys[key] = down and true or nil
+    if SIM.onKey then SIM.onKey(key, down) end
+end
 function methods.IsMouseButtonPressed() return false end
 function methods.GetFocusedTextBox() return nil end
 function methods.GetLastInputType() return Enum.UserInputType.MouseMovement end
@@ -1307,7 +1336,6 @@ function methods.Button2Down() end
 function methods.Button2Up() end
 function methods.SetKeyDown() end
 function methods.SetKeyUp() end
-function methods.SendKeyEvent() SIM.vimKeys = (SIM.vimKeys or 0) + 1 end
 function methods.SendMouseButtonEvent() SIM.vimClicks = (SIM.vimClicks or 0) + 1 end
 function methods.SendMouseMoveEvent() end
 function methods.SendTextInputCharacterEvent() end
@@ -1515,6 +1543,7 @@ function SIM.step(dt)
     if SIM.renderBinds then for _, fn in pairs(SIM.renderBinds) do SIM.spawnThread(fn, dt) end end
     sig(rs, "RenderStepped"):Fire(dt)
     sig(rs, "PreRender"):Fire(dt)
+    if SIM.postFrame then for _, fn in ipairs(SIM.postFrame) do fn(dt) end end
     SIM.stepTweens()
     if SIM.server then SIM.server(dt) end
     SIM.runThreads()

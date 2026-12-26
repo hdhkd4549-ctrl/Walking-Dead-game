@@ -14,7 +14,12 @@ Files:
   RegisterAttack / RegisterHit / seed, a keyed remote, CommF_, gifts with elves, a server movement check) and the
   "server" rules in `SIM.rules`.
 - `tests.luau`, `christmas.luau`, `travel.luau`, `features.luau`: the checks (God mode pacing against a flood rule,
-  One Click level boost, teleport and reset with island respawns, boat fly).
+  One Click level boost, teleport and reset with island respawns, boat fly, the Sea tab: buying, sitting, sailing,
+  fights on sea mobs, sea beasts and enemy boats, bringing every kind of mob).
+- Invented rules added for 9.2g, all made up and none measured in Roblox: a seat weld (you and the boat move
+  together), Humanoid.Sit = false stands you up, VehicleSeat Throttle/Steer written by the joystick,
+  VirtualInputManager key events recorded in `SIM.keyEvents`, `SIM.rules.respawnAtSpawnPoint` with a
+  `SetSpawnPoint` CommF_ command, and `SIM.rules.teamBoats` (the dealer refuses the other team's boats).
 
 What it proves: the hub loads without errors, its switches do what they say, the hit storm, freeze, travel and gift loops
 behave sensibly under each rule. What it does not prove: anything about the real game. Every rule in `SIM.rules`

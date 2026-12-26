@@ -311,10 +311,13 @@ if okTap then
     SIM.run(3)
     check("One Click turned the hit storm on", H.State.storm == true)
     check("One Click turned freeze mobs on", H.State.freezeMobs == true)
+    check("One Click: every kind of mob is pulled in and hit (\"multi everything\")", H.State.bringAll == true and H.State.fastMulti == 20 and H.State.stormRange >= 80,
+        string.format("bring all %s, multi %s, storm range %s", tostring(H.State.bringAll), tostring(H.State.fastMulti), tostring(H.State.stormRange)))
     SIM.spawnThread(H.X.oc.tapMax)
     SIM.run(1)
     check("second tap: freeze off", H.State.freezeMobs == false)
     check("second tap: storm stays on like kill aura", H.State.storm == true)
+    check("second tap: bringing every kind is off again", H.State.bringAll == false)
 end
 check("One Click raised no thread errors", #threadErrors(m2) == 0, threadErrors(m2)[1])
 allOff()
