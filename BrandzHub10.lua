@@ -3403,10 +3403,18 @@ end
 function X.interact(inst)
     local hrp = getHRP()
     local n = 0
-    for _, d in ipairs(inst:IsA("BasePart") and { inst } or inst:GetDescendants()) do
+    -- 9.2h: the object itself and everything inside it (a prompt inside a part was missed before)
+    local list = inst:GetDescendants()
+    table.insert(list, 1, inst)
+    for _, d in ipairs(list) do
         if d:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
             pcall(function() d.HoldDuration = 0 d.RequiresLineOfSight = false end)
             pcall(fireproximityprompt, d)
+            n = n + 1
+        elseif d:IsA("ProximityPrompt") then
+            -- no fireproximityprompt: the prompt's own InputHoldBegin / InputHoldEnd (works only within its reach)
+            pcall(function() d.HoldDuration = 0 d:InputHoldBegin() end)
+            task.delay(0.05, function() pcall(function() d:InputHoldEnd() end) end)
             n = n + 1
         elseif d:IsA("ClickDetector") and type(fireclickdetector) == "function" then
             pcall(fireclickdetector, d)
@@ -16970,14 +16978,20 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
     end)
     miscTab.Button("Load settings", function() X.loadSettings(false) end)
     miscTab.Toggle("Auto-load saved settings", false, function(v) State.autoload = v end, "Applied one second after the hub starts; press Save to store")
+    -- 9.2h: Panic stops features (switches that start off) and the walk speed. Switches that start on are settings of a
+    -- feature ("Silent aim: gun shots too", "Use skills on beasts and boats", the sea's fight targets...): switching
+    -- those off too left silent aim and the sea half off after the next start, without a word.
+    local panicAlsoOff = { ["Player/Walk speed"] = true }
     local function panic()
         for _, e in ipairs(win.Registry) do
-            if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" then pcall(e.obj.Set, false) end
+            if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" and (not e.obj.default or panicAlsoOff[e.key]) then
+                pcall(e.obj.Set, false)
+            end
         end
         Macro.stop()
         if X.oneClickPanic then pcall(X.oneClickPanic) end
         clearGoal()
-        notify("Panic", "Every toggle switched off.", "warn")
+        notify("Panic", "Every feature switched off (settings that start on are kept).", "warn")
     end
     X.panic = panic
     miscTab.Button("Panic: switch everything off", panic, true)
