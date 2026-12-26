@@ -4,6 +4,7 @@
 #include "lualib.h"
 #include "luacode.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 static bool readAll(const char* path, std::string& out)
 {
@@ -60,7 +62,7 @@ static int host_clock(lua_State* L)
     return 1;
 }
 
-// compile(source, chunkname [, env]) -> function | nil, err
+// compile(source, chunkname [, env [, countLines]]) -> function | nil, err
 static int host_compile(lua_State* L)
 {
     size_t len = 0;
@@ -69,6 +71,7 @@ static int host_compile(lua_State* L)
     lua_CompileOptions opts = {};
     opts.optimizationLevel = 1;
     opts.debugLevel = 2;
+    opts.coverageLevel = lua_toboolean(L, 4) ? 1 : 0;
     size_t outSize = 0;
     char* bc = luau_compile(src, len, &opts, &outSize);
     int envIdx = lua_istable(L, 3) ? 3 : 0;
@@ -80,6 +83,32 @@ static int host_compile(lua_State* L)
         lua_insert(L, -2);
         return 2;
     }
+    return 1;
+}
+
+static void addHits(void* context, const char*, int, int, const int* hits, size_t size)
+{
+    auto& total = *static_cast<std::vector<int>*>(context);
+    if (total.size() < size)
+        total.resize(size, -1);
+    for (size_t i = 0; i < size; ++i)
+        if (hits[i] >= 0)
+            total[i] = std::max(total[i], 0) + hits[i];
+}
+
+// lines(f) -> { [line] = how often it ran } for a chunk compiled with countLines; lines without a statement are missing
+static int host_lines(lua_State* L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    std::vector<int> total;
+    lua_getcoverage(L, 1, &total, addHits);
+    lua_newtable(L);
+    for (size_t i = 0; i < total.size(); ++i)
+        if (total[i] >= 0)
+        {
+            lua_pushinteger(L, total[i]);
+            lua_rawseti(L, -2, (int)i);
+        }
     return 1;
 }
 
@@ -162,6 +191,8 @@ int main(int argc, char** argv)
     lua_setfield(L, -2, "clock");
     lua_pushcfunction(L, host_compile, "compile");
     lua_setfield(L, -2, "compile");
+    lua_pushcfunction(L, host_lines, "lines");
+    lua_setfield(L, -2, "lines");
     lua_pushcfunction(L, host_watchdog, "watchdog");
     lua_setfield(L, -2, "watchdog");
     lua_pushcfunction(L, host_exit, "exit");

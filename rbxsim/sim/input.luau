@@ -118,8 +118,9 @@ function input.touchMove(h, x, y)
     if h.scroller and D[h.scroller] and Sim.getProp(h.scroller, "ScrollingEnabled") then
         local cp = Sim.getProp(h.scroller, "CanvasPosition")
         local dir = Sim.getProp(h.scroller, "ScrollingDirection").Name
-        local nx = (dir == "Y") and cp.X or cp.X - dx
-        local ny = (dir == "X") and cp.Y or cp.Y - dy
+        local unit = Sim.canvasUnit(Sim.layoutOf(h.scroller).scale)
+        local nx = (dir == "Y") and cp.X or cp.X - dx / unit
+        local ny = (dir == "X") and cp.Y or cp.Y - dy / unit
         Sim.set(h.scroller, "CanvasPosition", T.v2(nx, ny))
         if (Sim.getProp(h.scroller, "CanvasPosition") - h.startCanvas).Magnitude > 4 then h.scrolled = true end
     end
@@ -255,6 +256,16 @@ function input.typeText(box, text, enter)
     Sim.set(b, "Text", text)
     Sim.methods.TextBox.ReleaseFocus(b, enter ~= false)
     return true
+end
+
+-- Roblox resumes deferred threads right after it has processed input, before the next layout pass
+for _, name in ipairs({ "touchBegin", "touchMove", "touchEnd", "mouseMove", "mouseDown", "mouseUp", "wheel", "keyDown", "keyUp" }) do
+    local f = input[name]
+    input[name] = function(...)
+        local r = f(...)
+        if Sim.idle() then Sim.runDeferred() end
+        return r
+    end
 end
 
 -- synthetic events from VirtualUser / VirtualInputManager

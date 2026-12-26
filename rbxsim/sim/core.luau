@@ -219,6 +219,9 @@ function Sim.isParkedOn(co, token)
     return parked[co] == token
 end
 
+-- true while no script thread is running (the call comes from the test, not from inside the hub)
+function Sim.idle() return resumeDepth == 0 end
+
 function Sim.resumeParked(token, ...)
     local co = token.thread
     if parked[co] ~= token then return false end

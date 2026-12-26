@@ -41,6 +41,53 @@ function U.visibleChain(i)
     end
     return false
 end
+-- the product of every UIScale from the object up to the screen
+function U.scaleOf(i)
+    local k, cur = 1, i
+    while cur and D[cur] do
+        for _, c in ipairs(kids(cur)) do
+            if cls(c) == "UIScale" then k = k * prop(c, "Scale") end
+        end
+        cur = D[cur].parent
+    end
+    return k
+end
+-- texts under root that do not fit their box: { object, text, "cut" | "wide" | "tall", needed, available } in the
+-- text's own units. "cut" = ends in "..." on screen, "wide"/"tall" = runs out of the label.
+function U.textProblems(root)
+    local out = {}
+    for _, i in ipairs(U.descendants(root)) do
+        if (isA(i, "TextLabel") or isA(i, "TextButton") or isA(i, "TextBox")) and U.visibleChain(i) and prop(i, "TextTransparency") < 0.99 then
+            local text = prop(i, "Text") or ""
+            if isA(i, "TextBox") then
+                if text == "" then text = prop(i, "PlaceholderText") or "" elseif prop(i, "ClipsDescendants") then text = "" end
+            end
+            if text ~= "" then
+                if prop(i, "RichText") then text = Sim.stripRich(text) end
+                local r = U.rect(i)
+                local k = U.scaleOf(i)
+                local w, h = r.w / k, r.h / k
+                for _, c in ipairs(kids(i)) do
+                    if cls(c) == "UIPadding" then
+                        w = w - prop(c, "PaddingLeft").Offset - prop(c, "PaddingRight").Offset
+                        h = h - prop(c, "PaddingTop").Offset - prop(c, "PaddingBottom").Offset
+                    end
+                end
+                local size, font, wrapped = prop(i, "TextSize"), prop(i, "Font"), prop(i, "TextWrapped")
+                local need = Sim.measureText(text, size, font, w, wrapped)
+                local trunc = prop(i, "TextTruncate").Name ~= "None"
+                if (utf8.len(text) or #text) > 16384 then
+                    out[#out + 1] = { i, text, "longer than a label can draw", utf8.len(text) or #text, 16384 }
+                elseif need.X > w + 1.5 then
+                    out[#out + 1] = { i, text, trunc and "cut" or "wide", need.X, w }
+                elseif need.Y > h + 1.5 then
+                    out[#out + 1] = { i, text, "tall", need.Y, h }
+                end
+            end
+        end
+    end
+    return out
+end
 -- is the object the thing a finger at its center would press (or inside it)?
 function U.reachable(i, target)
     target = target or i
@@ -64,7 +111,16 @@ function U.tap(i, hold)
     local x, y = U.center(i)
     return U.tapAt(x, y, hold)
 end
+-- input=mouse: clicks, drags and the wheel of a PC instead of a finger
+U.mouse = Sim.options.input == "mouse"
 function U.tapAt(x, y, hold)
+    if U.mouse then
+        Sim.input.mouseDown(x, y, 1)
+        Sim.run(hold or 0.08)
+        Sim.input.mouseUp(x, y, 1)
+        Sim.run(0.25)
+        return nil
+    end
     local h = Sim.input.touchBegin(x, y)
     Sim.run(hold or 0.08)
     Sim.input.touchEnd(h)
@@ -73,6 +129,18 @@ function U.tapAt(x, y, hold)
 end
 function U.drag(x1, y1, x2, y2, steps, seconds)
     steps = steps or 8
+    if U.mouse then
+        Sim.input.mouseDown(x1, y1, 1)
+        Sim.run(0.03)
+        for k = 1, steps do
+            local a = k / steps
+            Sim.input.mouseMove(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a)
+            Sim.run((seconds or 0.25) / steps)
+        end
+        Sim.input.mouseUp(x2, y2, 1)
+        Sim.run(0.2)
+        return nil
+    end
     local h = Sim.input.touchBegin(x1, y1)
     Sim.run(0.03)
     for k = 1, steps do
@@ -89,6 +157,17 @@ end
 function U.scrollIntoView(i, maxDrags)
     local sc = U.scrollerOf(i)
     if not sc then return true end
+    if U.mouse then
+        for _ = 1, 400 do
+            local r, s = U.rect(i), U.rect(sc)
+            if r.y >= s.y - 0.5 and r.y + r.h <= s.y + s.h + 0.5 then return true end
+            local before = prop(sc, "CanvasPosition")
+            Sim.input.wheel(s.x + s.w * 0.5, s.y + s.h * 0.5, r.y < s.y)
+            Sim.run(0.02)
+            if prop(sc, "CanvasPosition") == before then return false end
+        end
+        return false
+    end
     for _ = 1, maxDrags or 30 do
         local r, s = U.rect(i), U.rect(sc)
         local top, bottom = s.y - 0.5, s.y + s.h + 0.5

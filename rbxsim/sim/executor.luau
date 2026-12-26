@@ -11,7 +11,7 @@ Sim.executor = X
 Sim.caps = Sim.caps or {
     hook = true, checkcaller = true, gethui = true, files = true, hiddenprop = true, touch = true, prompt = true, click = true,
     clipboard = "setclipboard", http = "request", queue = true, isnetworkowner = false, fpscap = true, upvalues = true,
-    newcclosure = true, identify = true,
+    newcclosure = true, identify = true, customasset = true,
 }
 
 -- virtual file system
@@ -75,6 +75,14 @@ end
 function X.makefolder(p) Sim.folders[normPath(p)] = true end
 function X.isfolder(p) return Sim.folders[normPath(p)] == true end
 function X.delfolder(p) Sim.folders[normPath(p)] = nil end
+
+-- a workspace file as a content id the engine can load (files that do not exist raise, as on Delta)
+function X.getcustomasset(p)
+    p = normPath(p)
+    if Sim.vfs[p] == nil then error("file does not exist: " .. p, 2) end
+    op("asset", p, #Sim.vfs[p])
+    return "rbxasset://custom/" .. p
+end
 
 -- hooks
 function X.hookmetamethod(obj, name, fn)
@@ -242,6 +250,7 @@ function Sim.executorGlobals(genv)
         g.writefile, g.readfile, g.isfile, g.delfile, g.appendfile = X.writefile, X.readfile, X.isfile, X.delfile, X.appendfile
         g.listfiles, g.makefolder, g.isfolder, g.delfolder = X.listfiles, X.makefolder, X.isfolder, X.delfolder
     end
+    if c.customasset then g.getcustomasset = X.getcustomasset end
     if c.hiddenprop then g.sethiddenproperty = X.sethiddenproperty g.gethiddenproperty = X.gethiddenproperty end
     if c.touch then g.firetouchinterest = X.firetouchinterest end
     if c.prompt then g.fireproximityprompt = X.fireproximityprompt end

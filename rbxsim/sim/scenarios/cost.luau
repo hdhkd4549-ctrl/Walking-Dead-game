@@ -118,4 +118,6 @@ for _, st in ipairs(states) do
         for k in pairs(byLine) do byLine[k] = nil end
     end
 end
+print(fmt("== %d uncaught errors", #Sim.errors))
+for i = 1, math.min(#Sim.errors, 10) do print("   " .. tostring(type(Sim.errors[i]) == "table" and (Sim.errors[i].msg or Sim.errors[i][1]) or Sim.errors[i])) end
 Sim.report = nil

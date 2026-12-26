@@ -61,6 +61,7 @@ function Sim.stepFrame()
     Sim.now += dt
     local RS = Sim.services.RunService
     if Sim.layoutDirty then Sim.recomputeLayout() end
+    Sim.snapshotLayout()
     for _, b in ipairs(table.clone(Sim.renderBinds)) do
         local co = coroutine.create(b.fn)
         Sim.threadOrigin[co] = "BindToRenderStep " .. b.name
@@ -92,13 +93,25 @@ function Sim.runUntil(pred, maxSeconds, label)
 end
 
 -- execute a script the way Delta does: its own env inheriting getgenv(), in a fresh thread
+-- cov=<file>: how often each line of the executed scripts ran, one "line count" pair per row
+Sim.counted = {}
+function Sim.saveLines()
+    if not Sim.options.cov then return end
+    local sum, rows = {}, {}
+    for _, f in ipairs(Sim.counted) do
+        for line, n in pairs(__host.lines(f)) do sum[line] = (sum[line] or 0) + n end
+    end
+    for line, n in pairs(sum) do rows[#rows + 1] = line .. " " .. n end
+    __host.writefile(Sim.options.cov, table.concat(rows, "\n") .. "\n")
+end
 function Sim.execute(src, chunkName)
     local env = Sim.newScriptEnv()
-    local f, err = __host.compile(src, chunkName or "=Script", env)
+    local f, err = __host.compile(src, chunkName or "=Script", env, Sim.options.cov ~= nil)
     if not f then
         Sim.reportError("syntax error: " .. tostring(err), "", "compile")
         return false, err
     end
+    Sim.counted[#Sim.counted + 1] = f
     local co = coroutine.create(f)
     Sim.threadOrigin[co] = "main chunk " .. tostring(chunkName)
     Sim.resume(co)
@@ -115,6 +128,7 @@ local ok, err = xpcall(function()
     if Sim.setupFn then Sim.setupFn() end
     Sim.bootSeconds = __host.clock() - t0
     scenarioFn(Sim, "run")
+    Sim.saveLines()
 end, debug.traceback)
 if not ok then
     __host.stderr("SIMULATOR FAILURE: " .. tostring(err) .. "\n")

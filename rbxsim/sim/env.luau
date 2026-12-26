@@ -148,7 +148,7 @@ Sim.probeNames = {
     identifyexecutor = true, getexecutorname = true, setclipboard = true, request = true, queue_on_teleport = true, gethui = true,
     sethiddenproperty = true, firetouchinterest = true, fireproximityprompt = true, fireclickdetector = true, checkcaller = true,
     hookmetamethod = true, getnamecallmethod = true, newcclosure = true, writefile = true, readfile = true, isfile = true,
-    delfile = true, getgenv = true, makefolder = true, isfolder = true, listfiles = true, appendfile = true,
+    delfile = true, getgenv = true, makefolder = true, isfolder = true, listfiles = true, appendfile = true, getcustomasset = true,
 }
 Sim.globalReads = {}
 Sim.globalWrites = {}

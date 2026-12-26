@@ -595,7 +595,9 @@ Sim.mousePos = T.v2(640, 360)
 -- UserInputService
 -- ---------------------------------------------------------------------------
 local UIS = getService("UserInputService", true)
+-- a phone or tablet; input=mouse makes it a PC without a touch screen
 Sim.device = { touch = true, keyboard = false, mouse = false, gamepad = false }
+if Sim.options.input == "mouse" then Sim.device = { touch = false, keyboard = true, mouse = true, gamepad = false } end
 local uisGet = gt("UserInputService")
 uisGet.TouchEnabled = function() return Sim.device.touch end
 uisGet.KeyboardEnabled = function() return Sim.device.keyboard end
@@ -645,7 +647,7 @@ function GSM.SetEmotesMenuOpen() end
 function GSM.GetInspectMenuEnabled() return false end
 local gsGet = gt("GuiService")
 gsGet.MenuIsOpen = function() return false end
-gsGet.TopbarInset = function() return T.Rect.new(0, 0, Sim.viewport.X, Sim.guiInset) end
+gsGet.TopbarInset = function() return T.Rect.new(math.min(110, Sim.viewport.X), 0, Sim.viewport.X, Sim.guiInset) end -- after the menu and chat buttons
 
 local StarterGui = getService("StarterGui", true)
 local SGM = mt("StarterGui")
@@ -882,11 +884,46 @@ function TXM.GetTextBoundsAsync(self, params)
 end
 function TXM.FilterStringAsync() error("FilterStringAsync can only be called from the server", 2) end
 
+-- images: a content id resolves when it names a workspace file that is a PNG (getcustomasset) or a Roblox-hosted asset;
+-- it counts as loaded a moment after it was set. art=fail makes custom files never load, art=slow takes 3 s.
+function Sim.imageFile(content)
+    local p = string.match(tostring(content or ""), "^rbxasset://custom/(.+)$")
+    local data = p and Sim.vfs[p]
+    if data and string.sub(data, 1, 8) == "\137PNG\r\n\26\n" then return data, p end
+    return nil
+end
+function Sim.imageLoaded(self)
+    local d = D[self]
+    local img = tostring(Sim.getProp(self, "Image") or "")
+    if img == "" then return false end
+    if d.imgSeen ~= img then d.imgSeen, d.imgSince = img, Sim.now end
+    local need = 0.2
+    if string.find(img, "rbxasset://custom/", 1, true) then
+        if Sim.options.art == "fail" or not Sim.imageFile(img) then return false end
+        if Sim.options.art == "slow" then need = 3 end
+    end
+    return Sim.now - d.imgSince >= need
+end
+for _, c in ipairs({ "ImageLabel", "ImageButton" }) do gt(c).IsLoaded = function(self) return Sim.imageLoaded(self) end end
+
 getService("ContentProvider", true)
 local CPM = mt("ContentProvider")
 function CPM.PreloadAsync(self, list, cb)
-    Sim.task.wait(0.05)
-    if cb then for _, a in ipairs(list or {}) do pcall(cb, tostring(a), Sim.Enum.AssetFetchStatus.Success) end end
+    local pending = {}
+    for _, a in ipairs(list or {}) do pending[#pending + 1] = a end
+    local t0 = Sim.now
+    while #pending > 0 and Sim.now - t0 < 30 do
+        for i = #pending, 1, -1 do
+            local a = pending[i]
+            local isImg = Sim.isInstance(a) and (D[a].info.isA.ImageLabel or D[a].info.isA.ImageButton)
+            local bad = isImg and string.find(tostring(Sim.getProp(a, "Image")), "rbxasset://custom/", 1, true) and (Sim.options.art == "fail" or not Sim.imageFile(Sim.getProp(a, "Image")))
+            if not isImg or bad or Sim.imageLoaded(a) then
+                table.remove(pending, i)
+                if cb then pcall(cb, isImg and Sim.getProp(a, "Image") or tostring(a), bad and Sim.Enum.AssetFetchStatus.Failure or Sim.Enum.AssetFetchStatus.Success) end
+            end
+        end
+        Sim.task.wait(0.05)
+    end
 end
 gt("ContentProvider").RequestQueueSize = function() return 0 end
 

@@ -14,7 +14,7 @@ add_executable(rbxsim host/rbxsim.cpp)
 target_compile_features(rbxsim PRIVATE cxx_std_17)
 target_link_libraries(rbxsim PRIVATE Luau.Compiler Luau.VM)
 if(MSVC)
-    # compiling the 12k-line hub and the simulator's nested metamethod calls need a deep C stack
+    # compiling the 14k-line hub and the simulator's nested metamethod calls need a deep C stack
     # (on Linux and macOS run.sh raises the stack limit instead)
     target_link_options(rbxsim PRIVATE /STACK:536870912)
 endif()

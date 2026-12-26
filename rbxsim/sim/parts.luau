@@ -484,8 +484,8 @@ end
 -- ---------------------------------------------------------------------------
 local g2d = gt("GuiBase2d")
 -- AbsolutePosition lives in the inset space (top bar excluded), like InputObject.Position
-g2d.AbsolutePosition = function(self) local a = Sim.layoutOf(self) return T.v2(a.x, a.y - Sim.guiInset) end
-g2d.AbsoluteSize = function(self) local a = Sim.layoutOf(self) return T.v2(a.w, a.h) end
+g2d.AbsolutePosition = function(self) local a = Sim.readLayout(self) return T.v2(a.x, a.y - Sim.guiInset) end
+g2d.AbsoluteSize = function(self) local a = Sim.readLayout(self) return T.v2(a.w, a.h) end
 g2d.AbsoluteRotation = function(self) return Sim.getProp(self, "Rotation") or 0 end
 local lcGet = gt("LayerCollector")
 lcGet.AbsolutePosition = function(self)
@@ -524,12 +524,13 @@ for _, cls in ipairs(textGet) do
     end
 end
 local sfGet, sfSet = gt("ScrollingFrame"), st("ScrollingFrame")
-sfGet.AbsoluteCanvasSize = function(self) local a = Sim.layoutOf(self) return T.v2(a.canvasW or a.w, a.canvasH or a.h) end
-sfGet.AbsoluteWindowSize = function(self) local a = Sim.layoutOf(self) return T.v2(a.w, a.h) end
+sfGet.AbsoluteCanvasSize = function(self) local a = Sim.readLayout(self) return T.v2(a.canvasW or a.w, a.canvasH or a.h) end
+sfGet.AbsoluteWindowSize = function(self) local a = Sim.readLayout(self) return T.v2(a.w, a.h) end
 sfSet.CanvasPosition = function(self, d, v)
-    local a = Sim.layoutOf(self)
-    local maxX = math.max(0, (a.canvasW or a.w) - a.w)
-    local maxY = math.max(0, (a.canvasH or a.h) - a.h)
+    local a = Sim.readLayout(self)
+    local unit = Sim.canvasUnit(a.scale)
+    local maxX = math.max(0, (a.canvasW or a.w) - a.w) / unit
+    local maxY = math.max(0, (a.canvasH or a.h) - a.h) / unit
     local clamped = T.v2(math.clamp(v.X, 0, maxX), math.clamp(v.Y, 0, maxY))
     local old = d.props.CanvasPosition
     d.props.CanvasPosition = clamped

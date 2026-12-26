@@ -13,30 +13,33 @@ Sim.layoutDirty = true
 -- ---------------------------------------------------------------------------
 -- text metrics
 -- ---------------------------------------------------------------------------
-local fontFactor = {
-    Gotham = 1.06, GothamMedium = 1.08, GothamBold = 1.12, GothamBlack = 1.18, GothamSemibold = 1.10,
-    Code = 1.08, RobotoMono = 1.08, SourceSans = 0.92, SourceSansBold = 0.98, SourceSansSemibold = 0.95, SourceSansLight = 0.9,
-    Arial = 0.95, ArialBold = 1.0, Legacy = 1.0, Ubuntu = 0.98, Roboto = 0.96, Montserrat = 1.08, BuilderSans = 0.96,
-    BuilderSansMedium = 0.98, BuilderSansBold = 1.02, BuilderSansExtraBold = 1.05, FredokaOne = 1.1, Highway = 0.9, Oswald = 0.82,
+-- Advance widths in 1/1000 em for the characters 32..126, measured from the font files. Roblox maps the removed
+-- Gotham faces to Montserrat, and TextSize is the height of a line (ascent + descent), so the em is smaller than it.
+local faces = {
+    M400 = { line = 1.219, w = { 262, 260, 373, 696, 615, 829, 669, 202, 329, 329, 386, 575, 212, 382, 212, 335, 662, 361, 568, 564, 661, 566, 609, 589, 638, 609, 212, 212, 575, 575, 575, 567, 1033, 717, 754, 709, 826, 669, 633, 773, 813, 302, 501, 711, 589, 955, 813, 839, 718, 839, 723, 615, 574, 792, 698, 1111, 656, 635, 651, 318, 335, 318, 576, 500, 600, 590, 678, 563, 678, 604, 339, 685, 676, 269, 274, 598, 269, 1061, 676, 627, 678, 678, 401, 488, 406, 672, 542, 879, 534, 542, 511, 334, 294, 334, 575 }, x = { ["•"] = 295, ["×"] = 575, ["…"] = 647, ["—"] = 1000, ["–"] = 500, ["›"] = 299, ["·"] = 252, ["°"] = 419, ["’"] = 212 } },
+    M500 = { line = 1.219, w = { 269, 268, 391, 703, 621, 843, 686, 210, 337, 338, 400, 582, 227, 383, 227, 352, 667, 370, 574, 572, 669, 574, 617, 598, 644, 617, 227, 227, 582, 582, 582, 573, 1034, 732, 757, 713, 826, 670, 635, 772, 812, 310, 513, 719, 594, 955, 812, 840, 722, 840, 727, 621, 587, 791, 712, 1126, 673, 647, 657, 333, 352, 333, 583, 500, 600, 598, 682, 571, 682, 612, 353, 690, 681, 279, 284, 615, 279, 1057, 681, 635, 682, 682, 410, 501, 414, 677, 559, 899, 552, 559, 521, 351, 299, 351, 582 }, x = { ["•"] = 314, ["×"] = 582, ["…"] = 691, ["—"] = 1000, ["–"] = 500, ["›"] = 312, ["·"] = 267, ["°"] = 419, ["’"] = 227 } },
+    M600 = { line = 1.219, w = { 276, 278, 413, 711, 629, 860, 706, 220, 347, 348, 416, 590, 244, 385, 244, 371, 673, 381, 582, 582, 679, 584, 627, 608, 652, 627, 244, 244, 590, 590, 590, 581, 1034, 749, 761, 718, 826, 670, 637, 772, 810, 319, 527, 729, 599, 955, 810, 842, 726, 842, 731, 629, 602, 789, 729, 1144, 693, 661, 663, 350, 371, 350, 591, 500, 600, 607, 686, 581, 687, 622, 369, 694, 685, 289, 295, 635, 289, 1053, 685, 645, 686, 686, 420, 515, 424, 681, 578, 919, 573, 578, 532, 370, 303, 370, 590 }, x = { ["•"] = 335, ["×"] = 590, ["…"] = 743, ["—"] = 1000, ["–"] = 500, ["›"] = 327, ["·"] = 284, ["°"] = 419, ["’"] = 244 } },
+    M700 = { line = 1.219, w = { 283, 289, 437, 720, 638, 877, 728, 230, 357, 358, 434, 599, 262, 386, 262, 392, 679, 392, 590, 592, 689, 595, 637, 620, 660, 637, 262, 262, 599, 599, 599, 589, 1035, 766, 765, 724, 826, 671, 639, 771, 808, 328, 541, 740, 604, 955, 808, 844, 732, 844, 735, 638, 618, 788, 746, 1163, 714, 676, 671, 368, 392, 368, 600, 500, 600, 617, 690, 591, 692, 631, 387, 700, 691, 301, 307, 655, 301, 1049, 691, 655, 690, 690, 431, 531, 435, 687, 598, 937, 595, 598, 543, 391, 309, 391, 599 }, x = { ["•"] = 358, ["×"] = 599, ["…"] = 798, ["—"] = 1000, ["–"] = 500, ["›"] = 342, ["·"] = 302, ["°"] = 418, ["’"] = 262 } },
+    M900 = { line = 1.219, w = { 300, 314, 489, 740, 657, 917, 777, 254, 381, 381, 473, 620, 304, 390, 304, 440, 692, 418, 608, 614, 712, 619, 661, 645, 678, 661, 304, 304, 620, 620, 620, 606, 1037, 806, 773, 737, 826, 673, 644, 769, 804, 350, 574, 765, 617, 954, 804, 848, 743, 848, 745, 657, 654, 784, 786, 1206, 762, 710, 687, 410, 440, 410, 620, 500, 600, 639, 700, 615, 705, 653, 426, 711, 702, 326, 334, 701, 326, 1040, 702, 678, 700, 700, 456, 565, 460, 698, 644, 977, 645, 644, 570, 438, 320, 438, 620 }, x = { ["•"] = 410, ["×"] = 620, ["…"] = 922, ["—"] = 1000, ["–"] = 500, ["›"] = 378, ["·"] = 344, ["°"] = 416, ["’"] = 304 } },
+    C400 = { line = 1.049, w = { 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500 }, x = { ["•"] = 500, ["×"] = 500, ["…"] = 500, ["—"] = 500, ["–"] = 500, ["›"] = 500, ["·"] = 500, ["°"] = 500, ["’"] = 500 } },
 }
-local function charWidth(c)
-    if c == " " then return 0.28 end
-    if string.find("ijl.,:;'!|`", c, 1, true) then return 0.26 end
-    if string.find("frt()[]{}", c, 1, true) then return 0.36 end
-    if string.find("mwMW@", c, 1, true) then return 0.86 end
-    if string.match(c, "%u") then return 0.66 end
-    if string.match(c, "%d") then return 0.57 end
-    if string.match(c, "%l") then return 0.53 end
-    if string.byte(c) and string.byte(c) >= 128 then return 0.6 end
-    return 0.6
+local faceOf = {
+    Gotham = "M400", GothamMedium = "M500", GothamSemibold = "M600", GothamBold = "M700", GothamBlack = "M900", Montserrat = "M400", MontserratMedium = "M500",
+    MontserratBold = "M700", MontserratBlack = "M900", Code = "C400", RobotoMono = "C400",
+}
+-- other fonts: Montserrat's widths scaled by a rough factor
+local otherFactor = { SourceSans = 0.80, SourceSansBold = 0.84, SourceSansSemibold = 0.82, SourceSansLight = 0.78, Arial = 0.88, ArialBold = 0.92, Legacy = 0.9, Oswald = 0.72, Highway = 0.85 }
+-- Roblox does not document whether CanvasPosition counts scaled pixels under a UIScale: canvasunits=local = unscaled
+function Sim.canvasUnit(scale)
+    return Sim.options.canvasunits == "local" and math.max(scale or 1, 0.001) or 1
 end
-local function lineWidth(s, size, factor)
+local function lineWidth(s, size, name)
+    local f = faces[faceOf[name] or "M400"]
     local w = 0
     for _, cp in utf8.codes(s) do
-        local ch = utf8.char(cp)
-        w += charWidth(#ch == 1 and ch or "W")
+        if cp >= 32 and cp <= 126 then w += f.w[cp - 31] else w += f.x[utf8.char(cp)] or (cp >= 0x2190 and 1300 or 620) end
     end
-    return w * size * factor
+    return w / 1000 * size / f.line * (faceOf[name] and 1 or otherFactor[name] or 0.9)
 end
 local function fontName(font)
     if Sim.typeof(font) == "EnumItem" then return font.Name end
@@ -62,7 +65,7 @@ function Sim.stripRich(s)
 end
 -- returns Vector2 bounds and the wrapped lines
 local function measure(text, size, font, maxWidth, wrapped)
-    local factor = fontFactor[fontName(font)] or 1
+    local factor = fontName(font)
     local lines = {}
     for raw in string.gmatch(text .. "\n", "([^\n]*)\n") do
         if wrapped and maxWidth and maxWidth < math.huge then
@@ -190,7 +193,8 @@ local function layoutChildren(inst, rect, scale, clip, visible)
         -- scrollbars reduce the usable width when vertical scrolling is possible
         cw, ch = rect.canvasW, rect.canvasH
         canvasPos = d.props.CanvasPosition or T.v2(0, 0)
-        originX, originY = rect.x - canvasPos.X, rect.y - canvasPos.Y
+        local unit = Sim.canvasUnit(scale)
+        originX, originY = rect.x - canvasPos.X * unit, rect.y - canvasPos.Y * unit
         clip = intersect(clip, rect)
     elseif prop(inst, "ClipsDescendants") then
         clip = intersect(clip, rect)
@@ -397,7 +401,7 @@ function layoutNode(inst, x, y, w, h, scale, clip, visible, inLayout)
         -- keep CanvasPosition in range after the canvas changed
         local cp = d.props.CanvasPosition
         if cp then
-            local mx, my = math.max(0, rect.canvasW - rect.w), math.max(0, rect.canvasH - rect.h)
+            local mx, my = math.max(0, rect.canvasW - rect.w) / Sim.canvasUnit(s), math.max(0, rect.canvasH - rect.h) / Sim.canvasUnit(s)
             if cp.X > mx or cp.Y > my then
                 d.props.CanvasPosition = T.v2(math.min(cp.X, mx), math.min(cp.Y, my))
                 layoutChildren(inst, rect, s, clip, visible)
@@ -488,6 +492,20 @@ function Sim.layoutOf(inst)
         w, h = s.X.Offset, s.Y.Offset
     end
     return { x = 0, y = 0, w = w, h = h, visible = false, scale = 1 }
+end
+
+-- what a script sees. Roblox may lay out new or just shown objects only at the end of the frame: layoutlag=1 hands out
+-- the rects of the last finished frame, and zeros for what was not there or not shown then
+local lag = Sim.options.layoutlag == "1"
+local seen = {}
+function Sim.snapshotLayout()
+    if not lag then return end
+    if Sim.layoutDirty then recompute() end
+    seen = table.clone(cache)
+end
+function Sim.readLayout(inst)
+    if not lag or Sim.harness then return Sim.layoutOf(inst) end
+    return seen[inst] or { x = 0, y = Sim.guiInset, w = 0, h = 0, visible = false, scale = 1 }
 end
 
 -- hit testing: topmost visible object at (x, y) that sinks input (buttons, text boxes, Active frames, scrolling frames)

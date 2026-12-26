@@ -70,6 +70,25 @@ local function seqStops(grad, base, trans, shift)
     end
     return table.concat(out, ", ")
 end
+local b64chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local b64cache = {}
+local function base64(data)
+    if b64cache[data] then return b64cache[data] end
+    local out = {}
+    for i = 1, #data, 3 do
+        local a, b, c = string.byte(data, i, i + 2)
+        local n = a * 65536 + (b or 0) * 256 + (c or 0)
+        local function ch(k) return string.sub(b64chars, k + 1, k + 1) end
+        out[#out + 1] = ch(n // 262144) .. ch(n // 4096 % 64) .. (b and ch(n // 64 % 64) or "=") .. (c and ch(n % 64) or "=")
+    end
+    local s = table.concat(out)
+    b64cache[data] = s
+    return s
+end
+local function pngSize(data)
+    local a, b, c, d, e, f, g, h = string.byte(data, 17, 24)
+    return a * 16777216 + b * 65536 + c * 256 + d, e * 16777216 + f * 65536 + g * 256 + h
+end
 local function gradCss(grad, base, trans)
     local rot = prop(grad, "Rotation") or 0
     -- Offset moves the gradient in the element's scale space; project it on the gradient's direction
@@ -84,11 +103,23 @@ local function enabledGrad(i)
     return nil
 end
 
+-- { family, weight, line height in em }: TextSize is the line height, so the CSS font size is TextSize / line
 local fonts = {
-    GothamBlack = { "Inter", 900 }, GothamBold = { "Inter", 700 }, GothamMedium = { "Inter", 500 }, Gotham = { "Inter", 400 },
-    GothamSemibold = { "Inter", 600 }, SourceSans = { "Inter", 400 }, SourceSansBold = { "Inter", 700 }, Code = { "JetBrains Mono", 400 },
-    RobotoMono = { "JetBrains Mono", 400 }, Arcade = { "JetBrains Mono", 700 },
+    GothamBlack = { "Montserrat", 900, 1.219 }, GothamBold = { "Montserrat", 700, 1.219 }, GothamMedium = { "Montserrat", 500, 1.219 }, Gotham = { "Montserrat", 400, 1.219 },
+    GothamSemibold = { "Montserrat", 600, 1.219 }, SourceSans = { "Inter", 400, 1.25 }, SourceSansBold = { "Inter", 700, 1.25 }, Code = { "Inconsolata", 400, 1.049 },
+    RobotoMono = { "Inconsolata", 400, 1.049 }, Arcade = { "Inconsolata", 700, 1.049 },
 }
+-- fonts=<folder with montserrat-latin-<weight>-normal.woff2 and inconsolata-latin-400-normal.woff2>; without it installed fonts are used
+local function fontFaces()
+    local dir = Sim.options.fonts
+    if not dir then return "" end
+    local out = {}
+    for _, w in ipairs({ 400, 500, 600, 700, 900 }) do
+        out[#out + 1] = string.format("@font-face{font-family:Montserrat;font-weight:%d;src:url(file://%s/montserrat-latin-%d-normal.woff2);}", w, dir, w)
+    end
+    out[#out + 1] = string.format("@font-face{font-family:Inconsolata;src:url(file://%s/inconsolata-latin-400-normal.woff2);}", dir)
+    return table.concat(out)
+end
 local function richToHtml(text, baseColor)
     -- only <font color="#rrggbb">...</font> and escaped entities are produced by the hub's rich text
     local out = {}
@@ -115,6 +146,7 @@ function R.html(opts)
     local function w(s) out[#out + 1] = s end
     w('<!DOCTYPE html><html><head><meta charset="utf-8"><style>')
     w('html,body{margin:0;padding:0;}')
+    w(fontFaces())
     w(string.format('#screen{position:relative;width:%dpx;height:%dpx;overflow:hidden;font-family:Inter,"Noto Color Emoji",sans-serif;', vp.X, vp.Y))
     w(opts.backdrop or 'background:radial-gradient(ellipse at 30% 20%,#6fb6e8 0%,#3d7fb5 35%,#1d4e7a 60%,#123352 100%);')
     w('}')
@@ -122,7 +154,35 @@ function R.html(opts)
     w('.t{position:absolute;inset:0;display:flex;box-sizing:border-box;overflow:hidden;}')
     w('.t span.x{display:block;max-width:100%;}')
     w('</style></head><body><div id="screen">')
-    if opts.scene then w(opts.scene) end
+    if opts.scene then
+        -- a Lighting BlurEffect blurs the 3D view (the painted scene) but never the GUI
+        local blur = 0
+        local lighting = Sim.game and Sim.game:FindFirstChildOfClass("Lighting")
+        if lighting then
+            for _, k in ipairs(kids(lighting)) do
+                if cls(k) == "BlurEffect" and prop(k, "Enabled") ~= false then blur = math.max(blur, prop(k, "Size") or 0) end
+            end
+        end
+        if blur > 0.05 then
+            w(string.format('<div style="position:absolute;inset:-24px;filter:blur(%.1fpx);">%s</div>', blur * 0.5, opts.scene))
+        else
+            w(opts.scene)
+        end
+    end
+    -- one CSS class per image file, so a sprite sheet used by hundreds of labels is embedded once
+    local imgClass, imgCount = {}, 0
+    for _, e in ipairs(list) do
+        if isA(e.inst, "ImageLabel") or isA(e.inst, "ImageButton") then
+            local data, file = Sim.imageFile(prop(e.inst, "Image"))
+            if data and not imgClass[file] and Sim.options.art ~= "fail" then
+                imgCount += 1
+                imgClass[file] = "img" .. imgCount
+                local uri = "url(data:image/png;base64," .. base64(data) .. ")"
+                w(string.format("<style>.%s{-webkit-mask-image:%s;mask-image:%s;-webkit-mask-repeat:no-repeat;} .%ss{-webkit-mask-box-image-source:%s;}</style>",
+                    imgClass[file], uri, uri, imgClass[file], uri))
+            end
+        end
+    end
     local function paintOne(e)
         local inst, r = e.inst, e.rect
         local c = cls(inst)
@@ -138,6 +198,8 @@ function R.html(opts)
                 st(string.format("clip-path:inset(%.1fpx %.1fpx %.1fpx %.1fpx);", top, right, bottom, left))
             end
         end
+        local rot = prop(inst, "Rotation") or 0
+        if rot ~= 0 then st(string.format("transform:rotate(%.2fdeg);", rot)) end
         local radius = 0
         local uc = childOf(inst, "UICorner")
         if uc then
@@ -177,15 +239,39 @@ function R.html(opts)
                 local cp = prop(inst, "CanvasPosition")
                 local frac = r.h / ch
                 local th = math.max(r.h * frac, 16)
-                local ty = (cp.Y * scale) / math.max(ch - r.h, 1) * (r.h - th)
+                local ty = cp.Y * Sim.canvasUnit(scale) / math.max(ch - r.h, 1) * (r.h - th)
                 inner = inner .. string.format('<div style="position:absolute;right:0;top:%.1fpx;width:%.1fpx;height:%.1fpx;border-radius:%.1fpx;background:%s;"></div>',
                     ty, thick, th, thick / 2, rgba(prop(inst, "ScrollBarImageColor3"), prop(inst, "ScrollBarImageTransparency")))
             end
         end
         if isA(inst, "ImageLabel") or isA(inst, "ImageButton") then
             local img = tostring(prop(inst, "Image") or "")
-            if string.find(img, "AvatarHeadShot", 1, true) then
-                inner = inner .. '<div style="position:absolute;inset:0;border-radius:inherit;background:radial-gradient(circle at 50% 38%,#f2c9a0 0 22%,transparent 23%),radial-gradient(ellipse at 50% 100%,#5b8bd9 0 45%,transparent 46%),linear-gradient(#cfe3ff,#9fc3f2);"></div>'
+            local it = prop(inst, "ImageTransparency") or 0
+            if string.find(img, "AvatarHeadShot", 1, true) and it < 0.999 then
+                inner = inner .. string.format('<div style="position:absolute;inset:0;border-radius:inherit;opacity:%.3f;background:radial-gradient(circle at 50%% 38%%,#f2c9a0 0 22%%,transparent 23%%),radial-gradient(ellipse at 50%% 100%%,#5b8bd9 0 45%%,transparent 46%%),linear-gradient(#cfe3ff,#9fc3f2);"></div>', 1 - it)
+            end
+        end
+        if (isA(inst, "ImageLabel") or isA(inst, "ImageButton")) and (prop(inst, "ImageTransparency") or 0) < 0.999 then
+            -- workspace images: the PNG is the mask, ImageColor3 (or a UIGradient) the paint; the hub's art is all white
+            local data, file = Sim.imageFile(prop(inst, "Image"))
+            local class = data and imgClass[file]
+            if class then
+                local iw, ih = pngSize(data)
+                local color, it = prop(inst, "ImageColor3"), prop(inst, "ImageTransparency") or 0
+                local paint = grad and gradCss(grad, color, it) or rgba(color, it)
+                local ro, rs = prop(inst, "ImageRectOffset"), prop(inst, "ImageRectSize")
+                local sw, sh = (rs.X > 0) and rs.X or iw, (rs.Y > 0) and rs.Y or ih
+                if prop(inst, "ScaleType").Name == "Slice" then
+                    local sc = prop(inst, "SliceCenter")
+                    local k = (prop(inst, "SliceScale") or 1) * scale
+                    local l, t, rr, b = sc.Min.X, sc.Min.Y, iw - sc.Max.X, ih - sc.Max.Y
+                    inner = inner .. string.format('<div class="%ss" style="position:absolute;inset:0;background:%s;-webkit-mask-box-image-slice:%d %d %d %d fill;-webkit-mask-box-image-width:%.1fpx %.1fpx %.1fpx %.1fpx;-webkit-mask-box-image-repeat:stretch;"></div>',
+                        class, paint, t, rr, b, l, t * k, rr * k, b * k, l * k)
+                else
+                    local kx, ky = r.w / sw, r.h / sh
+                    inner = inner .. string.format('<div class="%s" style="position:absolute;inset:0;background:%s;-webkit-mask-size:%.2fpx %.2fpx;-webkit-mask-position:%.2fpx %.2fpx;"></div>',
+                        class, paint, iw * kx, ih * ky, -ro.X * kx, -ro.Y * ky)
+                end
             end
         end
         if isText then
@@ -199,7 +285,7 @@ function R.html(opts)
             end
             if text ~= "" and tt < 0.999 then
                 local fontName = prop(inst, "Font").Name
-                local f = fonts[fontName] or { "Inter", 400 }
+                local f = fonts[fontName] or { "Inter", 400, 1.2 }
                 local size = (prop(inst, "TextSize") or 14) * scale
                 local xa, ya = prop(inst, "TextXAlignment").Name, prop(inst, "TextYAlignment").Name
                 local wrapped = prop(inst, "TextWrapped")
@@ -216,20 +302,21 @@ function R.html(opts)
                 local body
                 if prop(inst, "RichText") and not placeholder then body = richToHtml(text) else body = esc(text) end
                 body = string.gsub(body, "\n", "<br>")
-                local textStyle = string.format("font-family:'%s','Noto Color Emoji',sans-serif;font-weight:%d;font-size:%.1fpx;line-height:%.2f;color:%s;text-align:%s;",
-                    f[1], f[2], size, 1.12, rgba(color, tt), string.lower(xa == "Center" and "center" or xa))
-                if grad and bt >= 0.999 then
-                    textStyle = textStyle .. "background:" .. gradCss(grad, color, tt) .. ";-webkit-background-clip:text;background-clip:text;color:transparent;"
+                local textStyle = string.format("font-family:'%s','Montserrat','Inter','Noto Color Emoji',sans-serif;font-weight:%d;font-size:%.2fpx;line-height:%.2fpx;color:%s;text-align:%s;",
+                    f[1], f[2], size / f[3], size, rgba(color, tt), string.lower(xa == "Center" and "center" or xa))
+                if grad then
+                    -- a UIGradient colours the text of its label as well, over the width of the whole label
+                    textStyle = textStyle .. "width:100%;background:" .. gradCss(grad, color, tt) .. ";-webkit-background-clip:text;background-clip:text;color:transparent;"
                 end
                 if wrapped then
-                    textStyle = textStyle .. "white-space:normal;overflow-wrap:anywhere;"
+                    textStyle = textStyle .. "white-space:pre-wrap;overflow-wrap:anywhere;"
                 else
-                    textStyle = textStyle .. "white-space:nowrap;"
+                    textStyle = textStyle .. "white-space:pre;"
                 end
                 if trunc then textStyle = textStyle .. "overflow:hidden;text-overflow:ellipsis;" end
                 -- Roblox does not clip text to its label unless it is truncated
                 inner = inner .. string.format('<div class="t" style="justify-content:%s;align-items:%s;%s%s"><span class="x" style="%s">%s</span></div>',
-                    jx, jy, pad, trunc and "" or "overflow:visible;", textStyle, body)
+                    jx, jy, pad, (trunc or (isA(inst, "TextBox") and prop(inst, "ClipsDescendants"))) and "" or "overflow:visible;", textStyle, body)
             end
         end
         w('<div class="b" style="' .. table.concat(styles) .. '">' .. inner .. "</div>")
