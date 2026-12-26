@@ -378,9 +378,10 @@ local Config = {
     RemoteLogRatePerSecond = 3,
     -- Where "Re-execute after teleport" gets the hub from: the first address that answers with a script is run, then
     -- BFHub.lua in the executor's workspace folder. Put your own address first if you change the script.
+    -- 9.2h: this branch's file. Until 9.2g these were BrandzHub9.lua on main and on another branch, which serve version
+    -- 9.1: every server hop with "Re-execute after teleport" on started that old hub instead of this one.
     LoaderUrls = {
-        "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/main/BrandzHub9.lua",
-        "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/claude/wonderful-mccarthy-bg9kzf/BrandzHub9.lua",
+        "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/claude/keen-keller-t19olz/BrandzHub10.lua",
     },
     SpotsFile = "BFHub_spots.json",
     GiversFile = "BFHub_givers.json",
@@ -2536,7 +2537,9 @@ local function run(src)
     return fn and true or false
 end
 for _, url in ipairs(urls) do
-    local ok, src = pcall(function() return game:HttpGet(url) end)
+    -- a fresh query each time, so GitHub's cache cannot hand out an older copy
+    local fresh = url .. (string.find(url, "?", 1, true) and "&" or "?") .. "v=" .. tostring(os.time())
+    local ok, src = pcall(function() return game:HttpGet(fresh) end)
     if ok and run(src) then return end
 end
 local ok, src = pcall(function() return readfile("BFHub.lua") end)
