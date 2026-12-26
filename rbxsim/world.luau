@@ -499,6 +499,18 @@ function SIM.addIsland(name, pos)
     sp.CFrame = CFrame.new(pos)
     SIM.islands[#SIM.islands + 1] = { name = name, pos = pos }
 end
+-- ground: 400 studs around each island (its height), sea water (Y 0) everywhere else
+SIM.raycast = function(origin, dir)
+    for _, isl in ipairs(SIM.islands) do
+        if (Vector3.new(origin.X, 0, origin.Z) - Vector3.new(isl.pos.X, 0, isl.pos.Z)).Magnitude < 400 then
+            return { Position = Vector3.new(origin.X, isl.pos.Y, origin.Z), Material = Enum.Material.Grass, Normal = Vector3.yAxis, Distance = origin.Y - isl.pos.Y }
+        end
+    end
+    if origin.Y > 0 and origin.Y + dir.Y < 0 then
+        return { Position = Vector3.new(origin.X, 0, origin.Z), Material = Enum.Material.Water, Normal = Vector3.yAxis, Distance = origin.Y }
+    end
+    return nil
+end
 SIM.addIsland("Home", Vector3.new(0, 10, 0))
 SIM.addIsland("Sky Island", Vector3.new(-4800, 900, -2900))
 SIM.addIsland("Desert", Vector3.new(1000, 10, 4400))

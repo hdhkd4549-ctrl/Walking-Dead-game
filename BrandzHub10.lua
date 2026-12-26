@@ -327,7 +327,9 @@ local Config = {
     SeaEvent = {
         BuyCommand = "BuyBoat",
         Boats = { "Guardian", "PirateGrandBrigade", "MarineGrandBrigade", "PirateBrigade", "MarineBrigade", "PirateSloop", "MarineSloop", "Beast Hunter" },
-        DealerNames = { "boat dealer" }, -- lowercase part of an NPC name in workspace.NPCs (guess; the Sea 3 spot below is vihieufarm's)
+        -- lowercase parts of an NPC name in workspace.NPCs / ReplicatedStorage.NPCs, best first (guesses; the Sea 3
+        -- spot below is vihieufarm's). Sea > "Sea diagnose" lists every NPC with "boat" in its name.
+        DealerNames = { "boat dealer", "boat" },
         Dealer = { ["Sea 3"] = Vector3.new(-16927.451, 9.086, 433.864) },
         DealerReach = 12,
         Zones = { -- Sea 3 only
@@ -418,7 +420,11 @@ local Config = {
     -- Teleport and reset, as vihieufarm's BTP() does it (read Dec 2026; vihieufarm defines it but never calls it): set
     -- Humanoid.Health = 0 and put the root on the target every 0.5 s until the new character stands within 2000 studs.
     -- The user reports that you then respawn on the island you died over (islands only). Not measured here.
-    TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12 },
+    TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12,
+        -- 9.2f: the user saw it put them in the water. It now dies only over land: the island point (workspace._WorldOrigin
+        -- .Locations children, SpawnLocations) nearest to the goal, checked by a ray down that must hit ground, not water.
+        -- One death per trip; respawn wait up to RespawnWait s. Saves at least MinSaving studs or it flies.
+        RespawnWait = 12, MinSaving = 1500, RayHeight = 900 },
     SecretLevelsText = "secret levels available",
     XpCodes = {
         { "SUB2GAMERROBOT_EXP1", 30 }, { "EASTEREXP", 20 }, { "LIGHTNINGABUSE", 20 }, { "SUB2CAPTAINMAUI", 20 }, { "Axiore", 20 }, { "Bluxxy", 20 }, { "JCWK", 20 }, { "TantaiGaming", 15 },
@@ -766,33 +772,102 @@ end
 -- Teleport and reset (Config.TpReset, Farm > "Teleport and reset (islands)")
 X.tpr = { active = false, doneT = -1e9, uses = 0, fails = 0 }
 function X.tpr.recent() return X.tpr.active or os.clock() - X.tpr.doneT < 15 end
-function X.tpr.run(target)
-    local T, cfg = X.tpr, Config.TpReset
-    if T.active then return end
-    T.active, T.uses = true, T.uses + 1
-    task.spawn(function()
-        local tries = 0
-        while not State.unloaded and tries < cfg.MaxTries do
-            tries = tries + 1
-            local char = LocalPlayer.Character
-            local hrp = char and char:FindFirstChild("HumanoidRootPart")
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            if hrp and (hrp.Position - target).Magnitude <= cfg.Arrive and hum and hum.Health > 0 and tries > 1 then break end
-            if hum and hrp then
-                -- over the target first, then dead: the body is already there whenever the game reads where you died
-                pcall(function() hrp.CFrame = CFrame.new(target) end)
-                pcall(function() hum.Health = 0 end)
-            end
-            task.wait(cfg.Interval)
+-- ground under a point, or nil over water / nothing
+function X.tpr.ground(pos)
+    local cfg = Config.TpReset
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = {}
+    if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
+    local boats = Workspace:FindFirstChild("Boats")
+    if boats then ignore[#ignore + 1] = boats end
+    params.FilterDescendantsInstances = ignore
+    local from = Vector3.new(pos.X, math.max(pos.Y, 0) + cfg.RayHeight, pos.Z)
+    local ok, hit = pcall(function() return Workspace:Raycast(from, Vector3.new(0, -cfg.RayHeight * 2.5, 0), params) end)
+    if not (ok and hit) then return nil, "no ground under it" end
+    if hit.Material == Enum.Material.Water then return nil, "water" end
+    return hit.Position + Vector3.new(0, 4, 0)
+end
+X.tpr.cache = { t = -1e9, list = {} }
+function X.tpr.islandPoints()
+    local C = X.tpr.cache
+    if os.clock() - C.t < 60 then return C.list end
+    local list = {}
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local loc = wo and wo:FindFirstChild("Locations")
+    for _, c in ipairs(loc and loc:GetChildren() or {}) do
+        local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or c:IsA("Model") and c:GetPivot() or nil end)
+        if ok and cf and isFiniteVec(cf.Position) then list[#list + 1] = { name = c.Name, pos = cf.Position } end
+    end
+    for _, sp in ipairs(X.bfs(function(i) return i:IsA("SpawnLocation") end, 5, 200)) do
+        list[#list + 1] = { name = sp.Name, pos = sp.Position }
+    end
+    C.t, C.list = os.clock(), list
+    return list
+end
+-- where to die for a trip to dest: { pos = ground point, name = island } or nil, why
+function X.tpr.landSpot(dest, from)
+    local cfg = Config.TpReset
+    local cands = {}
+    for _, p in ipairs(X.tpr.islandPoints()) do cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude } end
+    table.insert(cands, 1, { name = "the goal itself", pos = dest, d = 0 })
+    table.sort(cands, function(a, b) return a.d < b.d end)
+    local why = "no island near the goal"
+    for i = 1, math.min(#cands, 8) do
+        local c = cands[i]
+        if (from - dest).Magnitude - (from - c.pos).Magnitude < -cfg.MinSaving or (c.pos - dest).Magnitude > (from - dest).Magnitude - cfg.MinSaving then
+            -- this point does not bring you closer by enough
+        else
+            local g, w = X.tpr.ground(c.pos)
+            if g then return { pos = g, name = c.name } end
+            why = c.name .. ": " .. tostring(w)
         end
-        local hrp = getHRP()
-        local ok = hrp and (hrp.Position - target).Magnitude <= cfg.Arrive
+    end
+    return nil, why
+end
+function X.tpr.run(dest)
+    local T, cfg = X.tpr, Config.TpReset
+    if T.active then return false end
+    local hrp0 = getHRP()
+    if not hrp0 then return false end
+    local spot, why = X.tpr.landSpot(dest, hrp0.Position)
+    if not spot then
+        T.last = "flying: " .. tostring(why)
+        T.cool = os.clock() + 20
+        return false
+    end
+    local target = spot.pos
+    T.active, T.uses = true, T.uses + 1
+    T.last = "dying over " .. spot.name
+    Log.add("info", string.format("teleport and reset: over %s (%.0f studs from the goal)", spot.name, (target - dest).Magnitude))
+    task.spawn(function()
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum and hrp then
+            -- over the island first, then dead (vihieufarm BTP), and keep the body there until the respawn
+            pcall(function() hrp.CFrame = CFrame.new(target) end)
+            pcall(function() hum.Health = 0 end)
+            local t0 = os.clock()
+            while not State.unloaded and os.clock() - t0 < cfg.RespawnWait and LocalPlayer.Character == char do
+                pcall(function() if hrp.Parent then hrp.CFrame = CFrame.new(target) end end)
+                task.wait(cfg.Interval / 5)
+            end
+            local t1 = os.clock()
+            while os.clock() - t1 < 3 and not getHRP() do task.wait(0.1) end
+            task.wait(0.3)
+        end
+        local hrpN = getHRP()
+        local ok = hrpN and (hrpN.Position - target).Magnitude <= cfg.Arrive
         if not ok then
             T.fails = T.fails + 1
-            notifyOnce("tpr", "Teleport and reset", "You did not respawn near the target: flying instead. Works only over islands.", "warn")
+            T.last = "respawned far from " .. spot.name .. ": flying"
+            notifyOnce("tpr", "Teleport and reset", "You respawned far from " .. spot.name .. " (your spawn point decides): flying instead, no more resets for 5 min.", "warn")
+        else
+            T.last = "respawned at " .. spot.name
         end
         T.active, T.doneT, T.lastOk = false, os.clock(), ok
-        T.cool = os.clock() + (ok and 5 or 60)
+        T.cool = os.clock() + (ok and 5 or 300)
     end)
 end
 X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capUntil = 0, total = 0 }
@@ -860,7 +935,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     if X.tpr.active then return end
     if State.tpReset and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
         local hum = getHum()
-        if hum and hum.Health > 0 and not hum.SeatPart then X.tpr.run(cf.Position) return end
+        if hum and hum.Health > 0 and not hum.SeatPart and X.tpr.run(cf.Position) then return end
     end
     if os.clock() < rb.pauseUntil then
         -- resync pause: stand still where the server put us
@@ -2971,29 +3046,31 @@ end
 function X.boatDealer()
     local cfg = Config.SeaEvent
     local hrp = getHRP()
-    local best, bestD
-    for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
-        for _, n in ipairs(folder and folder:GetChildren() or {}) do
-            local l = string.lower(n.Name)
-            for _, pat in ipairs(cfg.DealerNames) do
-                if string.find(l, pat, 1, true) then
+    for _, pat in ipairs(cfg.DealerNames) do -- the first pattern that finds anything wins, nearest of those
+        local best, bestD, bestName
+        for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
+            for _, n in ipairs(folder and folder:GetChildren() or {}) do
+                if string.find(string.lower(n.Name), pat, 1, true) then
                     local ok, cf = pcall(function() return n:GetPivot() end)
-                    if ok and isFiniteVec(cf.Position) then
+                    if ok and isFiniteVec(cf.Position) and cf.Position.Magnitude > 1 then
                         local d = hrp and (cf.Position - hrp.Position).Magnitude or 0
-                        if not bestD or d < bestD then best, bestD = cf.Position, d end
+                        if not bestD or d < bestD then best, bestD, bestName = cf.Position, d, n.Name end
                     end
                 end
             end
         end
+        if best then return best, bestName end
     end
-    return best or cfg.Dealer[Config.Places[game.PlaceId] or ""]
+    local fixed = cfg.Dealer[Config.Places[game.PlaceId] or ""]
+    return fixed, fixed and "vihieufarm's Sea 3 dealer spot" or nil
 end
 X.boatBuy = { busy = false, t = -1e9, tries = 0, last = "not tried" }
 function X.getBoat()
     local B = X.boatBuy
     if B.busy or os.clock() - B.t < 12 then return end
     if X.ownBoat() then return end
-    local dealer = X.boatDealer()
+    local dealer, dealerName = X.boatDealer()
+    B.dealer = dealerName
     if not dealer then
         notifyOnce("nodealer", "Boats", "No boat dealer found in workspace.NPCs here. Stand next to one and press Sea > Buy boat now.", "warn")
         return
@@ -5401,7 +5478,21 @@ function X.boatFlyFrame(dt)
     if not State.boatFly then return end
     local hum = getHum()
     local seat = hum and hum.SeatPart
-    if not seat then B.state = "sit on a boat first" return end
+    if not seat then
+        -- 9.2f: your own boat is there: sit on it (the user: "the flying doesn't work" without a boat under them)
+        local own = X.ownBoat and X.ownBoat()
+        local ownSeat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
+        if ownSeat and hum and not ownSeat.Occupant and os.clock() - (B.sitT or 0) > 3 then
+            B.sitT = os.clock()
+            local hrp = getHRP()
+            if hrp then hrp.CFrame = ownSeat.CFrame + Vector3.new(0, 2.5, 0) end
+            pcall(function() ownSeat:Sit(hum) end)
+            B.state = "sitting on your boat"
+            return
+        end
+        B.state = own and "your boat's seat is taken" or "no boat: Sea > Buy boat now, or sit on one"
+        return
+    end
     local boat = X.boatModel(seat)
     if not boat then B.state = "seat is not in a boat model" return end
     dt = math.min(dt, 1 / 30)
@@ -11423,6 +11514,37 @@ end)
         "Auto drive / Auto sea event: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
     seaTab.Dropdown("Boat to buy", Config.SeaEvent.Boats, State.seaBoatName, function(v) State.seaBoatName = v end)
     seaTab.Button("Buy boat now", function() X.boatBuy.t = -1e9 X.getBoat() end)
+    function X.seaDiagnose()
+        local function L(t) Log.add("sea", t) end
+        local hum = getHum()
+        L("place " .. tostring(game.PlaceId) .. " = " .. tostring(Config.Places[game.PlaceId] or "unknown sea"))
+        local boats = Workspace:FindFirstChild("Boats")
+        L("workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
+        for i, b in ipairs(boats and boats:GetChildren() or {}) do
+            if i > 15 then break end
+            local o = b:FindFirstChild("Owner")
+            local seat = b:FindFirstChildWhichIsA("VehicleSeat", true) or b:FindFirstChildWhichIsA("Seat", true)
+            L(string.format("  %s | Owner %s (%s) | seat %s", b.Name, o and tostring(o.Value) or "none", o and o.ClassName or "-", seat and seat.ClassName or "none"))
+        end
+        L("your boat: " .. tostring(X.ownBoat() and X.ownBoat().Name or "none"))
+        local n = 0
+        for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
+            for _, c in ipairs(folder and folder:GetChildren() or {}) do
+                if string.find(string.lower(c.Name), "boat", 1, true) or string.find(string.lower(c.Name), "ship", 1, true) then
+                    n = n + 1
+                    local ok, cf = pcall(function() return c:GetPivot() end)
+                    if n <= 15 then L(string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
+                end
+            end
+        end
+        L(n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(select(2, X.boatDealer())))
+        L("last buy: " .. tostring(X.boatBuy.last) .. " | tries " .. X.boatBuy.tries)
+        L("seated on: " .. tostring(hum and hum.SeatPart and hum.SeatPart:GetFullName() or "nothing"))
+        L(X.boatFlyStatus())
+        L("sea targets now: " .. #scanSeaTargets())
+        notify("Sea", "Diagnose written to Console. Copy it and send it.", "ok")
+    end
+    seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end)
     seaTab.Button("Sit on my boat", function()
         local own = X.ownBoat()
         local seat = own and own:FindFirstChildWhichIsA("VehicleSeat", true)
@@ -13511,6 +13633,27 @@ local christmasTab = win.Tab("Christmas")
             end
             return true
         end
+        -- 9.2f: every way the game may take an interaction, at once and without the hold time (the user: "it doesn't
+        -- interact with the NPCs really fast"). Returns how many prompts / click detectors / touch parts it used.
+        local function interact(inst)
+            local hrp = getHRP()
+            local n = 0
+            for _, d in ipairs(inst:IsA("BasePart") and { inst } or inst:GetDescendants()) do
+                if d:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+                    pcall(function() d.HoldDuration = 0 d.RequiresLineOfSight = false end)
+                    pcall(fireproximityprompt, d)
+                    n = n + 1
+                elseif d:IsA("ClickDetector") and type(fireclickdetector) == "function" then
+                    pcall(fireclickdetector, d)
+                    n = n + 1
+                elseif hrp and Cap.touch and d:IsA("BasePart") and d:FindFirstChildOfClass("TouchTransmitter") then
+                    pcall(firetouchinterest, hrp, d, 0)
+                    pcall(firetouchinterest, hrp, d, 1)
+                    n = n + 1
+                end
+            end
+            return n
+        end
         local function dropInto(ch, run)
             local sp = markSpot(ch.pos)
             local top, bottom = -math.huge, math.huge
@@ -13524,21 +13667,24 @@ local christmasTab = win.Tab("Christmas")
             if top == -math.huge then top, bottom = ch.pos.Y + 5, ch.pos.Y - 5 end
             local x, z = ch.pos.X, ch.pos.Z
             if not go(CFrame.new(x, top + 12, z), run) then return false end
+            interact(ch.inst)
+            -- straight down: a short drop is a teleport, not a flight
             local hrp = getHRP()
-            for _, p in ipairs(parts) do
-                if hrp and Cap.touch and p:IsA("BasePart") and p:FindFirstChildOfClass("TouchTransmitter") then
-                    pcall(firetouchinterest, hrp, p, 0)
-                    pcall(firetouchinterest, hrp, p, 1)
-                end
+            if hrp then
+                hrp.CFrame = CFrame.new(x, bottom + 2, z)
+                hrp.AssemblyLinearVelocity = Vector3.zero
             end
-            if not go(CFrame.new(x, bottom + 2, z), run) then return false end
-            if not hold(1, run) then return false end
+            interact(ch.inst)
+            if not hold(0.3, run) then return false end
             sp.open, sp.done = os.clock(), os.clock()
             local function going() return S.chimney and C.run == run end
             local function status(text) deliverStatus.Set("Chimneys: " .. text) end
-            waitForSpawn(sp, going, status, false)
+            waitForSpawn(sp, going, status, false, 1)
             killSpawned(going, status)
-            return go(CFrame.new(x, top + 12, z), run)
+            -- up again by teleport; the flight to the next chimney starts from above the roofs
+            local me = getHRP()
+            if me then me.CFrame = CFrame.new(x, top + 12, z) end
+            return true
         end
         local function deliverRound(run)
             local _, npCf = XM.northPole(false)
@@ -13552,11 +13698,16 @@ local christmasTab = win.Tab("Christmas")
             if santa then
                 deliverStatus.Set("Chimneys: going to Santa")
                 if not go(CFrame.new(santa.pos + Vector3.new(0, 1, 6)), run) then return end
-                local prompt = santa.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
-                if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
-                notify("Chimneys", "Talk to Santa and take the gifts. Deliveries start in 12 seconds.", "ok")
-                deliverStatus.Set("Chimneys: accept the gifts from Santa now")
-                if not hold(12, run) then return end
+                local used = interact(santa.inst)
+                if used > 0 then
+                    -- the hub talked to Santa itself (prompt / click): a short wait for the batch, then go
+                    deliverStatus.Set("Chimneys: took the gifts from Santa (" .. used .. " interaction(s))")
+                    if not hold(1.5, run) then return end
+                else
+                    notify("Chimneys", "Santa has no prompt the hub can use: talk to him and take the gifts. Deliveries start in 8 seconds.", "ok")
+                    deliverStatus.Set("Chimneys: accept the gifts from Santa now")
+                    if not hold(8, run) then return end
+                end
             else
                 notify("Chimneys", "Santa was not found. If you already hold the gifts this still works.", "warn")
             end

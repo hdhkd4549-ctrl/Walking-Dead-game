@@ -33,6 +33,47 @@ SIM.christmasTests = function(H, reg, set, check, arena, threadErrors, logHas, l
         other:Destroy()
         g:Destroy()
     end
+    -- chimney round: Santa with a held prompt, 4 chimneys; the round must take the gifts itself and be quick
+    do
+        arena(0)
+        local base = Vector3.new(-2000, 20, 2000)
+        local santa = Instance.new("Model")
+        santa.Name = "Santa Claus"
+        local sp = Instance.new("Part")
+        sp.Name = "HumanoidRootPart"
+        sp.CFrame = CFrame.new(base)
+        sp.Parent = santa
+        local pp = Instance.new("ProximityPrompt")
+        pp.HoldDuration = 2
+        pp.Parent = sp
+        santa.Parent = workspace.NPCs
+        local used = {}
+        SIM.onPrompt = function(p) used[#used + 1] = p.HoldDuration end
+        for i = 1, 4 do
+            local c = Instance.new("Part")
+            c.Name = "Chimney"
+            c.Size = Vector3.new(6, 12, 6)
+            c.CFrame = CFrame.new(base + Vector3.new(60 * i, 0, 40))
+            c.Parent = workspace.Map
+        end
+        SIM.placePlayer(base + Vector3.new(0, 5, 10))
+        local t0 = SIM.now
+        set("Christmas/Auto chimney delivery", true)
+        local fin = false
+        while SIM.now - t0 < 60 do
+            SIM.run(0.5)
+            for i = #SIM.hubLog, math.max(1, #SIM.hubLog - 5), -1 do
+                if SIM.hubLog[i]:find("chimney round finished, visited 4") then fin = true end
+            end
+            if fin then break end
+        end
+        set("Christmas/Auto chimney delivery", false)
+        SIM.onPrompt = nil
+        check("chimneys: Santa's prompt is used at once (hold time 0)", used[1] == 0, #used .. " prompt(s), hold " .. tostring(used[1]))
+        check("chimneys: round of 4 finished quickly", fin and SIM.now - t0 < 15, string.format("%s in %.1f s", fin and "finished" or "not finished", SIM.now - t0))
+        for _, c in ipairs(workspace.Map:GetChildren()) do if c.Name == "Chimney" then c:Destroy() end end
+        santa:Destroy()
+    end
     local mark = logMark()
     -- a pile near you and a few spread out
     local spots = { Vector3.new(30, 8, 0), Vector3.new(34, 8, 4), Vector3.new(-60, 8, 40), Vector3.new(120, 8, -80), Vector3.new(0, 8, 200) }
