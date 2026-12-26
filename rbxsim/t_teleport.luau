@@ -153,3 +153,102 @@ table.insert(SIM.extraTests, { name = "teleport: water safety", fn = function(H,
     reset(H)
     H.X.mv.hold = nil
 end })
+
+-- portals: CommF_("requestEntrance", v) puts you 5 studs above v when SIM.rules.entrances is on (invented, after
+-- vihieufarm's use of it); off: the server answers nothing and you stay where you are
+SIM.rules.entrances = false
+SIM.entranceAsks = {}
+do
+    local prev = SIM.commF
+    SIM.commF = function(cmd, ...)
+        if cmd == "requestEntrance" then
+            local v = ...
+            table.insert(SIM.entranceAsks, v)
+            if SIM.rules.entrances and typeof(v) == "Vector3" then SIM.placePlayer(v + V3(0, 5, 0)) end
+            return nil
+        end
+        if prev then return prev(cmd, ...) end
+        return nil
+    end
+end
+
+table.insert(SIM.extraTests, { name = "teleport: portals", fn = function(H, reg, set, check, arena, threadErrors)
+    local P, list = H.X.portal, H.Config.Portals.List
+    SIM.rules.playerGravity = true
+    reset(H)
+    local test = { sea = "Sea 1", name = "Test harbour", at = V3(6000, 60, 0), radius = 1500 }
+    table.insert(list, test)
+    local dest = V3(6200, 60, 200)
+    check("the portal list has entrances for every sea (from vihieufarm)", #list >= 10, #list .. " entries")
+
+    -- the server moves you: one request, then the last few hundred studs by air
+    SIM.rules.entrances = true
+    SIM.entranceAsks = {}
+    SIM.inSea = 0
+    local w0 = P.worked
+    H.travelTo(CFrame.new(dest))
+    local okA, tA = runUntil(function() return H.State.goal == nil end, 30)
+    say(string.format("  info  6200 studs to a portal area: %.1f s, %d requests | %s", tA, #SIM.entranceAsks, H.X.portal.status()))
+    check("portal: a trip into a portal area asks the server once", #SIM.entranceAsks == 1 and SIM.entranceAsks[1] == test.at, #SIM.entranceAsks .. " requests")
+    check("portal: after the move it flies the rest and arrives fast", okA and tA < 6 and (pos() - dest).Magnitude < 3, string.format("%.1f s", tA))
+    check("portal: the move is logged as worked", P.worked == w0 + 1 and tostring(P.last):find("worked") ~= nil, tostring(P.last))
+    check("portal: no fall into the sea on the way", SIM.inSea == 0, SIM.inSea .. " frames")
+
+    -- the server ignores it: asks once, holds still while it waits, then flies
+    reset(H)
+    P.cool, P.fails = {}, {}
+    SIM.rules.entrances = false
+    SIM.entranceAsks = {}
+    SIM.inSea = 0
+    H.travelTo(CFrame.new(dest))
+    SIM.run(0.2)
+    local held = pos()
+    SIM.run(2)
+    local stillHeld = (pos() - held).Magnitude < 1 and P.busy
+    local okB, tB = runUntil(function() return H.State.goal == nil end, 60)
+    say(string.format("  info  server ignores it: %d requests, held while waiting %s, arrived %s in %.1f s | %s", #SIM.entranceAsks, tostring(stillHeld), tostring(okB), tB, tostring(P.last)))
+    check("portal: when the server ignores it you are held still while it waits", stillHeld, H.X.v3s(pos()))
+    check("portal: not moved: flies instead and still arrives", okB and (pos() - dest).Magnitude < 3 and #SIM.entranceAsks == 1, string.format("%d requests", #SIM.entranceAsks))
+    check("portal: the failure is logged and that entrance waits", tostring(P.last):find("did not move you") ~= nil and (P.cool[test.name] or 0) > SIM.now, tostring(P.last))
+    -- within its wait: no new request
+    reset(H)
+    SIM.entranceAsks = {}
+    H.travelTo(CFrame.new(dest))
+    SIM.run(1)
+    check("portal: within the wait after a failure it does not ask again", #SIM.entranceAsks == 0 and not P.busy, #SIM.entranceAsks .. " requests")
+    H.clearGoal()
+
+    -- trips that must not use it
+    reset(H)
+    P.cool, P.fails = {}, {}
+    SIM.rules.entrances = true
+    SIM.entranceAsks = {}
+    H.setGoal("gifttour", function() return CFrame.new(dest) end, 350, true)
+    SIM.run(1)
+    H.clearGoal()
+    reset(H)
+    H.State.raidMode = true
+    H.setGoal("spawn", function() return CFrame.new(dest) end, 350, false)
+    SIM.run(1)
+    H.clearGoal()
+    H.State.raidMode = false
+    reset(H)
+    SIM.placePlayer(V3(4400, 60, 0))
+    H.travelTo(CFrame.new(V3(6100, 60, 0)))
+    SIM.run(1)
+    H.clearGoal()
+    check("portal: never for gifts, raids or short trips", #SIM.entranceAsks == 0, #SIM.entranceAsks .. " requests")
+    reset(H)
+    H.State.portals = false
+    H.travelTo(CFrame.new(dest))
+    SIM.run(1)
+    H.clearGoal()
+    H.State.portals = true
+    check("portal: \"Use portals\" off: never asks", #SIM.entranceAsks == 0, #SIM.entranceAsks .. " requests")
+
+    for i = #list, 1, -1 do if list[i] == test then table.remove(list, i) end end
+    SIM.rules.entrances = false
+    SIM.rules.playerGravity = false
+    reset(H)
+    H.X.mv.hold = nil
+end })

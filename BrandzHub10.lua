@@ -473,6 +473,37 @@ local Config = {
     -- The numbers are this hub's choice, uncalibrated.
     WaterSafe = { Height = 50, MinClear = 6, NearDest = 150, Lookahead = 40, ProbeDepth = 3000, HoldTime = 120, Moved = 6,
         DefaultY = 0 },
+    -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
+    -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
+    -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
+    -- 0.1-0.5 s and flies the last few hundred studs; it passes the entrance next to where it wants to be, so this expects
+    -- the server to put you near `at`. Every quest, farm and island trip uses it (movement layer, Farm > "Use portals"):
+    -- when the goal lies within `radius` of an entrance and you are outside it, it asks once, holds you still up to Wait s
+    -- for the move, then flies on. Not moved: it flies, and that entrance waits FailCooldown s (doubled after each further
+    -- failure, at most 1800 s). The radii, MinTrip and MinSaving are this hub's choice, uncalibrated.
+    Portals = { Command = "requestEntrance", MinTrip = 3000, MinSaving = 1500, Wait = 4, Cooldown = 15, FailCooldown = 120,
+        List = {
+            -- vihieufarm 2029 (Shanda quest, level 475), 10191 "Sky"
+            { sea = "Sea 1", name = "Upper Skylands", at = Vector3.new(-7894.6176757813, 5547.1416015625, -380.29119873047), radius = 2500 },
+            -- vihieufarm 2019 (God's Guard quest, level 450, asked only from more than 10000 studs away), 2605 (Angel Wings)
+            { sea = "Sea 1", name = "Skylands (God's Guard)", at = Vector3.new(-4607.82275, 872.54248, -1667.55688), radius = 800 },
+            -- vihieufarm 1999 and 2009 (Fishman quests, levels 375-449), 10193 "UnderWater"
+            { sea = "Sea 1", name = "Underwater City", at = Vector3.new(61163.8515625, 11.6796875, 1819.7841796875), radius = 3000 },
+            -- vihieufarm 10195 "SwanRoom"
+            { sea = "Sea 2", name = "Swan's room", at = Vector3.new(2285, 15, 905), radius = 300 },
+            -- vihieufarm 2167-2197 (Ship Deckhand to Ship Officer quests, levels 1250-1349), 2641, 10197, 10473, 11537
+            { sea = "Sea 2", name = "Cursed Ship", at = Vector3.new(923.21252441406, 126.9760055542, 32852.83203125), radius = 2000 },
+            -- vihieufarm 4561, 10199, 11891 "Castle On The Sea"
+            { sea = "Sea 3", name = "Castle on the Sea", at = Vector3.new(-5097.93164, 316.447021, -3142.66602), radius = 1000 },
+            -- vihieufarm 5693, 6101, 10201, 11702 "Mansion Cafe"
+            { sea = "Sea 3", name = "Mansion Cafe", at = Vector3.new(-12471.169921875, 374.94024658203, -7551.677734375), radius = 1500 },
+            -- vihieufarm 6073, 7010, 10203 "Hydra Teleport"
+            { sea = "Sea 3", name = "Hydra", at = Vector3.new(5643.4526367188, 1013.0858154297, -340.51025390625), radius = 1000 },
+            -- vihieufarm 6114, 10205 "Canvendish Room"
+            { sea = "Sea 3", name = "Cavendish room", at = Vector3.new(5314.5463867188, 22.562219619751, -127.06755065918), radius = 300 },
+            -- vihieufarm 10207 "Temple of Time" (8085 asks for (28286, 14895, 103))
+            { sea = "Sea 3", name = "Temple of Time", at = Vector3.new(28310.0234, 14895.1123, 109.456741), radius = 3000 },
+        } },
     SecretLevelsText = "secret levels available",
     XpCodes = {
         { "SUB2GAMERROBOT_EXP1", 30 }, { "EASTEREXP", 20 }, { "LIGHTNINGABUSE", 20 }, { "SUB2CAPTAINMAUI", 20 }, { "Axiore", 20 }, { "Bluxxy", 20 }, { "JCWK", 20 }, { "TantaiGaming", 15 },
@@ -679,6 +710,7 @@ local State = {
 -- 9.2h: new settings go below the marker of their area, one field per line (several agents edit this file at once)
 -- [defaults: teleport]
 State.waterSafe = true
+State.portals = true
 
 -- [defaults: sea]
 
@@ -886,11 +918,21 @@ function X.mv.under(pos)
     M.probeCache[key] = { t = now, kind = kind, y = y }
     return kind, y
 end
-function X.mv.holdAt(hrp, pos)
+-- something other than gravity moved the root more than lim studs from pos (gravity only pulls it down)
+function X.mv.jumped(cur, pos, lim)
+    local d = cur - pos
+    return Vector3.new(d.X, 0, d.Z).Magnitude > lim or d.Y > lim
+end
+-- keep the root at pos; with follow, a real move (the server, a teleport) moves the hold there; returns the hold point
+function X.mv.holdAt(hrp, pos, follow)
+    local ok, cur = pcall(function() return hrp.Position end)
+    if not ok then return pos end
+    if follow and X.mv.jumped(cur, pos, follow) then pos = cur end
     pcall(function()
-        if (hrp.Position - pos).Magnitude > 0.05 then hrp.CFrame = CFrame.new(pos) * hrp.CFrame.Rotation end
+        if (cur - pos).Magnitude > 0.05 then hrp.CFrame = CFrame.new(pos) * hrp.CFrame.Rotation end
         hrp.AssemblyLinearVelocity = Vector3.zero
     end)
+    return pos
 end
 -- where to fly this frame: the goal, or a point at the safe height while the way crosses the sea; true = the goal
 function X.mv.safeAim(g, pos, cf)
@@ -954,7 +996,7 @@ function X.mv.idle()
     local okM, md = pcall(function() return hum.MoveDirection end)
     if (okM and md and md.Magnitude > 0.1) or hum.Jump then return M.release("you moved") end
     if os.clock() - h.t > cfg.HoldTime then return M.release(cfg.HoldTime .. " s passed") end
-    if (hrp.Position - h.pos).Magnitude > cfg.Moved then
+    if M.jumped(hrp.Position, h.pos, cfg.Moved) then
         -- something else moved you (the server, a teleport): float on there while it is still over the sea
         if M.under(hrp.Position) == "land" then return M.release("you were moved onto land") end
         local p = hrp.Position
@@ -969,6 +1011,87 @@ function X.mv.status()
         State.waterSafe and "on" or "off", W, src, M.rises, M.raised, M.holds)
     if M.hold then s = s .. string.format(" | holding you now (%d s left)", math.max(0, math.ceil(Config.WaterSafe.HoldTime - (os.clock() - M.hold.t)))) end
     return s
+end
+
+-- Portals (Config.Portals, Farm > "Use portals"): one CommF_ request instead of a long flight across the sea
+X.portal = { busy = false, holdPos = nil, cool = {}, fails = {}, uses = 0, worked = 0, last = nil }
+function X.portal.entries()
+    local sea = Config.Places[game.PlaceId]
+    local out = {}
+    for _, e in ipairs(Config.Portals.List) do
+        if sea == nil or e.sea == sea then out[#out + 1] = e end
+    end
+    return out, sea
+end
+-- the entrance for a trip from `from` to `dest`: the goal lies within its radius and you are outside it
+function X.portal.pick(from, dest)
+    local cfg = Config.Portals
+    local trip = (dest - from).Magnitude
+    if trip < cfg.MinTrip then return nil end
+    local best, bd
+    for _, e in ipairs((X.portal.entries())) do
+        local dd = (dest - e.at).Magnitude
+        if dd <= e.radius and (from - e.at).Magnitude > e.radius and trip - dd >= cfg.MinSaving and (not bd or dd < bd) then best, bd = e, dd end
+    end
+    return best, bd
+end
+-- quest, farm and island trips (not raids, the boat seat, the Sea tab, Christmas, follow or orbit)
+function X.portal.usable(g)
+    if not State.portals or State.raidMode or g.noPortal then return false end
+    local k = g.key
+    return k == "travel" or k == "spawn" or k == "spawnwait" or string.sub(k, 1, 5) == "quest" or string.sub(k, 1, 5) == "hover"
+end
+function X.portal.check(g, hrp, dest)
+    local P = X.portal
+    if P.busy or not P.usable(g) then return false end
+    local e = P.pick(hrp.Position, dest)
+    if not e or os.clock() < (P.cool[e.name] or 0) then return false end
+    g.portalTried = g.portalTried or {}
+    if g.portalTried[e.name] then return false end
+    local hum = getHum()
+    if not hum or hum.Health <= 0 or hum.SeatPart then return false end
+    g.portalTried[e.name] = true
+    P.busy, P.holdPos, P.uses = true, hrp.Position, P.uses + 1
+    local from, n, key = hrp.Position, P.uses, g.key
+    task.spawn(function()
+        local cfg = Config.Portals
+        local t0 = os.clock()
+        Log.add("info", string.format("portal #%d: %s (%s) for a %s trip from %s to %s, %.0f studs: CommF_:InvokeServer(%q, %s)",
+            n, e.name, e.sea, key, X.v3s(from), X.v3s(dest), (dest - from).Magnitude, cfg.Command, X.v3s(e.at)))
+        local res = table.pack(invokeCommF(cfg.Command, e.at))
+        local parts = {}
+        for i = 1, math.min(res.n, 4) do parts[#parts + 1] = tostring(res[i]) end
+        local answer, tAns = table.concat(parts, ", "), os.clock() - t0
+        local t1, moved, at = os.clock(), false, nil
+        repeat
+            local r = getHRP()
+            at = r and r.Position
+            if at and (at - e.at).Magnitude <= e.radius then moved = true break end
+            task.wait(0.1)
+        until State.unloaded or os.clock() - t1 > cfg.Wait
+        if moved then
+            P.fails[e.name], P.cool[e.name], P.worked = 0, os.clock() + cfg.Cooldown, P.worked + 1
+            P.last = string.format("%s worked: moved %.0f studs in %.1f s", e.name, (at - from).Magnitude, os.clock() - t0)
+            Log.add("ok", string.format("portal #%d: %s (pcall/answer: %s after %.1f s; now %s, %.0f studs from the entrance, %.0f from the goal)",
+                n, P.last, answer, tAns, X.v3s(at), (at - e.at).Magnitude, (at - dest).Magnitude))
+        else
+            local k = (P.fails[e.name] or 0) + 1
+            local wait = math.min(cfg.FailCooldown * 2 ^ (k - 1), 1800)
+            P.fails[e.name], P.cool[e.name] = k, os.clock() + wait
+            P.last = string.format("%s: the server did not move you (pcall/answer: %s); flying instead, next try in %d s", e.name, answer, wait)
+            Log.add("warn", string.format("portal #%d: %s (you are at %s, %s from the entrance, %.1f s after asking)",
+                n, P.last, X.v3s(at), at and string.format("%.0f studs", (at - e.at).Magnitude) or "?", os.clock() - t0))
+        end
+        X.rb.last, X.rb.dir = nil, nil
+        P.busy, P.holdPos = false, nil
+    end)
+    return true
+end
+function X.portal.status()
+    local P = X.portal
+    if not State.portals then return "Portals: off" end
+    local list, sea = P.entries()
+    return string.format("Portals (%s, %d entrances, from vihieufarm, unverified): %s", tostring(sea or "unknown sea"), #list, P.last or "not used yet")
 end
 
 -- Teleport and reset (Config.TpReset, Farm > "Teleport and reset (islands)")
@@ -1224,6 +1347,12 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         rb.last, rb.dir = nil, nil -- the reset moves you: no flying, and that jump is no pull-back
         return
     end
+    if X.portal.busy then
+        -- asking the server for a portal: hold still (over the sea too); when the server moves you, the hold moves along
+        rb.last, rb.dir = nil, nil
+        X.portal.holdPos = X.mv.holdAt(hrp, X.portal.holdPos or hrp.Position, 2)
+        return
+    end
     -- snap-back detection: the server teleported us backwards since our last step
     if rb.last and rb.dir then
         local moved = hrp.Position - rb.last
@@ -1232,6 +1361,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
             rb.holdPos = hrp.Position
         end
     end
+    if X.portal.check(g, hrp, cf.Position) then return end
     -- only island trips (9.2g): the user was reset next to Santa and on chimneys, because every long flight used it
     local islandTrip = g.island or g.key == "spawn" or string.sub(g.key, 1, 5) == "quest"
     if State.tpReset and islandTrip and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
@@ -1240,7 +1370,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     end
     if os.clock() < rb.pauseUntil then
         -- resync pause: stand still where the server put us, held there (9.2h) so you do not sink toward the sea
-        X.mv.holdAt(hrp, rb.holdPos or hrp.Position)
+        rb.holdPos = X.mv.holdAt(hrp, rb.holdPos or hrp.Position, 2)
         rb.last, rb.dir = hrp.Position, nil
         return
     end
@@ -10861,6 +10991,9 @@ UI.tprLbl = farmTab.Label("Teleport and reset: not used yet")
 farmTab.Toggle("Stay above the sea", State.waterSafe, function(v) State.waterSafe = v end,
     "Every trip crosses the sea at least " .. Config.WaterSafe.Height .. " studs above it and comes down only over land; when a trip ends over the sea you float there until you move")
 UI.waterLbl = farmTab.Label("Stay above the sea: on")
+farmTab.Toggle("Use portals (requestEntrance)", State.portals, function(v) State.portals = v end,
+    "Quest, farm and island trips to a portal area (Cursed Ship, Underwater City, Upper Skylands, Sea 3 entrances) ask the server once for that entrance instead of flying across the sea. Positions from vihieufarm, unverified; when the server does not move you it flies")
+UI.portalLbl = farmTab.Label("Portals: not used yet")
 farmTab.Slider("Attack interval (uncalibrated)", 0.01, 1, State.attackInterval, function(v) State.attackInterval = v end, 0.01, " s")
 farmTab.Toggle("Auto equip weapon", true, function(v) State.autoEquip = v end)
 farmTab.Toggle("Auto Haki", false, function(v)
@@ -15723,6 +15856,7 @@ function X.uiTick()
     if X.seen(UI.tprLbl) then UI.tprLbl.Set("Teleport and reset: " .. tostring(X.tpr.last or "not used yet") .. (X.tpr.good and (" | works: " .. X.tpr.good) or "")) end
     -- [labels: teleport]
     if X.seen(UI.waterLbl) then UI.waterLbl.Set(X.mv.status()) end
+    if X.seen(UI.portalLbl) then UI.portalLbl.Set(X.portal.status()) end
 
     -- [labels: sea]
 
