@@ -353,6 +353,13 @@ local Config = {
         -- per weapon type the keys pressed, in this order; the tool is picked by its ToolTip (TipOf)
         Skills = { { "Melee", { "Z", "X", "C" } }, { "Sword", { "Z", "X" } }, { "Devil Fruit", { "Z", "X", "C", "V", "F" } }, { "Gun", { "Z", "X" } } },
         SkillGap = 0.35, EquipWait = 0.2, KeyHold = 0.1,
+        -- 9.2h: the cursor aim (no hook) counts as on target within this angle, seen from the camera
+        AimMaxAngle = 4,
+        -- 9.2h: after this many failed purchases in a row the automatic buying waits BuyFailPause s ("Buy boat now" still works)
+        BuyFailMax = 3, BuyFailPause = 300,
+        -- 9.2h: a boat that shows up this close to the dealer right after a purchase is taken as yours, even when its
+        -- Owner value does not match you (so a different Owner format cannot make the hub buy boat after boat)
+        AdoptRadius = 400,
         -- Sea 2 has no danger-zone list: sail this far straight out from where sailing started, then wait there (my choice)
         SailOut = 4000,
         Zones = { -- Sea 3 only
@@ -3198,13 +3205,40 @@ function X.ownBoat()
     for _, b in ipairs(folder:GetChildren()) do
         local o = b:FindFirstChild("Owner")
         local v = o and o:IsA("ValueBase") and o.Value
-        if v == LocalPlayer or (v ~= nil and tostring(v) == LocalPlayer.Name) then return b end
+        if v == nil or v == false then v = b:GetAttribute("Owner") end
+        -- ObjectValue (the Player), StringValue (the name, vihieufarm: tostring(Owner.Value) == plr.Name) or a UserId
+        if v == LocalPlayer or (v ~= nil and (tostring(v) == LocalPlayer.Name or tonumber(v) == LocalPlayer.UserId)) then return b end
     end
     return nil
 end
+-- 9.2h: yours by the Owner value, else the boat in workspace.Boats you sit in, else the one that came out of your last
+-- purchase. Without the fallbacks an Owner value in another format made the hub buy a boat again and again.
+function X.myBoat()
+    local own = X.ownBoat()
+    if own then return own, "owner" end
+    local folder = Workspace:FindFirstChild("Boats")
+    local hum = getHum()
+    local seat = hum and hum.SeatPart
+    if folder and seat and seat:IsDescendantOf(folder) then
+        local b = seat
+        while b.Parent and b.Parent ~= folder do b = b.Parent end
+        if b.Parent == folder then return b, "seated" end
+    end
+    local ad = X.boatBuy and X.boatBuy.adopted
+    if ad and folder and ad:IsDescendantOf(folder) then return ad, "bought" end
+    return nil, nil
+end
 function X.boatSeatOf(boat)
     if not boat then return nil end
+    -- the driver's seat first: vihieufarm uses the boat's own child "VehicleSeat"; passenger Seats only as a last resort
+    local direct = boat:FindFirstChild("VehicleSeat")
+    if direct and direct:IsA("BasePart") then return direct end
     return boat:FindFirstChildWhichIsA("VehicleSeat", true) or boat:FindFirstChildWhichIsA("Seat", true)
+end
+function X.beli()
+    local d = LocalPlayer:FindFirstChild("Data")
+    local b = d and d:FindFirstChild("Beli")
+    return b and b:IsA("ValueBase") and tonumber(b.Value) or nil
 end
 -- boat names: the game's own boat models when it keeps them in ReplicatedStorage (folder "Boats", guessed path, checked
 -- at run time), then vihieufarm's list
@@ -3271,7 +3305,8 @@ X.boatBuy = { busy = false, t = -1e9, tries = 0, last = "not tried" }
 function X.getBoat(force)
     local B = X.boatBuy
     if B.busy or (not force and os.clock() - B.t < 30) then return end
-    if X.ownBoat() then return end
+    if not force and os.clock() < (B.pauseUntil or 0) then return end
+    if X.myBoat() then return end
     local dealer, dealerName, dealerModel = X.boatDealer()
     B.dealer = dealerName
     B.t = os.clock()
@@ -3290,8 +3325,16 @@ function X.getBoat(force)
             local at = dealer + Vector3.new(0, 3, 0)
             local t0, sets = os.clock(), 0
             B.last = "flying to " .. tostring(dealerName)
+            local h0 = getHum()
+            if h0 and h0.SeatPart then -- off the seat first, or the flight drags that boat along
+                h0.Sit = false
+                h0.Jump = true
+                task.wait(0.3)
+            end
             while true do
                 if State.unloaded then error("unloaded") end
+                -- 9.2h: switching Auto sea event off stops the flight (9.2g flew on and bought anyway)
+                if not force and not State.seaAuto then B.cancel = true error("stopped") end
                 local hrp = getHRP()
                 if hrp and (hrp.Position - dealer).Magnitude <= cfg.DealerReach then break end
                 if hrp and not (State.goal and State.goal.key == "boatdealer") then
@@ -3317,27 +3360,61 @@ function X.getBoat(force)
             add(X.teamBoatName(State.seaBoatName))
             add(State.seaBoatName)
             local answers = {}
+            local folder = Workspace:FindFirstChild("Boats")
+            local before = {}
+            for _, b in ipairs(folder and folder:GetChildren() or {}) do before[b] = true end
+            local beli0 = X.beli()
             for _, name in ipairs(names) do
                 local okI, res = invokeCommF(cfg.BuyCommand, name)
                 B.tries = B.tries + 1
                 local said = formatValue(res, 0)
                 answers[#answers + 1] = name .. ": " .. tostring(okI) .. " " .. said
                 Log.add("info", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
-                local t1 = os.clock()
-                while os.clock() - t1 < 6 and not X.ownBoat() do task.wait(0.25) end
+                local t1, newBoat = os.clock(), nil
+                while os.clock() - t1 < 6 and not X.ownBoat() do
+                    task.wait(0.25)
+                    folder = folder or Workspace:FindFirstChild("Boats")
+                    for _, b in ipairs(folder and folder:GetChildren() or {}) do
+                        if not before[b] then
+                            local okP, cf = pcall(function() return b:GetPivot() end)
+                            if okP and (cf.Position - dealer).Magnitude <= cfg.AdoptRadius then newBoat = b end
+                        end
+                    end
+                    if newBoat then break end
+                end
+                local beli1 = X.beli()
+                local paid = (beli0 and beli1) and string.format(" (Beli %.0f -> %.0f)", beli0, beli1) or ""
                 if X.ownBoat() then
-                    B.last = "bought " .. name
+                    B.last, B.fails = "bought " .. name .. paid, 0
+                    notify("Boats", name .. " bought. Boarding it.", "ok")
+                    return
+                end
+                if newBoat then
+                    -- a new boat by the dealer, but its Owner value is not you in any form the hub knows: use it anyway
+                    local o = newBoat:FindFirstChild("Owner")
+                    B.adopted, B.fails = newBoat, 0
+                    B.last = "bought " .. name .. paid .. "; its Owner value (" .. (o and (o.ClassName .. " " .. tostring(o.Value)) or "none") .. ") does not name you, using it as yours"
+                    Log.add("warn", "boats: " .. B.last)
                     notify("Boats", name .. " bought. Boarding it.", "ok")
                     return
                 end
             end
-            error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")")
+            error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")" .. (beli0 and (", Beli " .. beli0) or ""))
         end)
         B.busy = false
-        if not ok then
+        if not ok then clearGoal("boatdealer") end -- a failed flight left the goal set: you kept flying to the dealer
+        if not ok and B.cancel then
+            B.cancel = nil
+            B.last = "stopped: Auto sea event was switched off on the way to the dealer"
+        elseif not ok then
             B.last = tostring(err)
             B.t = os.clock()
-            notify("Boats", "No boat: " .. B.last .. ". Enough money? Right boat for your team (Sea > Boat to buy)?", "err")
+            B.fails = (B.fails or 0) + 1
+            local cfg = Config.SeaEvent
+            local paused = B.fails >= cfg.BuyFailMax
+            if paused then B.pauseUntil, B.fails = os.clock() + cfg.BuyFailPause, 0 end
+            notify("Boats", "No boat: " .. B.last .. ". Enough money? Right boat for your team (Sea > Boat to buy)?"
+                .. (paused and string.format(" Automatic buying waits %d min; Sea > Buy boat now still tries.", cfg.BuyFailPause / 60) or ""), "err")
         end
     end)
 end
@@ -3347,14 +3424,25 @@ function X.sitOnBoat(boat)
     local hum, hrp = getHum(), getHRP()
     local seat = X.boatSeatOf(boat)
     if not (hum and hrp and seat) then return false end
-    if hum.SeatPart == seat then return true end
+    local cur = hum.SeatPart
+    if cur and (cur == seat or cur:IsDescendantOf(boat)) then return true end
     if os.clock() - X.sit.t < 1.5 then return false end
     X.sit.t = os.clock()
+    if cur then
+        -- in another boat's seat: moving now would carry that boat along, so stand up first
+        hum.Sit = false
+        hum.Jump = true
+        return false
+    end
+    if seat:IsA("Seat") or seat:IsA("VehicleSeat") then
+        local okD, dis = pcall(function() return seat.Disabled end)
+        if okD and dis then notifyOnce("seatoff", "Boats", "Your boat's seat is disabled (Seat.Disabled), so nobody can sit on it.", "warn") end
+    end
     if (hrp.Position - seat.Position).Magnitude > 150 then
         -- far: fly there first (a goal of our own, so Teleport and reset leaves it alone)
         if not (State.goal and State.goal.key == "boatseat") then
             setGoal("boatseat", function()
-                local s2 = X.boatSeatOf(X.ownBoat())
+                local s2 = X.boatSeatOf((X.myBoat()))
                 return s2 and CFrame.new(s2.Position + Vector3.new(0, 4, 0)) or nil
             end, State.speed, true)
         end
@@ -3390,7 +3478,8 @@ function X.sailMove(target, speed, dt)
     X.sail.moved = X.sail.moved + step
     -- through rocks and other boats (vihieufarm turns the boat's collisions off while sailing)
     local boat = X.boatModel(seat)
-    if boat then
+    if boat and (X.sail.ncBoat ~= boat or os.clock() - (X.sail.ncT or 0) > 0.5) then
+        X.sail.ncBoat, X.sail.ncT = boat, os.clock()
         for _, p in ipairs(boat:GetDescendants()) do
             if p:IsA("BasePart") and p.CanCollide then
                 X.sail.noclip[p] = true
@@ -3403,6 +3492,7 @@ end
 function X.sailRestore()
     for p in pairs(X.sail.noclip) do if p.Parent then pcall(function() p.CanCollide = true end) end end
     X.sail.noclip = {}
+    X.sail.ncBoat = nil -- the next sailMove takes the collisions off again at once
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -3462,7 +3552,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         -- Auto drive: onto your own boat, or buy one (9.2g; other players' boats do not take you)
         if drive and os.clock() - (Sea.autoSeatT or 0) > 1 then
             Sea.autoSeatT = os.clock()
-            local own = X.ownBoat()
+            local own = X.myBoat()
             if own then
                 X.sitOnBoat(own)
             elseif State.seaBuyBoat then
@@ -3661,8 +3751,143 @@ function X.seaPick(hrp)
     end
     return best
 end
+-- ============================================================================
+-- 9.2h skill aim without hookmetamethod. Solara has none ("Executor features missing: hook"), so the 9.2g aim (the
+-- namecall hook puts the target into the skill call, vihieufarm's MousePos) could not run there. Ways, best first:
+--   "hook"            hookmetamethod (Cap.hook): the hub's namecall hook rewrites the skill call (HookState.aimArgs)
+--   "metatable hook"  getrawmetatable + setreadonly + getnamecallmethod, vihieufarm's own way, same rewrite
+--   "cursor"          the camera turns to the target and the cursor goes onto it (VirtualInputManager mouse move,
+--                     else mousemoveabs), so skill code that reads the mouse gets the target; checked with
+--                     Mouse.UnitRay; camera and Mouse.TargetFilter are put back when the target is gone
+--   "camera"          nothing can move the cursor: only the camera turns
+-- Without a hook the cursor goes along too. Whether the game's skills read the mouse is not verified here; Sea
+-- diagnose and the self test print what was used and how far off the mouse ray was.
+-- ============================================================================
+X.seaAim = { rawHook = false, rawTried = false, rawWhy = nil, saved = nil, mouse = nil, filter = nil, dx = 0, dy = 0,
+    moves = 0, good = 0, miss = 0, last = "not used" }
+function X.seaRawHook()
+    local A = X.seaAim
+    if A.rawHook or A.rawTried or Cap.hook then return A.rawHook end
+    A.rawTried = true
+    if HookState.rawNamecall then -- installed by an earlier run of the hub in this server: it reads HookState, reuse it
+        A.rawHook = true
+        return true
+    end
+    if not (type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function") then
+        A.rawWhy = "getrawmetatable / setreadonly / getnamecallmethod missing"
+        return false
+    end
+    local ok, err = pcall(function()
+        local mt = getrawmetatable(game)
+        local old = mt and mt.__namecall
+        if type(old) ~= "function" then error("game has no __namecall to wrap") end
+        local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+        setreadonly(mt, false)
+        mt.__namecall = wrap(function(self, ...)
+            local method = getnamecallmethod()
+            local Aim = HookState.aim
+            if method == "FireServer" and Aim and Aim.pos and os.clock() < Aim.untilT and HookState.aimArgs
+                and not (Cap.checkcaller and checkcaller()) then
+                local args = table.pack(...)
+                local okA, changed = pcall(HookState.aimArgs, self, args)
+                if okA and changed then return old(self, table.unpack(args, 1, args.n)) end
+            end
+            return old(self, ...)
+        end)
+        setreadonly(mt, true)
+        HookState.rawNamecall = true
+    end)
+    A.rawHook, A.rawWhy = ok, ok and nil or tostring(err)
+    Log.add(ok and "info" or "warn", "sea aim: metatable hook " .. (ok and "installed" or ("not possible: " .. tostring(err))))
+    return ok
+end
+-- what X.seaAimWay would pick, without installing anything (labels, diagnose, self test)
+function X.seaAimPreview()
+    local cursor = X.vim ~= nil or type(mousemoveabs) == "function"
+    if Cap.hook then return "hook" end
+    local A = X.seaAim
+    local raw = A.rawHook or (not A.rawTried and type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function")
+    if raw then return (A.rawHook and "metatable hook" or "metatable hook (if it installs)") .. (cursor and " + cursor" or "") end
+    return cursor and "cursor" or "camera"
+end
+function X.seaAimWay()
+    local cursor = X.vim ~= nil or type(mousemoveabs) == "function"
+    if Cap.hook then return "hook" end
+    if X.seaRawHook() then return cursor and "metatable hook + cursor" or "metatable hook" end
+    return cursor and "cursor" or "camera"
+end
+-- turn the camera to pos (and the cursor onto it); true when the mouse ray points at it (or cannot be read)
+function X.seaPoint(pos, cursor)
+    local A, cfg = X.seaAim, Config.SeaEvent
+    local cam = Workspace.CurrentCamera
+    if not cam then A.last = "no camera" return false end
+    if not A.saved then
+        A.saved = cam.CFrame
+        local okM, mouse = pcall(function() return LocalPlayer:GetMouse() end)
+        A.mouse = okM and mouse or nil
+        if A.mouse then
+            local okF, f = pcall(function() return A.mouse.TargetFilter end)
+            A.filter = okF and f or nil
+            -- your own body would block the mouse ray when the target is below you
+            pcall(function() A.mouse.TargetFilter = LocalPlayer.Character end)
+        end
+    end
+    local from = cam.CFrame.Position
+    if (pos - from).Magnitude > 1 then pcall(function() cam.CFrame = CFrame.lookAt(from, pos) end) end
+    if not cursor then A.last = "camera only" return true end
+    task.wait() -- one frame: the camera script keeps the new look direction and re-centres on you
+    local okV, v, onScreen = pcall(function() return cam:WorldToViewportPoint(pos) end)
+    if not (okV and onScreen and v.Z > 0) then
+        A.miss = A.miss + 1
+        A.last = "target not on screen"
+        return false
+    end
+    local x, y = v.X + A.dx, v.Y + A.dy
+    local used
+    if X.vim and pcall(function() X.vim:SendMouseMoveEvent(x, y, game) end) then
+        used = "VirtualInputManager"
+    elseif type(mousemoveabs) == "function" and pcall(mousemoveabs, x, y) then
+        used = "mousemoveabs"
+    end
+    if not used then A.last = "no way to move the cursor" return false end
+    A.moves = A.moves + 1
+    task.wait()
+    local okR, dir = pcall(function() return A.mouse.UnitRay.Direction end)
+    if not (okR and typeof(dir) == "Vector3" and dir.Magnitude > 0.5) then
+        A.last = used .. " (mouse ray unreadable: not checked)"
+        return true
+    end
+    local want = (pos - cam.CFrame.Position).Unit
+    local ang = math.deg(math.acos(math.clamp(dir.Unit:Dot(want), -1, 1)))
+    if ang <= cfg.AimMaxAngle then
+        A.good = A.good + 1
+        A.last = string.format("%s, mouse ray %.1f deg off", used, ang)
+        return true
+    end
+    -- off: learn a fixed screen offset (GUI inset) once from where the cursor really is
+    local okL, loc = pcall(function() return UserInputService:GetMouseLocation() end)
+    if okL and typeof(loc) == "Vector2" and not A.learned then
+        A.learned = true
+        A.dx, A.dy = A.dx + (x - loc.X), A.dy + (y - loc.Y)
+        Log.add("sea", string.format("sea aim: cursor landed %.0f, %.0f px off; correcting", x - loc.X, y - loc.Y))
+    end
+    A.miss = A.miss + 1
+    A.last = string.format("%s, mouse ray %.1f deg off", used, ang)
+    return false
+end
+function X.seaAimRestore()
+    local A = X.seaAim
+    local cam = Workspace.CurrentCamera
+    if A.saved and cam then
+        local rot = A.saved - A.saved.Position
+        pcall(function() cam.CFrame = CFrame.new(cam.CFrame.Position) * rot end)
+    end
+    if A.mouse then pcall(function() A.mouse.TargetFilter = A.filter end) end
+    A.saved, A.filter = nil, nil
+end
+
 -- skills, vihieufarm's ExecuteSkills: per weapon type hold the tool, press its keys one after another
-X.seaSk = { busy = false, presses = 0, last = "not used", told = false }
+X.seaSk = { busy = false, presses = 0, last = "not used", told = false, way = nil }
 function X.seaSkills()
     local K, cfg = X.seaSk, Config.SeaEvent
     if K.busy then return end
@@ -3674,6 +3899,16 @@ function X.seaSkills()
         return
     end
     if Cap.hook then installRemoteHook() end
+    K.way = X.seaAimWay()
+    -- the hook saw no skill call with a position in it after 6 presses: aim with the cursor as well
+    local blind = K.way == "hook" and K.presses - (K.hookBase or 0) >= 6 and X.aim.n == (K.hookN or 0)
+    if K.hookBase == nil then K.hookBase, K.hookN = K.presses, X.aim.n end
+    if blind and not K.toldBlind then
+        K.toldBlind = true
+        Log.add("warn", "sea aim: the hook saw no skill call with a position after 6 presses; the cursor aims as well")
+    end
+    local cursor = (K.way ~= "hook" and K.way ~= "metatable hook") or blind
+    local turn = K.way ~= "hook" or blind
     K.busy = true
     task.spawn(function()
         local ok, err = pcall(function()
@@ -3690,6 +3925,7 @@ function X.seaSkills()
                         local part = X.seaAimPart(Sea.target, Sea.kind)
                         if not part then return end
                         X.aim.pos, X.aim.untilT = part.Position, os.clock() + 1.5
+                        if turn then X.seaPoint(part.Position, cursor) end
                         X.vim:SendKeyEvent(true, X.skillKeys[k], false, game)
                         task.wait(cfg.KeyHold)
                         X.vim:SendKeyEvent(false, X.skillKeys[k], false, game)
@@ -3701,6 +3937,8 @@ function X.seaSkills()
             end
         end)
         K.busy = false
+        -- the sea was switched off (or the target died) while the keys ran: the camera goes back here, seaTick may not run again
+        if not (Sea.target and Sea.target.Parent and (State.seaAuto or State.seaBeast)) then X.seaAimRestore() end
         if not ok then
             K.last = "error: " .. tostring(err)
             Log.add("err", "sea skills: " .. tostring(err))
@@ -3743,6 +3981,10 @@ local function seaTick()
     end
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then return end
+    if X.boatBuy and X.boatBuy.busy then
+        Sea.phase = "buying a boat: " .. tostring(X.boatBuy.last)
+        return
+    end
     local best = X.seaPick(hrp)
     if best then
         local kind = X.seaKind(best.inst)
@@ -3780,13 +4022,14 @@ local function seaTick()
         return
     end
     if Sea.target then Log.add("sea", "target gone") end
+    if X.seaAim.saved and not X.seaSk.busy then X.seaAimRestore() end
     Sea.target = nil
     clearGoal("sea")
     if not State.seaAuto then
         Sea.phase = "waiting for a target"
         return
     end
-    local own = X.ownBoat()
+    local own = X.myBoat()
     if not own then
         Sea.sailTo = nil
         if State.seaBuyBoat then
@@ -3830,10 +4073,13 @@ local function refreshSeaLoop()
         Sea.target, Sea.sailTo, Sea.sailStart, Sea.phase = nil, nil, nil, "off"
         X.aim.untilT = 0
         X.sailRestore()
+        X.seaAimRestore()
     end
 end
 function X.seaStatus()
-    return string.format("Sea: %s | skills %d (aimed %d) | sailed %.0f studs", Sea.phase, X.seaSk.presses, X.aim.n, X.sail.moved)
+    local A = X.seaAim
+    return string.format("Sea: %s | skills %d, aim %s (hook %d, cursor %d/%d) | sailed %.0f studs", Sea.phase, X.seaSk.presses,
+        tostring(X.seaSk.way or X.seaAimPreview()), X.aim.n, A.good, A.moves, X.sail.moved)
 end
 
 -- Kill aura: while enemies are in range it equips the chosen weapon type, faces the nearest one (when you stand still),
@@ -5979,9 +6225,10 @@ function X.bflyInput(hum, seat, look, right)
     if key(Enum.KeyCode.S) or key(Enum.KeyCode.Down) then move = move - look end
     if key(Enum.KeyCode.D) then move = move + right end
     if key(Enum.KeyCode.A) then move = move - right end
-    -- Space would throw you out of the seat, so up and down are E and Q (Shift too)
-    if key(Enum.KeyCode.E) then move = move + Vector3.yAxis end
-    if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) then move = move - Vector3.yAxis end
+    -- Space would throw you out of the seat, so up and down are E and Q (Shift too), or PageUp and PageDown when Q
+    -- is taken (the PvP aim-lock hotkey uses Q)
+    if key(Enum.KeyCode.E) or key(Enum.KeyCode.PageUp) then move = move + Vector3.yAxis end
+    if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) or key(Enum.KeyCode.PageDown) then move = move - Vector3.yAxis end
     if move.Magnitude > 0.01 then return move, "keys" end
     if seat:IsA("VehicleSeat") then
         local okT, thr = pcall(function() return seat.ThrottleFloat end)
@@ -6014,7 +6261,7 @@ function X.boatFlyFrame(dt)
     local seat = hum and hum.SeatPart
     if not seat then
         if B.boat then X.bflyRestoreMovers() end
-        local own = X.ownBoat and X.ownBoat()
+        local own = X.myBoat and X.myBoat()
         if own and hum then
             B.state = "getting onto your boat"
             X.sitOnBoat(own)
@@ -6071,7 +6318,18 @@ function X.setBoatFly(on)
     if not on then
         B.state = "off"
         X.bflyRestoreMovers()
+        if State.unloaded and X.seaUnload then X.seaUnload() end
     end
+end
+-- 9.2h: what the hub's unload did not put back from the sea code: boat parts without collision from sailing, the
+-- camera and Mouse.TargetFilter from the cursor aim, and the sea goals
+function X.seaUnload()
+    if X.seaUnloaded then return end
+    X.seaUnloaded = true
+    X.aim.untilT = 0
+    pcall(X.sailRestore)
+    pcall(X.seaAimRestore)
+    for _, g in ipairs({ "boatseat", "boatdealer", "sea" }) do pcall(clearGoal, g) end
 end
 function X.boatFlyStatus()
     local B = X.bfly
@@ -12005,12 +12263,26 @@ seaTab.Slider("Turn rate (uncalibrated)", 0.5, 6, State.turnRate, function(v) St
 seaTab.Slider("Arrival radius", 10, 150, State.driveArrive, function(v) State.driveArrive = v end, 5, " st")
 seaTab.Section("Sea events")
 local beastToggle, autoSeaToggle
+-- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
+-- and farm drivers (X.takeWheel), and they switch the sea off when they start
+X.steer = X.steer or {}
+local function seaWheel(who)
+    if X.takeWheel then X.takeWheel(who) return end
+    for name, stop in pairs(X.steer) do if name ~= who then pcall(stop) end end
+end
+X.steer.sea = function()
+    local any = false
+    if autoSeaToggle and autoSeaToggle.Get() then autoSeaToggle.Set(false) any = true end
+    if beastToggle and beastToggle.Get() then beastToggle.Set(false) any = true end
+    if any then notify("Sea", "Auto sea event / sea beast switched off: something else moves you now.", "warn") end
+end
 beastToggle = seaTab.Toggle("Auto sea beast", false, function(v)
     if v and farmActive() then
         notify("Sea", "Turn auto farm off first; both drive your movement.", "warn")
         beastToggle.Set(false, true)
         return
     end
+    if v then seaWheel("sea") end
     State.seaBeast = v
     refreshSeaLoop()
 end, "Hovers over the nearest target and attacks")
@@ -12020,6 +12292,7 @@ autoSeaToggle = seaTab.Toggle("Auto sea event", false, function(v)
         autoSeaToggle.Set(false, true)
         return
     end
+    if v then seaWheel("sea") end
     State.seaAuto = v
     if v then Sea.patrolIdx, Sea.sailStart = 1, nil end
     refreshSeaLoop()
@@ -12058,38 +12331,55 @@ end)
         "Auto drive / Auto sea event: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
     seaTab.Dropdown("Boat to buy", X.boatNames(), State.seaBoatName, function(v) State.seaBoatName = v end, X.boatNames)
     seaTab.Button("Buy boat now", function()
-        if X.ownBoat() then notify("Boats", "You already have a boat: " .. X.ownBoat().Name .. ".", "ok") return end
+        local mine, how = X.myBoat()
+        if mine then notify("Boats", "You already have a boat: " .. mine.Name .. " (" .. how .. ").", "ok") return end
         X.getBoat(true)
     end)
-    function X.seaDiagnose()
-        local function L(t) Log.add("sea", t) end
+    -- 9.2h: one probe for Sea diagnose and the self test; add(kind, text) with kind "pass", "fail", "warn" or "info"
+    function X.seaProbe(add)
         local hum = getHum()
-        L("place " .. tostring(game.PlaceId) .. " = " .. tostring(Config.Places[game.PlaceId] or "unknown sea"))
+        local seaName = Config.Places[game.PlaceId]
+        add(seaName and "pass" or "warn", "place " .. tostring(game.PlaceId) .. " = " .. tostring(seaName or "unknown sea (not in Config.Places)") .. ", hub reads " .. tostring(X.seaName()))
         local boats = Workspace:FindFirstChild("Boats")
-        L("workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
+        add(boats and "pass" or "warn", "workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
         for i, b in ipairs(boats and boats:GetChildren() or {}) do
             if i > 15 then break end
             local o = b:FindFirstChild("Owner")
-            local seat = b:FindFirstChildWhichIsA("VehicleSeat", true) or b:FindFirstChildWhichIsA("Seat", true)
-            L(string.format("  %s | Owner %s (%s) | seat %s", b.Name, o and tostring(o.Value) or "none", o and o.ClassName or "-", seat and seat.ClassName or "none"))
+            local seat = X.boatSeatOf(b)
+            local okD, dis = pcall(function() return seat and seat.Disabled end)
+            add("info", string.format("  %s | Owner %s (%s)%s | attr Owner %s | seat %s %s%s", b.Name, o and tostring(o.Value) or "none",
+                o and o.ClassName or "-", (o and o:IsA("ValueBase") and tostring(o.Value) == tostring(LocalPlayer.UserId)) and " = your UserId" or "",
+                tostring(b:GetAttribute("Owner")), seat and seat.ClassName or "none", seat and seat.Name or "", (okD and dis) and " DISABLED" or ""))
         end
-        L("your boat: " .. tostring(X.ownBoat() and X.ownBoat().Name or "none"))
+        local mb, mbHow = X.myBoat()
+        add(mb and "pass" or "info", "your boat: " .. (mb and (mb.Name .. " (by " .. mbHow .. ")") or "none (Sea > Buy boat now)"))
+        if mb then
+            local seat = X.boatSeatOf(mb)
+            local okD, dis = pcall(function() return seat and seat.Disabled end)
+            add(seat and not (okD and dis) and "pass" or "fail", "driver seat: " .. (seat and (seat:GetFullName() .. " (" .. seat.ClassName .. ")" .. ((okD and dis) and ", Disabled" or "")) or "none found in your boat"))
+        end
         local n = 0
         for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
             for _, c in ipairs(folder and folder:GetChildren() or {}) do
                 if string.find(string.lower(c.Name), "boat", 1, true) or string.find(string.lower(c.Name), "ship", 1, true) then
                     n = n + 1
                     local ok, cf = pcall(function() return c:GetPivot() end)
-                    if n <= 15 then L(string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
+                    if n <= 15 then add("info", string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
                 end
             end
         end
-        L(n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(select(2, X.boatDealer())))
-        L("last buy: " .. tostring(X.boatBuy.last) .. " | tries " .. X.boatBuy.tries .. " | team " .. tostring(LocalPlayer.Team and LocalPlayer.Team.Name)
-            .. " | would buy " .. X.teamBoatName(State.seaBoatName))
+        local dPos, dName = X.boatDealer()
+        local hrp = getHRP()
+        add(dPos and "pass" or "warn", n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(dName)
+            .. ((dPos and hrp) and string.format(" (%.0f studs away)", (dPos - hrp.Position).Magnitude) or ""))
+        local B = X.boatBuy
+        add("info", "last buy: " .. tostring(B.last) .. " | tries " .. B.tries .. " | failures in a row " .. tostring(B.fails or 0)
+            .. ((B.pauseUntil and os.clock() < B.pauseUntil) and string.format(" | buying paused %.0f s more", B.pauseUntil - os.clock()) or "")
+            .. " | team " .. tostring(LocalPlayer.Team and LocalPlayer.Team.Name) .. " | would buy " .. X.teamBoatName(State.seaBoatName)
+            .. " | Beli " .. tostring(X.beli() or "unread"))
         local seat = hum and hum.SeatPart
-        L("seated on: " .. tostring(seat and seat:GetFullName() or "nothing"))
-        local boat = seat and X.boatModel(seat) or X.ownBoat()
+        add("info", "seated on: " .. tostring(seat and seat:GetFullName() or "nothing"))
+        local boat = seat and X.boatModel(seat) or mb
         if boat then
             local kinds = {}
             for _, d in ipairs(boat:GetDescendants()) do
@@ -12099,30 +12389,100 @@ end)
             end
             local parts = {}
             for k, v in pairs(kinds) do parts[#parts + 1] = k .. " x" .. v end
-            L("in " .. boat.Name .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no movers or scripts"))
+            add("info", "in " .. boat.Name .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no movers or scripts"))
             local s2 = X.boatSeatOf(boat)
             if s2 and type(isnetworkowner) == "function" then
                 local okO, mine = pcall(isnetworkowner, s2)
-                L("network owner of the boat: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
+                add("info", "network owner of the boat: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
             end
             if s2 and s2:IsA("VehicleSeat") then
-                L(string.format("seat: MaxSpeed %s Torque %s Throttle %s Steer %s", tostring(s2.MaxSpeed), tostring(s2.Torque), tostring(s2.ThrottleFloat), tostring(s2.SteerFloat)))
+                add("info", string.format("seat: MaxSpeed %s Torque %s Throttle %s Steer %s", tostring(s2.MaxSpeed), tostring(s2.Torque), tostring(s2.ThrottleFloat), tostring(s2.SteerFloat)))
             end
         end
-        L(X.boatFlyStatus())
-        L(X.seaStatus())
-        L("skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING") .. ", hook " .. (Cap.hook and "yes" or "MISSING") .. ", last " .. tostring(X.seaSk.last))
+        add("info", X.boatFlyStatus())
+        add("info", X.seaStatus())
+        local A = X.seaAim
+        local way = X.seaSk.way or X.seaAimPreview()
+        add(X.vim and "pass" or "fail", "skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING (no skills at sea)") .. ", last " .. tostring(X.seaSk.last))
+        add(way == "camera" and "warn" or "info", "aim way: " .. way .. " | hookmetamethod " .. (Cap.hook and "yes" or "no")
+            .. ", getrawmetatable " .. (type(getrawmetatable) == "function" and "yes" or "no") .. ", setreadonly " .. (type(setreadonly) == "function" and "yes" or "no")
+            .. (A.rawWhy and (" (metatable hook: " .. A.rawWhy .. ")") or "") .. ", mousemoveabs " .. (type(mousemoveabs) == "function" and "yes" or "no"))
+        add("info", string.format("aim so far: hook rewrote %d skill call(s); cursor moved %d time(s), on target %d, missed %d; last: %s; offset %.0f, %.0f px",
+            X.aim.n, A.moves, A.good, A.miss, A.last, A.dx, A.dy))
         local list = scanSeaTargets()
-        L("sea targets now: " .. #list)
+        add("info", "sea targets now: " .. #list)
         for i, t in ipairs(list) do
             if i > 10 then break end
-            L(string.format("  %s (%s) at %.0f studs", t.inst:GetFullName(), X.seaKind(t.inst), getHRP() and (t.part.Position - getHRP().Position).Magnitude or -1))
+            add("info", string.format("  %s (%s) at %.0f studs", t.inst:GetFullName(), X.seaKind(t.inst), hrp and (t.part.Position - hrp.Position).Magnitude or -1))
         end
+    end
+    function X.seaDiagnose()
+        X.seaProbe(function(_, t) Log.add("sea", t) end)
         notify("Sea", "Diagnose written to Console. Copy it and send it.", "ok")
+    end
+    -- self test (Test tab): read-only probe; aims the camera and cursor once at a point in front of you and puts the
+    -- camera back; with opts.live sits on your boat and sails 3 s; with opts.buy tries one purchase
+    X.selfTest = X.selfTest or {}
+    X.selfTest["sea"] = function(report, opts)
+        opts = opts or {}
+        X.seaProbe(report)
+        local cam = Workspace.CurrentCamera
+        local hrp = getHRP()
+        if cam and hrp and not (State.seaAuto or State.seaBeast) then
+            local okM, mouse = pcall(function() return LocalPlayer:GetMouse() end)
+            local okR, ray = pcall(function() return mouse.UnitRay end)
+            report((okM and okR and typeof(ray) == "Ray") and "pass" or "warn", "Mouse.UnitRay " .. ((okM and okR and typeof(ray) == "Ray") and "readable" or "not readable: the cursor aim cannot be checked"))
+            local A = X.seaAim
+            local m0, g0 = A.moves, A.good
+            local spot = hrp.Position + cam.CFrame.LookVector * 60 + cam.CFrame.RightVector * 25
+            local hit = X.seaPoint(spot, X.vim ~= nil or type(mousemoveabs) == "function")
+            X.seaAimRestore()
+            report(hit and (A.moves > m0 and "pass" or "info") or "warn", "aim test at a point 60 studs ahead, 25 right: " .. tostring(A.last)
+                .. ((A.moves > m0 and A.good == g0 and not hit) and " (cursor moved but the mouse ray missed)" or ""))
+        end
+        if opts.buy and not opts.live then
+            report("info", "buy test skipped: it flies you to the dealer, so it needs the live switch too")
+        elseif opts.buy and not X.myBoat() then
+            X.getBoat(true)
+            local t0 = os.clock()
+            task.wait(0.5)
+            while X.boatBuy.busy and os.clock() - t0 < 20 do task.wait(0.25) end
+            report(X.myBoat() and "pass" or (X.boatBuy.busy and "info" or "fail"), "buy: " .. tostring(X.boatBuy.last))
+        end
+        if opts.live then
+            local mb = X.myBoat()
+            if not mb then report("info", "sail test skipped: no boat") return end
+            local t0 = os.clock()
+            while os.clock() - t0 < 10 and not X.sitOnBoat(mb) do task.wait(0.3) end
+            local hum = getHum()
+            local seat = hum and hum.SeatPart
+            if not seat then clearGoal("boatseat") report("fail", "could not sit on " .. mb.Name .. " in 10 s") return end
+            report("pass", "seated on " .. seat:GetFullName())
+            if type(isnetworkowner) == "function" then
+                local okO, mine = pcall(isnetworkowner, seat)
+                report("info", "network owner once seated: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
+            end
+            local h = getHRP()
+            local from = h and h.Position
+            local flat = h and Vector3.new(h.CFrame.LookVector.X, 0, h.CFrame.LookVector.Z)
+            local target = from and (from + ((flat.Magnitude > 0.1) and flat.Unit or Vector3.xAxis) * 300)
+            local last = os.clock()
+            local t1 = os.clock()
+            while target and os.clock() - t1 < 3 do
+                local dt = task.wait()
+                local now = os.clock()
+                X.sailMove(target, 150, now - last)
+                last = now
+            end
+            X.sailRestore()
+            local h2 = getHRP()
+            local d = (from and h2) and (Vector3.new(h2.Position.X, 0, h2.Position.Z) - Vector3.new(from.X, 0, from.Z)).Magnitude or 0
+            report(d > 50 and "pass" or "fail", string.format("sailed %.0f studs in 3 s at 150 st/s (expected about 450)", d))
+        end
     end
     seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end)
     seaTab.Button("Sit on my boat", function()
-        local own = X.ownBoat()
+        local own = X.myBoat()
         if not X.boatSeatOf(own) then notify("Boats", "You have no boat in workspace.Boats.", "err") return end
         task.spawn(function()
             local t0 = os.clock()
@@ -12134,7 +12494,20 @@ end)
         end)
     end)
     seaTab.Section("Boat fly")
-    seaTab.Toggle("Boat fly", false, function(v) X.setBoatFly(v) end, "Gets you onto your boat, then it flies where the camera looks: joystick or W/S forward and back (look up to climb, down to sink), A/D sideways, E up, Q down")
+    local boatFlyToggle
+    boatFlyToggle = seaTab.Toggle("Boat fly", false, function(v)
+        if v then
+            if X.takeWheel then X.takeWheel("boatfly")
+            else for name, stop in pairs(X.steer) do if name ~= "boatfly" then pcall(stop) end end end
+        end
+        X.setBoatFly(v)
+    end, "Gets you onto your boat, then it flies where the camera looks: joystick or W/S forward and back (look up to climb, down to sink), A/D sideways, E or PageUp up, Q or PageDown down. Switches Auto sea event off")
+    X.steer.boatfly = function()
+        if boatFlyToggle.Get() then
+            boatFlyToggle.Set(false)
+            notify("Boat fly", "Boat fly switched off: something else moves you now.", "warn")
+        end
+    end
     seaTab.Toggle("Keep flying forward (phones)", false, function(v) State.boatFlyAuto = v end,
         "With no input the boat flies on where the camera looks: steer and climb with the camera, switch this off to hover")
     seaTab.Slider("Boat fly speed (uncalibrated)", 20, 375, State.boatFlySpeed, function(v) State.boatFlySpeed = v end, 5, " st/s")
