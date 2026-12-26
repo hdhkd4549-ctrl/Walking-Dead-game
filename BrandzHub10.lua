@@ -440,6 +440,11 @@ local Config = {
         -- vihieufarm calls Net:RemoteEvent("RegisterHit", true) before hitting; the hub calls it only while RegisterHit is missing
         EnsureFn = "RemoteEvent", EnsureName = "RegisterHit",
     },
+    -- 9.2h: farm points over the sea (user: "auto farm level just drags you in water, which you die")
+    FarmWater = {
+        Plane = "WaterBase-Plane", -- workspace.Map child that is the sea (recalled, unverified; the sea code reads the same part)
+        Above = 8,                 -- my choice: studs your root stays over the water where no land or deck is under the point
+    },
     MaxNormalLevel = 2800,
     -- One Click early boost, asked by the user (Dec 2026): from level 10, farm the mobs of the level 150 quest (without
     -- taking that quest, it is above your level) until you are level 150. That those kills level faster is the user's
@@ -1508,6 +1513,62 @@ function Farm.placesFor(mobName)
     end
     return out, true
 end
+-- 9.2h: no farm point in the sea. A point near or under the water level is checked from above: land or a deck under
+-- it keeps it (also under a mob on purpose, "Below"); sea or nothing under it puts it Config.FarmWater.Above studs over
+-- the water. Sea = the water plane, a hit with Material Water, or no hit at all.
+Farm.wet = { t = -1e9, top = false, cells = {}, fixes = 0 }
+function Farm.waterTop()
+    local W = Farm.wet
+    if os.clock() - W.t < 10 then return W.top or nil end
+    W.t = os.clock()
+    local map = Res.Map()
+    local wb = map and map:FindFirstChild(Config.FarmWater.Plane)
+    W.top = (wb and wb:IsA("BasePart")) and (wb.Position.Y + wb.Size.Y * 0.5) or false
+    return W.top or nil
+end
+-- the first surface under pos from high above: its height and whether it is water; nil when nothing is under it
+function Farm.surfaceAt(pos)
+    local W, now = Farm.wet, os.clock()
+    local key = math.floor(pos.X / 8) .. ":" .. math.floor(pos.Z / 8)
+    local c = W.cells[key]
+    if c and now - c.t < 3 then return c.y, c.water end
+    if now - (W.sweepT or 0) > 30 then W.cells, W.sweepT = {}, now end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = {}
+    for _, inst in ipairs({ LocalPlayer.Character or false, Res.Enemies() or false, Workspace:FindFirstChild("Characters") or false,
+        Res.NPCs() or false, Workspace:FindFirstChild("Boats") or false, Workspace:FindFirstChild("_WorldOrigin") or false }) do
+        if inst then ignore[#ignore + 1] = inst end
+    end
+    params.FilterDescendantsInstances = ignore
+    pcall(function() params.RespectCanCollide = true end) -- big invisible zones are no ground
+    local top = Farm.waterTop() or 0
+    local fromY = math.max(pos.Y, top) + 80
+    local ok, hit = pcall(function() return Workspace:Raycast(Vector3.new(pos.X, fromY, pos.Z), Vector3.new(0, top - fromY - 400, 0), params) end)
+    local y, water
+    if ok and hit then
+        y = hit.Position.Y
+        water = hit.Material == Enum.Material.Water or (hit.Instance ~= nil and hit.Instance.Name == Config.FarmWater.Plane)
+    end
+    W.cells[key] = { t = now, y = y, water = water }
+    return y, water
+end
+function Farm.dry(cf)
+    if typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then return cf end
+    local p, top, above = cf.Position, Farm.waterTop(), Config.FarmWater.Above
+    if top and p.Y >= top + above then return cf end -- well over any water: nothing to check
+    local y, water = Farm.surfaceAt(p)
+    if y and not water then return cf end
+    local level = (water and y) or top or 0
+    if p.Y >= level + above then return cf end
+    local W = Farm.wet
+    W.fixes = W.fixes + 1
+    if W.fixes == 1 or W.fixes % 200 == 0 then
+        Log.add("info", string.format("farm: a point at %.0f, %.0f, %.0f was in the sea (%s under it); kept %d studs over the water (%d times)",
+            p.X, p.Y, p.Z, water and "water" or "nothing", above, W.fixes))
+    end
+    return cf + Vector3.new(0, level + above - p.Y, 0)
+end
 -- no mob alive in view: go round the known places, nearest unvisited first
 function Farm.patrol(mobName)
     local hrp, now = getHRP(), os.clock()
@@ -1531,7 +1592,7 @@ function Farm.patrol(mobName)
             notify("Auto farm", Farm.status .. ".", "err")
         end
         if not State.goal then
-            local stay = hrp.CFrame
+            local stay = Farm.dry(hrp.CFrame) -- standing still in the sea is no wait
             setGoal("spawnwait", function() return stay end, State.speed, false)
         end
         return
@@ -1552,7 +1613,7 @@ function Farm.patrol(mobName)
     pt.pos, pt.arrived = best, nil
     Farm.status = exploring and ("Searching the islands for " .. (mobName or "enemies"))
         or ("No " .. (mobName or "enemy") .. " alive here, checking the next spawn")
-    setGoal("spawn", function() return CFrame.new(best + Vector3.new(0, State.height + 5, 0)) end, State.speed, false)
+    setGoal("spawn", function() return Farm.dry(CFrame.new(best + Vector3.new(0, State.height + 5, 0))) end, State.speed, false)
 end
 
 local function hoverCF(mobHRP)
@@ -1786,7 +1847,7 @@ function QuestDB.take(q, run)
         -- 9.2h: a farm switched off during the last wait must not start a new flight (the tester's "keeps going when you
         -- turn it off": the camp flight below had no check, and its goal outlived the worker)
         if not hrp or not alive() then return false end
-        local at = pos + Vector3.new(0, 2, 3)
+        local at = Farm.dry(CFrame.new(pos + Vector3.new(0, 2, 3))).Position -- a giver spot in the sea is asked from over the water
         setGoal("quest" .. q.quest, function() return CFrame.new(at) end, State.speed, false)
         run.goal = State.goal
         return waitFor((hrp.Position - at).Magnitude / math.max(State.speed, 50) * 1.5 + 6, function()
@@ -1972,8 +2033,8 @@ local function farmTick()
         local hpPct = hum.Health / math.max(hum.MaxHealth, 1) * 100
         if hpPct < State.safeHP and not Farm.retreating then
             Farm.retreating = true
-            local up = hrp.Position + Vector3.new(0, 200, 0)
-            setGoal("retreat", function() return CFrame.new(up) end, State.speed, false)
+            local up = Farm.dry(CFrame.new(hrp.Position + Vector3.new(0, 200, 0)))
+            setGoal("retreat", function() return up end, State.speed, false)
             notifyOnce("retreat", "Auto farm", "HP low, retreating until it recovers.", "warn")
         end
         if Farm.retreating then
@@ -2068,7 +2129,7 @@ local function farmTick()
                     setGoal("raidisland", function()
                         local p = X.raidTarget()
                         if not p then return nil end
-                        return CFrame.new(p + Vector3.new(0, State.height + 20, 0))
+                        return Farm.dry(CFrame.new(p + Vector3.new(0, State.height + 20, 0)))
                     end, State.speed, false)
                 end
                 return
@@ -2085,7 +2146,8 @@ local function farmTick()
         setGoal(key, function()
             local cur = Farm.target
             if not enemyOk(cur) then return nil end
-            return hoverCF(cur.HumanoidRootPart)
+            -- a mob in or at the water (knocked into the sea, on a low deck) with a low stand, or "Below": not into the sea
+            return Farm.dry(hoverCF(cur.HumanoidRootPart))
         end, State.speed, false)
     end
 
@@ -14871,6 +14933,12 @@ end)()
     OC.deaths = 0
     maid:Give(LocalPlayer.CharacterAdded:Connect(function() if OC.on and not X.tpr.recent() then OC.deaths = OC.deaths + 1 end end))
     OC.autoSea = true
+    -- 9.2h: Panic ends One Click too. Its 15 s max-level check still saw OC.on and switched the gift opening back on after a
+    -- Panic (user's Solara log: "Panic: Every toggle switched off." then One Click again), and a sea move could resume it.
+    function X.oneClickPanic()
+        OC.on, OC.run, OC.moving, OC.maxGifts = false, nil, false, false
+        if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
+    end
     function OC.tapMax()
         -- 9.2h: at max level One Click switched over to gifts; a tap then stops those instead of starting the farm again
         -- (which went to max level and back to gifts 15 s later: the user needed Panic to stop it)
@@ -15457,6 +15525,7 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
             if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" then pcall(e.obj.Set, false) end
         end
         Macro.stop()
+        if X.oneClickPanic then pcall(X.oneClickPanic) end
         clearGoal()
         notify("Panic", "Every toggle switched off.", "warn")
     end

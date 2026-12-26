@@ -2,7 +2,25 @@
 -- 9.2h hitting and farm checks (area: hitting and farm). Invented sim situations, nothing measured in Roblox.
 local SIM = SIM
 SIM.extraTests = SIM.extraTests or {}
-table.insert(SIM.extraTests, { name = "hitting and farm (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
+-- every [err] line of the hub log raised during one of these tests, printed with its test (the summary shows 80 lines)
+local function errsSince(n)
+    local out = {}
+    for i = n + 1, #(SIM.hubLog or {}) do
+        local l = tostring(SIM.hubLog[i])
+        if string.find(l, "^%[?err") then out[#out + 1] = l end
+    end
+    return out
+end
+local addTest = function(t)
+    local fn = t.fn
+    t.fn = function(H, reg, set, check, arena, threadErrors)
+        local n0 = #(SIM.hubLog or {})
+        fn(H, reg, set, check, arena, threadErrors)
+        for _, l in ipairs(errsSince(n0)) do SIM.realPrint("  err during " .. t.name .. ": " .. l) end
+    end
+    table.insert(SIM.extraTests, t)
+end
+addTest({ name = "hitting and farm (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
     local say = SIM.realPrint
     local Q, State = H.X.questDB, H.State
 
@@ -38,7 +56,7 @@ table.insert(SIM.extraTests, { name = "hitting and farm (9.2h)", fn = function(H
     SIM.clearMobs()
 end })
 
-table.insert(SIM.extraTests, { name = "keyed hit, storm crowd, self-test (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
+addTest({ name = "keyed hit, storm crowd, self-test (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
     local X = H.X
     -- 1. the seed answer: numbers and digit strings (the live game answered "1301798" and "-2621682")
     local cases = { { "-2621682", -2621682 }, { " 1301798 ", 1301798 }, { "+42", 42 }, { 77, 77 }, { "12a", nil }, { 3.5, nil }, { "", nil }, { true, nil } }
@@ -120,5 +138,93 @@ table.insert(SIM.extraTests, { name = "keyed hit, storm crowd, self-test (9.2h)"
     res, all, took = selfTest({ live = true })
     check("self-test (live): the storm hurts the mob next to you", res.ok and all:find("pass live:", 1, true) ~= nil, res.ok and all or tostring(res.err))
     check("self-test (live): the storm is off again afterwards", H.State.storm == false, tostring(H.State.storm))
+    SIM.clearMobs()
+end })
+
+addTest({ name = "One Click at max level and Panic (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
+    local OC = H.X.oc
+    local gifts = reg("Christmas/Auto open gifts")
+    local function giftsOn() return gifts and gifts.obj.Get() == true end
+    local keep = { atMax = OC.atMax, autoSea = OC.autoSea, useCodes = OC.useCodes, level = SIM.level.Value }
+    OC.atMax, OC.autoSea, OC.useCodes = "Open gifts instead", false, false
+    SIM.level.Value = 2890
+    -- the fake world has no quest data at this point: one quest, so One Click farms by level and says nothing about it
+    local Q = H.X.questDB
+    local fakeQ = { quest = "SimMaxQuest", index = 1, mob = "Bandit", minLevel = 1, count = 5, giver = Vector3.new(20, 12, 20) }
+    table.insert(Q.entries, fakeQ)
+    arena(2, 3000)
+    -- at max level One Click switches over to the gifts; the next tap stops them
+    SIM.spawnThread(OC.tapMax)
+    SIM.run(16)
+    check("max level: One Click switched to opening gifts", giftsOn() and OC.on == false and OC.maxGifts == true,
+        string.format("gifts %s, on %s, maxGifts %s", tostring(giftsOn()), tostring(OC.on), tostring(OC.maxGifts)))
+    SIM.spawnThread(OC.tapMax)
+    SIM.run(1)
+    check("max level: the next tap stops the gift opening (9.2g started the farm again)", not giftsOn() and OC.on == false and not OC.maxGifts,
+        string.format("gifts %s, on %s", tostring(giftsOn()), tostring(OC.on)))
+    -- Panic right after the start: One Click's 15 s max-level check must not switch anything back on
+    SIM.spawnThread(OC.tapMax)
+    SIM.run(1)
+    H.X.panic()
+    SIM.run(17)
+    check("Panic ends One Click: nothing comes back on by itself", not giftsOn() and OC.on == false and H.State.storm == false and H.State.levelFarm == false,
+        string.format("gifts %s, One Click %s, storm %s, farm %s", tostring(giftsOn()), tostring(OC.on), tostring(H.State.storm), tostring(H.State.levelFarm)))
+    OC.atMax, OC.autoSea, OC.useCodes = keep.atMax, keep.autoSea, keep.useCodes
+    SIM.level.Value = keep.level
+    for i = #Q.entries, 1, -1 do if Q.entries[i] == fakeQ then table.remove(Q.entries, i) end end
+    if gifts then pcall(gifts.obj.Set, false) end
+    SIM.clearMobs()
+end })
+
+addTest({ name = "farm points never in the sea (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
+    local Farm, State = H.Farm, H.State
+    local above = H.Config.FarmWater.Above
+    -- sim world: land within 400 studs of each island, sea (water at Y 0) everywhere else
+    local function y(p) return Farm.dry(CFrame.new(p)).Position.Y end
+    check("sea point at water level is lifted over the water", math.abs(y(Vector3.new(2000, 2, 2000)) - above) < 0.01, tostring(y(Vector3.new(2000, 2, 2000))))
+    check("sea point under the water is lifted over the water", math.abs(y(Vector3.new(2000, -20, -2000)) - above) < 0.01, tostring(y(Vector3.new(2000, -20, -2000))))
+    check("point high over the sea is kept", y(Vector3.new(2100, 50, 2100)) == 50, tostring(y(Vector3.new(2100, 50, 2100))))
+    check("point over land is kept", y(Vector3.new(30, 12, 30)) == 12, tostring(y(Vector3.new(30, 12, 30))))
+    check("point under land (\"Below\" under a mob on an island) is kept", y(Vector3.new(30, -15, 30)) == -15, tostring(y(Vector3.new(30, -15, 30))))
+
+    -- a mob standing in the sea, farmed with "Below" and the lowest stand: you stay over the water the whole time
+    SIM.rules.mobsAttack = false
+    arena(0)
+    SIM.rules.moveCheck = false
+    local keepMode, keepHeight = State.hoverMode, State.height
+    State.hoverMode = "Below"
+    set("Farm/Height above mob", 2)
+    SIM.spawnMob("Bandit", Vector3.new(1600, 1, -1600), 1e6, { moves = false, respawn = false })
+    SIM.placePlayer(Vector3.new(1500, 40, -1500))
+    set("Farm/Auto farm nearest (any mob)", true)
+    local low, near = math.huge, false
+    for _ = 1, 80 do
+        SIM.run(0.1)
+        local r = SIM.char.HumanoidRootPart.Position
+        low = math.min(low, r.Y)
+        if (r - Vector3.new(1600, 1, -1600)).Magnitude < 30 then near = true end
+    end
+    set("Farm/Auto farm nearest (any mob)", false)
+    SIM.run(0.3)
+    check("farm a mob in the sea (\"Below\", height 2): you reach it", near, "never within 30 studs")
+    check("farm a mob in the sea (\"Below\", height 2): never under " .. above - 1 .. " studs over the water", low >= above - 1, string.format("lowest root Y %.1f", low))
+    State.hoverMode = keepMode
+    set("Farm/Height above mob", keepHeight)
+
+    -- a quest giver whose spot is in the sea: the flight goes over the water
+    local Q = H.X.questDB
+    State.levelFarm = true
+    Farm.qRun, Farm.qRetry = nil, 0
+    Q.gotKey, Q.remoteTries, Q.remoteOk = nil, 2, false
+    Q.keep({ quest = "SeaGiverQuest", index = 1, mob = "Bandit", minLevel = 1, count = 5, giver = Vector3.new(2500, -3, 2500) })
+    SIM.runThreads()
+    local g = State.goal
+    local gy = g and g.get and g.get()
+    State.levelFarm = false
+    Farm.qRun = nil
+    H.clearGoal("quest")
+    SIM.run(0.5)
+    check("quest giver spot in the sea: the flight point is over the water", g ~= nil and string.sub(g.key, 1, 5) == "quest" and gy and gy.Position.Y >= above - 0.01,
+        tostring(g and g.key) .. " " .. tostring(gy and gy.Position))
     SIM.clearMobs()
 end })
