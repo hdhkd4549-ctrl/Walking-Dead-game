@@ -3758,6 +3758,10 @@ function X.seaRawHook()
     local A = X.seaAim
     if A.rawHook or A.rawTried or Cap.hook then return A.rawHook end
     A.rawTried = true
+    if HookState.rawNamecall then -- installed by an earlier run of the hub in this server: it reads HookState, reuse it
+        A.rawHook = true
+        return true
+    end
     if not (type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function") then
         A.rawWhy = "getrawmetatable / setreadonly / getnamecallmethod missing"
         return false
@@ -3771,7 +3775,8 @@ function X.seaRawHook()
         mt.__namecall = wrap(function(self, ...)
             local method = getnamecallmethod()
             local Aim = HookState.aim
-            if method == "FireServer" and Aim and Aim.pos and os.clock() < Aim.untilT and HookState.aimArgs then
+            if method == "FireServer" and Aim and Aim.pos and os.clock() < Aim.untilT and HookState.aimArgs
+                and not (Cap.checkcaller and checkcaller()) then
                 local args = table.pack(...)
                 local okA, changed = pcall(HookState.aimArgs, self, args)
                 if okA and changed then return old(self, table.unpack(args, 1, args.n)) end
@@ -3779,6 +3784,7 @@ function X.seaRawHook()
             return old(self, ...)
         end)
         setreadonly(mt, true)
+        HookState.rawNamecall = true
     end)
     A.rawHook, A.rawWhy = ok, ok and nil or tostring(err)
     Log.add(ok and "info" or "warn", "sea aim: metatable hook " .. (ok and "installed" or ("not possible: " .. tostring(err))))
@@ -3962,6 +3968,10 @@ local function seaTick()
     end
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then return end
+    if X.boatBuy and X.boatBuy.busy then
+        Sea.phase = "buying a boat: " .. tostring(X.boatBuy.last)
+        return
+    end
     local best = X.seaPick(hrp)
     if best then
         local kind = X.seaKind(best.inst)
@@ -6202,9 +6212,10 @@ function X.bflyInput(hum, seat, look, right)
     if key(Enum.KeyCode.S) or key(Enum.KeyCode.Down) then move = move - look end
     if key(Enum.KeyCode.D) then move = move + right end
     if key(Enum.KeyCode.A) then move = move - right end
-    -- Space would throw you out of the seat, so up and down are E and Q (Shift too)
-    if key(Enum.KeyCode.E) then move = move + Vector3.yAxis end
-    if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) then move = move - Vector3.yAxis end
+    -- Space would throw you out of the seat, so up and down are E and Q (Shift too), or PageUp and PageDown when Q
+    -- is taken (the PvP aim-lock hotkey uses Q)
+    if key(Enum.KeyCode.E) or key(Enum.KeyCode.PageUp) then move = move + Vector3.yAxis end
+    if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) or key(Enum.KeyCode.PageDown) then move = move - Vector3.yAxis end
     if move.Magnitude > 0.01 then return move, "keys" end
     if seat:IsA("VehicleSeat") then
         local okT, thr = pcall(function() return seat.ThrottleFloat end)
@@ -6294,7 +6305,18 @@ function X.setBoatFly(on)
     if not on then
         B.state = "off"
         X.bflyRestoreMovers()
+        if State.unloaded and X.seaUnload then X.seaUnload() end
     end
+end
+-- 9.2h: what the hub's unload did not put back from the sea code: boat parts without collision from sailing, the
+-- camera and Mouse.TargetFilter from the cursor aim, and the sea goals
+function X.seaUnload()
+    if X.seaUnloaded then return end
+    X.seaUnloaded = true
+    X.aim.untilT = 0
+    pcall(X.sailRestore)
+    pcall(X.seaAimRestore)
+    for _, g in ipairs({ "boatseat", "boatdealer", "sea" }) do pcall(clearGoal, g) end
 end
 function X.boatFlyStatus()
     local B = X.bfly
@@ -12228,12 +12250,26 @@ seaTab.Slider("Turn rate (uncalibrated)", 0.5, 6, State.turnRate, function(v) St
 seaTab.Slider("Arrival radius", 10, 150, State.driveArrive, function(v) State.driveArrive = v end, 5, " st")
 seaTab.Section("Sea events")
 local beastToggle, autoSeaToggle
+-- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
+-- and farm drivers (X.takeWheel), and they switch the sea off when they start
+X.steer = X.steer or {}
+local function seaWheel(who)
+    if X.takeWheel then X.takeWheel(who) return end
+    for name, stop in pairs(X.steer) do if name ~= who then pcall(stop) end end
+end
+X.steer.sea = function()
+    local any = false
+    if autoSeaToggle and autoSeaToggle.Get() then autoSeaToggle.Set(false) any = true end
+    if beastToggle and beastToggle.Get() then beastToggle.Set(false) any = true end
+    if any then notify("Sea", "Auto sea event / sea beast switched off: something else moves you now.", "warn") end
+end
 beastToggle = seaTab.Toggle("Auto sea beast", false, function(v)
     if v and farmActive() then
         notify("Sea", "Turn auto farm off first; both drive your movement.", "warn")
         beastToggle.Set(false, true)
         return
     end
+    if v then seaWheel("sea") end
     State.seaBeast = v
     refreshSeaLoop()
 end, "Hovers over the nearest target and attacks")
@@ -12243,6 +12279,7 @@ autoSeaToggle = seaTab.Toggle("Auto sea event", false, function(v)
         autoSeaToggle.Set(false, true)
         return
     end
+    if v then seaWheel("sea") end
     State.seaAuto = v
     if v then Sea.patrolIdx, Sea.sailStart = 1, nil end
     refreshSeaLoop()
@@ -12359,7 +12396,20 @@ end)
         end)
     end)
     seaTab.Section("Boat fly")
-    seaTab.Toggle("Boat fly", false, function(v) X.setBoatFly(v) end, "Gets you onto your boat, then it flies where the camera looks: joystick or W/S forward and back (look up to climb, down to sink), A/D sideways, E up, Q down")
+    local boatFlyToggle
+    boatFlyToggle = seaTab.Toggle("Boat fly", false, function(v)
+        if v then
+            if X.takeWheel then X.takeWheel("boatfly")
+            else for name, stop in pairs(X.steer) do if name ~= "boatfly" then pcall(stop) end end end
+        end
+        X.setBoatFly(v)
+    end, "Gets you onto your boat, then it flies where the camera looks: joystick or W/S forward and back (look up to climb, down to sink), A/D sideways, E or PageUp up, Q or PageDown down. Switches Auto sea event off")
+    X.steer.boatfly = function()
+        if boatFlyToggle.Get() then
+            boatFlyToggle.Set(false)
+            notify("Boat fly", "Boat fly switched off: something else moves you now.", "warn")
+        end
+    end
     seaTab.Toggle("Keep flying forward (phones)", false, function(v) State.boatFlyAuto = v end,
         "With no input the boat flies on where the camera looks: steer and climb with the camera, switch this off to hover")
     seaTab.Slider("Boat fly speed (uncalibrated)", 20, 375, State.boatFlySpeed, function(v) State.boatFlySpeed = v end, 5, " st/s")
