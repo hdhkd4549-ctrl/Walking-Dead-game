@@ -30,6 +30,8 @@ local function reset(H)
     H.X.rb.snaps, H.X.rb.pauseUntil = {}, 0
     H.State.speed, H.State.tpReset, H.State.waterSafe = 350, false, true
     SIM.rules.moveCheck, SIM.rules.maxSpeed = false, 420
+    local h = hum()
+    if h then SIM.D(h)._props.MoveDirection, SIM.D(h)._props.Jump = V3(0, 0, 0), false end -- input left by earlier tests
     SIM.placePlayer(V3(0, 13, 0))
     SIM.run(0.3)
 end
@@ -64,13 +66,15 @@ table.insert(SIM.extraTests, { name = "teleport: water safety", fn = function(H,
     local endB = pos()
     check("a goal at the sea surface is reached above it, not in it", okB and endB and flat(endB, seaGoal) < 3 and endB.Y >= cfg.MinClear - 0.5 and SIM.inSea == 0,
         string.format("%s, %d frames in the sea", H.X.v3s(endB), SIM.inSea))
-    check("the arrival over the sea holds you there (you do not sink)", H.X.mv.hold ~= nil and endB and endB.Y >= cfg.MinClear - 0.5, H.X.mv.status())
+    check("the arrival over the sea holds you there (you do not sink)", H.X.mv.hold ~= nil and endB and endB.Y >= cfg.MinClear - 0.5, H.X.mv.status() .. " | last release: " .. tostring(H.X.mv.lastRelease))
 
     -- 3. a goal cleared over the sea (a farm switched off, One Click stopped, Panic)
     reset(H)
     SIM.inSea = 0
     H.travelTo(CFrame.new(desert))
     runUntil(function() local p = pos() return p and seaUnder(p) and flat(p, V3(0, 0, 0)) > 900 end, 20)
+    local h = hum()
+    SIM.D(h)._props.Jump = true -- left set by a script (the Sea tab's "stand up" does that), not your input
     H.clearGoal()
     SIM.step()
     local y0 = pos().Y
@@ -79,8 +83,10 @@ table.insert(SIM.extraTests, { name = "teleport: water safety", fn = function(H,
     say(string.format("  info  goal cleared over the sea at Y %.1f: 5 s later Y %.1f, %d frames in the sea | %s", y0, p5.Y, SIM.inSea, H.X.mv.status()))
     check("a goal cleared over the sea leaves you floating, not in the sea", p5.Y >= y0 - 1 and SIM.inSea == 0 and H.X.mv.hold ~= nil,
         string.format("Y %.1f -> %.1f, %d frames in the sea", y0, p5.Y, SIM.inSea))
+    check("a Jump already set when the hold starts does not end it (no input of yours)", H.X.mv.hold ~= nil, tostring(H.X.mv.lastRelease))
     -- the player takes over: the hold lets go (and here, over the sea, you fall in: your own move)
-    local h = hum()
+    SIM.D(h)._props.Jump = false
+    SIM.run(0.1)
     SIM.D(h)._props.MoveDirection = V3(1, 0, 0)
     SIM.run(0.3)
     check("moving yourself ends the hold", H.X.mv.hold == nil, H.X.mv.status())

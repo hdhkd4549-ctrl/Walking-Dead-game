@@ -981,6 +981,7 @@ end
 function X.mv.release(why)
     local h = X.mv.hold
     X.mv.hold = nil
+    if h then X.mv.lastRelease = why end
     if h then Log.add("info", string.format("water safety: stopped holding you after %.1f s (%s)", os.clock() - h.t, why)) end
 end
 -- no goal this frame: when a trip just ended over the sea, keep you floating there
@@ -1007,8 +1008,11 @@ function X.mv.idle()
     local h = M.hold
     if not h then return end
     if free then return M.release("you sit or fly") end
+    -- your own input: walking or jumping after at least one idle frame (a Jump left set by a script, as the Sea tab's
+    -- "stand up" does, is no move of yours)
     local okM, md = pcall(function() return hum.MoveDirection end)
-    if (okM and md and md.Magnitude > 0.1) or hum.Jump then return M.release("you moved") end
+    local input = (okM and md and md.Magnitude > 0.1) or hum.Jump
+    if not input then h.idle = true elseif h.idle then return M.release("you moved") end
     if os.clock() - h.t > cfg.HoldTime then return M.release(cfg.HoldTime .. " s passed") end
     if M.jumped(hrp.Position, h.pos, cfg.Moved) then
         -- something else moved you (the server, a teleport): float on there while it is still over the sea
