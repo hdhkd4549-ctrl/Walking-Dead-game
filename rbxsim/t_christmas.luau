@@ -268,3 +268,58 @@ table.insert(SIM.extraTests, { name = "christmas priority (9.2h)", fn = function
     SIM.run(0.5)
     check("priority: nothing holds the wheel at the end", P.owner == nil, P.text())
 end })
+
+-- self-test probe: the quick one only looks, the live one opens the nearest gift
+table.insert(SIM.extraTests, { name = "christmas self-test (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
+    SIM.rules.mobsAttack = false
+    arena(0)
+    local probe = H.X.selfTest and H.X.selfTest["christmas"]
+    check("self-test: the christmas probe is registered", type(probe) == "function")
+    if type(probe) ~= "function" then return end
+    -- the two gift kinds of the user's 9.2g log: ChristmasGiftBox in ChristmasGiftBoxes, GiftBox in ChristmasGiftBox
+    local f1, f2 = Instance.new("Folder"), Instance.new("Folder")
+    f1.Name, f2.Name = "ChristmasGiftBoxes", "ChristmasGiftBox"
+    f1.Parent, f2.Parent = workspace, workspace
+    SIM.spawnGift(Vector3.new(40, 8, 0), { name = "ChristmasGiftBox", parent = f1, hits = 1, elves = 0, candy = 10 })
+    SIM.spawnGift(Vector3.new(-200, 8, 40), { name = "GiftBox", parent = f2, hits = 1, elves = 0, candy = 10 })
+    local santa = santaNPC(Vector3.new(-2600, 20, 2600))
+    local c = part("Chimney", Vector3.new(6, 12, 6), Vector3.new(-2540, 20, 2640), workspace.Map)
+    prompt(c, 1)
+    SIM.placePlayer(Vector3.new(0, 10, 0))
+    SIM.run(0.3)
+    local lines = {}
+    local function report(kind, text) lines[#lines + 1] = kind .. " " .. text end
+    local function has(pat) for _, l in ipairs(lines) do if l:find(pat, 1, true) then return l end end return nil end
+    local pos0, hits0, prompts0 = SIM.char.HumanoidRootPart.Position, SIM.stats.hitCalls, SIM.prompts or 0
+    local done = false
+    task.spawn(function() probe(report, {}) done = true end)
+    local t0 = SIM.now
+    while not done and SIM.now - t0 < 25 do SIM.run(0.1) end
+    check("self-test quick: finishes", done, string.format("%.1f s", SIM.now - t0))
+    check("self-test quick: both gift kinds with folder and distance", has("1 x Model:ChristmasGiftBox@ChristmasGiftBoxes in Workspace.ChristmasGiftBoxes, nearest 40 studs") ~= nil
+        and has("1 x Model:GiftBox@ChristmasGiftBox in Workspace.ChristmasGiftBox, nearest 204 studs") ~= nil, table.concat(lines, " | "))
+    check("self-test quick: Santa, chimney prompt and North Pole", has("Santa: Workspace.NPCs.Santa Claus") ~= nil and has("prompt \"\" hold 1.0 s, reach 8") ~= nil
+        and has("North Pole: Workspace.Map.North Pole") ~= nil, tostring(has("chimney 1:")))
+    check("self-test quick: Candy value and where it is", has("pass Candy: ") ~= nil, tostring(has("Candy")))
+    check("self-test quick: does not move, hit or use prompts", (SIM.char.HumanoidRootPart.Position - pos0).Magnitude < 1 and SIM.stats.hitCalls == hits0 and (SIM.prompts or 0) == prompts0,
+        string.format("moved %.1f, hit calls +%d, prompts +%d", (SIM.char.HumanoidRootPart.Position - pos0).Magnitude, SIM.stats.hitCalls - hits0, (SIM.prompts or 0) - prompts0))
+    -- live: the farm is on; it pauses for the gift and comes back
+    arena(2, 1e6)
+    set("Farm/Auto farm nearest (any mob)", true)
+    SIM.run(0.5)
+    SIM.placePlayer(Vector3.new(30, 10, 0))
+    lines, done = {}, false
+    task.spawn(function() probe(report, { live = true }) done = true end)
+    t0 = SIM.now
+    while not done and SIM.now - t0 < 30 do SIM.run(0.1) end
+    SIM.run(0.5)
+    local e = H.X.regFind("Farm/Auto farm nearest (any mob)")
+    check("self-test live: opens the nearest gift", has("pass live: Workspace.ChristmasGiftBoxes.ChristmasGiftBox opened") ~= nil, tostring(has("live:")))
+    check("self-test live: under 25 s and the farm is back on", done and SIM.now - t0 < 25 and e.obj.Get() == true and H.X.xmasPriority.owner == nil,
+        string.format("%.1f s, farm %s, %s", SIM.now - t0, tostring(e.obj.Get()), H.X.xmasPriority.text()))
+    set("Farm/Auto farm nearest (any mob)", false)
+    f1:Destroy()
+    f2:Destroy()
+    santa:Destroy()
+    c:Destroy()
+end })

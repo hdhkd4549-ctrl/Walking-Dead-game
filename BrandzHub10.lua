@@ -13601,7 +13601,7 @@ local christmasTab = win.Tab("Christmas")
 
     local function findNorthPole()
         local wanted = { northpole = true, ["north pole"] = true, ["christmas island"] = true, christmasisland = true }
-        local foundInst, foundCf
+        local foundInst, foundCf, partial, partialCf
         eachWorkspaceDescendant(function(inst)
             if inst.Parent and wanted[string.lower(inst.Name)] then
                 local cf = getInstanceCFrame(inst)
@@ -13610,32 +13610,79 @@ local christmasTab = win.Tab("Christmas")
                     return true
                 end
             end
+            -- 9.2h: the exact names are guesses; a Model named e.g. "NorthPoleIsland" is the next best
+            if not partial and inst:IsA("Model") then
+                local l = string.gsub(string.lower(inst.Name), "[%s_%-]", "")
+                if string.find(l, "northpole", 1, true) then
+                    local cf = getInstanceCFrame(inst)
+                    if cf then partial, partialCf = inst, cf end
+                end
+            end
             return false
         end)
-        return foundInst, foundCf
+        if foundInst then return foundInst, foundCf, "exact name" end
+        return partial, partialCf, partial and "name contains north pole" or nil
     end
 
+    -- 9.2h: the place Candy was found is kept (9.2g walked every player descendant, PlayerGui included, 4 times a
+    -- second while opening gifts); looked for again at most every 10 s while it is not found
+    local candySrc = { t = -1e9 }
     local function readCandy()
+        local src = candySrc
+        if src.inst and src.inst.Parent then
+            if src.attr then
+                local v = src.inst:GetAttribute(src.attr)
+                if type(v) == "number" then return v end
+            else
+                return src.inst.Value
+            end
+        end
+        src.inst = nil
+        if os.clock() - src.t < 10 then return nil end
+        src.t = os.clock()
         local roots = { LocalPlayer:FindFirstChild("Data"), LocalPlayer:FindFirstChild("leaderstats"), LocalPlayer }
         for _, root in ipairs(roots) do
             if root then
                 for name, v in pairs(root:GetAttributes()) do
-                    if type(v) == "number" and string.find(string.lower(name), "candy", 1, true) then return v end
+                    if type(v) == "number" and string.find(string.lower(name), "candy", 1, true) then
+                        src.inst, src.attr, src.path = root, name, root:GetFullName() .. " attribute " .. name
+                        return v
+                    end
                 end
-                for _, d in ipairs(root:GetDescendants()) do
-                    if (d:IsA("IntValue") or d:IsA("NumberValue")) and string.find(string.lower(d.Name), "candy", 1, true) then return d.Value end
+                local list = root:GetDescendants()
+                if root == LocalPlayer then
+                    -- every folder of the player except the GUI, scripts and tools (thousands of objects, never Candy)
+                    list = {}
+                    for _, c in ipairs(root:GetChildren()) do
+                        if not (c:IsA("PlayerGui") or c:IsA("PlayerScripts") or c:IsA("Backpack")) then
+                            list[#list + 1] = c
+                            for _, d in ipairs(c:GetDescendants()) do list[#list + 1] = d end
+                        end
+                    end
+                end
+                for _, d in ipairs(list) do
+                    if (d:IsA("IntValue") or d:IsA("NumberValue")) and string.find(string.lower(d.Name), "candy", 1, true) then
+                        src.inst, src.attr, src.path = d, nil, d:GetFullName()
+                        return d.Value
+                    end
                 end
             end
         end
         return nil
     end
+    X.xmasCandy = function() return readCandy(), candySrc.path end
 
     -- event enemies: known names, plus every name that was seen coming out of a gift
     local XM = { npT = -1e9, np = nil, npCf = nil, questMobs = nil, questN = -1, learned = {} }
     function XM.northPole(force)
         if force or os.clock() - XM.npT > 60 then
-            XM.np, XM.npCf = findNorthPole()
+            local was = XM.np
+            XM.np, XM.npCf, XM.npHow = findNorthPole()
             XM.npT = os.clock()
+            if XM.np ~= was then
+                Log.add("christmas", XM.np and string.format("North Pole: %s at (%.0f, %.0f, %.0f), %s", XM.np:GetFullName(), XM.npCf.X, XM.npCf.Y, XM.npCf.Z, XM.npHow)
+                    or "North Pole: not found (chimneys and Santa are searched on the whole map)")
+            end
         end
         return XM.np, XM.npCf
     end
@@ -13746,7 +13793,13 @@ local christmasTab = win.Tab("Christmas")
             end
         end
         local prompt = p.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+        if prompt and type(fireproximityprompt) == "function" then
+            pcall(fireproximityprompt, prompt)
+        elseif prompt then
+            -- 9.2h: no fireproximityprompt: the prompt's own InputHoldBegin / InputHoldEnd (Roblox API, works in reach)
+            pcall(function() prompt.HoldDuration = 0 prompt:InputHoldBegin() end)
+            task.delay(0.05, function() pcall(function() prompt:InputHoldEnd() end) end)
+        end
         local click = p.inst:FindFirstChildWhichIsA("ClickDetector", true)
         if click and type(fireclickdetector) == "function" then pcall(fireclickdetector, click) end
         if Cap.touch and part:FindFirstChildOfClass("TouchTransmitter") then
@@ -14846,6 +14899,98 @@ local christmasTab = win.Tab("Christmas")
                 now < CE.EventEnd and ("event ends in " .. fmt(CE.EventEnd - now)) or "event is over",
                 (w == "open" and ("free fruit open, " .. fmt(left) .. " left")) or (w == "before" and ("free fruit in " .. fmt(left))) or "free fruit is over"))
         end)
+
+        -- 9.2h self-test (Test tab). Without opts.live it only looks: nothing moves, nothing is hit or bought.
+        -- With opts.live it flies to the nearest gift and opens it (at most ~22 s).
+        local function useInfo(inst)
+            local out = {}
+            local list = inst:GetDescendants()
+            if inst:IsA("BasePart") then table.insert(list, 1, inst) end
+            for i, d in ipairs(list) do
+                if i > 600 or #out >= 3 then break end
+                if d:IsA("ProximityPrompt") then
+                    out[#out + 1] = string.format("prompt \"%s\" hold %.1f s, reach %.0f, %s", d.ActionText, d.HoldDuration, d.MaxActivationDistance, d.Enabled and "on" or "off")
+                elseif d:IsA("ClickDetector") then
+                    out[#out + 1] = string.format("click detector reach %.0f", d.MaxActivationDistance)
+                end
+            end
+            return #out > 0 and table.concat(out, "; ") or "nothing to use"
+        end
+        X.selfTest = X.selfTest or {}
+        X.selfTest["christmas"] = function(report, opts)
+            local hrp = getHRP()
+            local me = hrp and hrp.Position
+            local function dist(v) return me and string.format("%.0f studs", (v - me).Magnitude) or "? studs" end
+            report("info", string.format("executor: fireproximityprompt %s, fireclickdetector %s, firetouchinterest %s, hook %s; gift hit %s",
+                type(fireproximityprompt) == "function" and "yes" or "no (prompt InputHoldBegin instead)", type(fireclickdetector) == "function" and "yes" or "no",
+                Cap.touch and "yes" or "no (touch parts are walked into)", Cap.hook and "yes" or "no (gift hits are not learned from the game)",
+                G.call and ("learned: " .. G.call.remote:GetFullName()) or "not learned"))
+            -- gifts by kind and folder
+            local kinds, order = {}, {}
+            for _, p in ipairs(G.scan(true)) do
+                local k = kinds[p.kind]
+                if not k then
+                    k = { n = 0, best = nil, folder = p.inst.Parent and p.inst.Parent:GetFullName() or "?" }
+                    kinds[p.kind] = k
+                    order[#order + 1] = p.kind
+                end
+                k.n = k.n + 1
+                local d = me and (p.pos - me).Magnitude or 0
+                if not k.best or d < k.best then k.best = d end
+            end
+            if #order == 0 then report("warn", "gifts: none found here (none spawned, or streamed out: fly closer and run again)") end
+            for i = 1, math.min(#order, 6) do
+                local k = kinds[order[i]]
+                report("pass", string.format("gifts: %d x %s in %s, nearest %.0f studs%s", k.n, order[i], k.folder, k.best or 0,
+                    G.good[order[i]] and ", opens" or G.bad[order[i]] and ", decoration" or ""))
+            end
+            local np, npCf = XM.northPole(true)
+            if np then report("pass", string.format("North Pole: %s (%s), %s", np:GetFullName(), tostring(XM.npHow), dist(npCf.Position)))
+            else report("warn", "North Pole: not found by name (Santa and chimneys are searched on the whole map)") end
+            local near = npCf and npCf.Position
+            local santa, why, n = C.findSanta(near)
+            if santa then report("pass", string.format("Santa: %s, %s, %s; %s", santa.inst:GetFullName(), dist(santa.pos), why, useInfo(santa.inst)))
+            else report("warn", string.format("Santa: no NPC or prompt among %d object(s) named santa", n)) end
+            local chims, skipped, raw = C.findChimneys(near, 4000)
+            report(#chims > 0 and "pass" or "warn", string.format("chimneys: %d to visit, %d skipped, %d object(s) named chimney", #chims, skipped, raw))
+            if me then table.sort(chims, function(a, b) return (a.pos - me).Magnitude < (b.pos - me).Magnitude end) end
+            for i = 1, math.min(#chims, 3) do
+                local c = chims[i]
+                report("info", string.format("chimney %d: %s, %s, box %.0fx%.0fx%.0f, top Y %.0f; %s; %s", i, c.inst:GetFullName(), dist(c.pos),
+                    c.box.size.X, c.box.size.Y, c.box.size.Z, c.box.hi.Y, c.why, useInfo(c.inst)))
+            end
+            local candy, src = X.xmasCandy()
+            if candy then report("pass", string.format("Candy: %s (%s)", tostring(candy), tostring(src))) else report("warn", "Candy: not found in Data, leaderstats or the player") end
+            local w, left = fruitWindow()
+            report("info", string.format("free fruit window: %s%s | %s", w, w ~= "after" and string.format(", %.0f min", left / 60) or "", P.text()))
+            if not (opts and opts.live) then return end
+            -- live: the nearest gift, with the wheel borrowed like a priority job (farms and gifts pause, come back after)
+            local p = X.findPresents(1)[1]
+            if not p then report("warn", "live: no gift to open here") return end
+            if P.owner then report("warn", "live: not run, " .. P.owner .. " holds the wheel") return end
+            P.take("self test", "opening the nearest gift")
+            local t0, giftName = os.clock(), p.inst:GetFullName() -- (an opened gift is gone, and so is its path)
+            -- whatever happens in here, the wheel is given back (a stuck owner would pause the farm for good)
+            local okL, errL = pcall(function()
+                local function inTime() return not State.unloaded and os.clock() - t0 < 22 and P.owner == "self test" end
+                local arrived = false
+                travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 6)), function() arrived = true end)
+                while not arrived and inTime() and os.clock() - t0 < 12 do task.wait(0.1) end
+                if not arrived then
+                    report("fail", string.format("live: did not reach %s (%s) in %.0f s", giftName, dist(p.pos), os.clock() - t0))
+                    return
+                end
+                local c0 = readCandy()
+                local ok, sp = collectPresent(p, inTime)
+                report(ok and "pass" or "fail", string.format("live: %s %s after %.1f s; Candy %s -> %s; %s enemies came out; gift hit %s",
+                    giftName, ok and "opened" or "did not open", os.clock() - t0, tostring(c0), tostring(readCandy()),
+                    tostring(sp and sp.enemies or 0), G.call and "learned" or "not learned"))
+            end)
+            clearGoal("travel")
+            clearGoal("gift")
+            P.give("self test")
+            if not okL then report("fail", "live: " .. tostring(errL)) end
+        end
     end)()
     -- one tap: everything needed to fix wrong names, on the clipboard and in the log file
     christmasTab.Button("Copy Christmas report (send this to me)", function()
