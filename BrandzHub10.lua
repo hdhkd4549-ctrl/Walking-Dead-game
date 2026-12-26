@@ -5343,7 +5343,7 @@ end
 -- Nothing here is measured on a live build. The label shows damage per second; that number decides if it works.
 -- ============================================================================
 X.storm = { conn = nil, sent = 0, secSent = 0, rate = 0, dps = 0, dmgAcc = 0, secT = 0, mobs = 0, parts = 0, ensureT = -1e9, state = "off",
-    level = 1, rates = {}, winDmg = 0, winT = 0, holdUntil = 0, lastT = 0 }
+    level = 1, rates = {}, winDmg = 0, winT = 0, holdUntil = 0, lastT = 0, hurtT = 0, standT = -1e9 }
 -- Auto calls: "Storm calls per frame" is the ceiling. Every second of hitting, the damage per mob of this step is compared
 -- with the step below; a step that adds less than 15 % is given up for 20 s, then tried again. A server without a limit
 -- ends at the ceiling, a server with a hit budget stays at the lowest step that reaches it (fewer calls for the same damage).
@@ -5375,6 +5375,22 @@ function X.stormLevel(now)
         end
     end
     return S.level
+end
+-- 9.2c: where to stand while the storm hits. With the storm on, the Auto engine's tests (which picked the height) do not
+-- run, so 9.2 hovered at your Height setting even when the server counts no hit from there ("no damage from above").
+-- Now: mobs in range, the hub is moving you (farm, aura, gifts) and no damage for 1.2 s = one stand closer
+-- (X.stands: your height, 16, 8, 5, then 4 beside). While hits land, after 60 s it tries one stand higher again.
+function X.stormStand(now, lost)
+    local S, f = X.storm, X.fast
+    if lost > 0 then S.hurtT, S.goodStand = now, f.stand end
+    if S.state ~= "hitting" then S.hurtT = now return end
+    if State.goal == nil then return end -- you stand where you want: nothing to move
+    if now - S.hurtT > 1.2 and now - (S.standT or -1e9) > 1.2 and f.stand < #X.stands then
+        f.stand, S.standT, S.hurtT = f.stand + 1, now, now
+        Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff())))
+    elseif lost > 0 and f.stand > 1 and now - (S.standT or -1e9) > 60 and S.goodStand == f.stand then
+        f.stand, S.standT = f.stand - 1, now -- higher is safer: try it again
+    end
 end
 function X.stormWeaponOk(tool)
     if not (tool and tool:IsA("Tool")) then return false end
@@ -5460,6 +5476,7 @@ function X.stormFrame()
     S.mobs, S.parts = mobs, #pairsOut
     if mobs == 0 then
         S.state = "no mob in range"
+        S.hurtT = now
         if State.hitSpeed == "God mode" then X.godGate(now, lost, false) end
         return
     end
@@ -5470,8 +5487,10 @@ function X.stormFrame()
         local kr, ks = X.keyRemotes()
         keyed = kr ~= nil and ks ~= nil
     end
+    X.stormStand(now, lost)
     local god = State.hitSpeed == "God mode"
-    if god and not X.godGate(now, lost, true) then S.state = "hitting" return end
+    local driven = State.goal ~= nil
+    if god and not X.godGate(now, lost, true, not driven or X.fast.stand >= #X.stands) then S.state = "hitting" return end
     local calls = god and 1 or X.stormLevel(now)
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
@@ -5500,7 +5519,7 @@ X.god = { p1 = 0, p3 = 0, cu = nil, cuT = -1e9, rate = nil, nextT = 0, hurtT = 0
 -- 9.2b: God mode is paced. All three loops share one beat of "God mode hits per second" (the slider is the most it
 -- uses). A server that stops counting hits when they come too fast is noticed (mobs in range, no damage for 0.8 s):
 -- the beat is halved (never below 4 a second) and held for 10 s; while hits land it rises 20 % every 2 s back to the slider.
-function X.godGate(now, lost, hasTargets)
+function X.godGate(now, lost, hasTargets, mayCut)
     local G = X.god
     local cap = math.max(4, State.godRate)
     G.rate = math.min(G.rate or math.min(10, cap), cap)
@@ -5509,7 +5528,8 @@ function X.godGate(now, lost, hasTargets)
     if now - G.seenT > 1.5 then G.hurtT = math.max(G.hurtT, now) end -- targets just came: give the hits time to land
     G.seenT = now
     if now - G.hurtT > 0.8 then
-        if now - (G.cutT or -1e9) > 1 then
+        -- no damage: first the storm moves you closer (X.stormStand); only from the closest spot is it the pace
+        if mayCut and now - (G.cutT or -1e9) > 1 then
             G.rate, G.cutT, G.holdUntil, G.hurtT, G.cuts = math.max(4, G.rate * 0.5), now, now + 10, now, G.cuts + 1
         end
     elseif now > G.holdUntil and now - G.upT > 2 and now - G.hurtT < 0.5 then
@@ -5614,8 +5634,8 @@ end
 function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
-    return string.format("Hit storm: %s | %d mobs, %d parts per hit | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, S.mobs, S.parts, State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+    return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
+        S.state, (X.standoff()), S.mobs, S.parts, State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
         .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",

@@ -38,6 +38,35 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     SIM.rules.floodLimit = nil
     SIM.flood.banUntil = -1e9
 
+    say("\n== hitting from above (server hit range 12 studs)")
+    local function fromAbove(god)
+        SIM.rules.range = 12
+        arena(0)
+        for i = 1, 3 do SIM.spawnMob("Bandit", Vector3.new(i * 4, 10, 0), 1e7, { moves = false }) end
+        H.X.fast.stand = 1
+        set("Farm/Height above mob", 25)
+        if god then set("Farm/Hit speed", "God mode") else set("Farm/Hit storm", true) end
+        SIM.placePlayer(Vector3.new(0, 10, 80))
+        set("Farm/Auto farm nearest (any mob)", true)
+        SIM.run(12)
+        SIM.resetStats()
+        SIM.run(3)
+        local dmg = SIM.stats.dmg / 3
+        local stand = H.X.standoff()
+        local me = SIM.char.HumanoidRootPart.Position
+        say(string.format("  info  player at %s, goal %s", tostring(me), tostring(H.State.goal and H.State.goal.key)))
+        set("Farm/Auto farm nearest (any mob)", false)
+        if god then set("Farm/Hit speed", "Normal") else set("Farm/Hit storm", false) end
+        SIM.rules.range = 65
+        return dmg, stand
+    end
+    local dS, hS = fromAbove(false)
+    say(string.format("  info  storm from height 25: %.0f dmg/s, now standing %.0f studs off", dS, hS))
+    check("storm moves closer until hits count", dS > 0 and hS <= 10, string.format("%.0f dmg/s at %.0f studs", dS, hS))
+    local dG, hG = fromAbove(true)
+    say(string.format("  info  God mode from height 25: %.0f dmg/s, now standing %.0f studs off", dG, hG))
+    check("God mode moves closer until hits count", dG > 0 and hG <= 10, string.format("%.0f dmg/s at %.0f studs", dG, hG))
+
     say("\n== one click level boost")
     local oc = H.X.oc
     local wasOn = oc.on
