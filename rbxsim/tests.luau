@@ -307,9 +307,24 @@ arena(3, 1e6)
 set("Farm/Hit speed", "God mode")
 SIM.run(0.5)
 check("God mode turns the hit storm on at 6 calls max", H.State.storm == true and H.State.stormCalls == 6, H.X.stormStatus())
+SIM.resetStats()
+local since = SIM.now
+SIM.run(1)
+local shapes = {}
+for _, c in ipairs(SIM.calls) do
+    if c.remote == SIM.netRemotes.hit and c.t >= since then shapes[c.args.n] = (shapes[c.args.n] or 0) + 1 end
+end
+check("God mode sends vihieufarm part 1 hits (head, list)", (shapes[2] or 0) > 30, tostring(shapes[2]) .. " calls in 1 s")
+check("God mode sends vihieufarm part 3 hits (one per mob, with id)", (shapes[5] or 0) > 90, tostring(shapes[5]) .. " calls in 1 s (3 mobs)")
+check("God mode still sends the storm hits", (shapes[4] or 0) > 30, tostring(shapes[4]) .. " calls in 1 s")
+local godDps = SIM.stats.dmg
+say(string.format("  info  God mode damage in 1 s (3 mobs, no server limit): %.0f; %s", godDps, H.X.stormStatus()))
 set("Farm/Hit speed", "Normal")
 SIM.run(0.5)
 check("leaving God mode turns the storm off", H.State.storm == false)
+SIM.resetStats()
+SIM.run(1)
+check("after God mode no hit calls remain", SIM.stats.hitCalls == 0, SIM.stats.hitCalls .. " calls")
 allOff()
 
 -- ============================================================================ unload

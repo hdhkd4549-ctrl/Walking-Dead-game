@@ -559,7 +559,7 @@ local State = {
     logLines = 60, logSearch = "", logPause = false,
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
-    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
+    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
     -- v1.7
@@ -4210,7 +4210,7 @@ function X.hitSpeedHelp(v)
         ["Normal"] = "Normal: 8 hits a second",
         ["Fast"] = "Fast: up to 20 hits a second",
         ["Super fast"] = "Super fast: up to a hit every frame (about 60 a second)",
-        ["God mode"] = "God mode: turns on the hit storm (Farm > Hit storm): every frame, every body part of every mob in range, up to 6 calls a frame while damage keeps going up",
+        ["God mode"] = "God mode: hit storm (every frame, every body part, up to 6 calls) plus vihieufarm's other two hit loops, each with its own target search",
     }
     return help[v] or "Auto: tries faster until the damage stops going up, keeps the fastest that counts"
 end
@@ -5347,7 +5347,86 @@ function X.stormFrame()
         S.sent, S.secSent = S.sent + 1, S.secSent + 1
     end
     if State.stormClick and X.clickRemote() then X.clickAttack(recs) end
+    if State.hitSpeed == "God mode" then
+        X.godPart1(char, tool)
+        X.godPart3(char, hrp, tool)
+    end
     S.state = "hitting"
+end
+-- God mode extras: the two other hit loops of vihieufarm (uploaded copy, same bytes as github hieuhieu989/hieuhieu
+-- "vihieufarm", read Dec 2026), each with its own way of finding targets, sent on the same frame as the storm.
+-- Not combined with the storm's list: each keeps its own detection, as vihieufarm runs all three side by side.
+--   part 1 (rz_FastAttack): every model in Enemies (and Characters when "God mode: also hit players" is on) with a Head
+--     and HP > 0, at any distance; held tool not a Gun. A tool with LeftClickRemote fires it once per target with the
+--     direction to its root and 1; otherwise RegisterAttack(0), then RegisterHit(last head, { {model, head}, ... }).
+--   part 3 (auto melee): every model in Enemies with root and HP > 0 within 60 studs; RegisterAttack() once, then per mob
+--     RegisterHit(root, { {mob, root} }, nil, nil, <UserId digits 2-4> .. random 10000-99999) and
+--     CombatUtil:ApplyDamageHighlight(mob, character, CombatUtil:GetWeaponName(tool), root, nil) (a client effect).
+X.god = { p1 = 0, p3 = 0, cu = nil, cuT = -1e9 }
+function X.godPart1(char, tool)
+    local a, h = X.netRemotes()
+    if not h or tool.ToolTip == "Gun" then return end
+    local others, base = {}, nil
+    local me = char:GetPivot().Position
+    local function scan(folder)
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do
+            if #others >= 60 then return end
+            local head = m:FindFirstChild("Head")
+            local hum = m:FindFirstChild("Humanoid")
+            if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
+                others[#others + 1] = { m, head }
+                base = head
+            end
+        end
+    end
+    scan(Res.Enemies())
+    if State.godPlayers then scan(Workspace:FindFirstChild("Characters")) end
+    if #others == 0 then return end
+    local click = tool:FindFirstChild(Config.HitKey.ClickRemote)
+    if click and click:IsA("RemoteEvent") then
+        for _, t in ipairs(others) do
+            local root = t[1]:FindFirstChild("HumanoidRootPart")
+            local d = root and root.Position - me
+            if d and d.Magnitude > 0.05 and isFiniteVec(d) then X.fireOwn(click, "FireServer", { n = 2, d.Unit, 1 }) end
+        end
+    else
+        if a then X.fireOwn(a, "FireServer", { n = 1, 0 }) end
+        X.fireOwn(h, "FireServer", { n = 2, base, others })
+    end
+    X.god.p1 = X.god.p1 + 1
+end
+function X.godPart3(char, hrp, tool)
+    local G = X.god
+    local a, h = X.netRemotes()
+    if not h then return end
+    local mobs = {}
+    for _, m in ipairs(Res.Enemies() and Res.Enemies():GetChildren() or {}) do
+        local r, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChild("Humanoid")
+        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then
+            mobs[#mobs + 1] = m
+            if #mobs >= 40 then break end
+        end
+    end
+    if #mobs == 0 then return end
+    if os.clock() - G.cuT > 10 then
+        G.cuT, G.cu = os.clock(), nil
+        local mods = ReplicatedStorage:FindFirstChild("Modules")
+        local cu = mods and mods:FindFirstChild("CombatUtil")
+        if cu and cu:IsA("ModuleScript") then
+            local ok, mod = pcall(require, cu)
+            if ok and type(mod) == "table" then G.cu = mod end
+        end
+    end
+    if a then X.fireOwn(a, "FireServer", { n = 0 }) end
+    local uid = string.sub(tostring(LocalPlayer.UserId), 2, 4)
+    for _, m in ipairs(mobs) do
+        local r = m.HumanoidRootPart
+        X.fireOwn(h, "FireServer", { n = 5, r, { { m, r } }, nil, nil, uid .. tostring(math.random(10000, 99999)) })
+        if G.cu then
+            pcall(function() G.cu:ApplyDamageHighlight(m, char, G.cu:GetWeaponName(tool), r, nil) end)
+        end
+    end
+    G.p3 = G.p3 + 1
 end
 function X.setStorm(on)
     local S = X.storm
@@ -5383,6 +5462,7 @@ function X.stormStatus()
         S.state, S.mobs, S.parts, State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
+        .. (State.hitSpeed == "God mode" and string.format(" | God mode: vihieufarm part 1 x%d, part 3 x%d", X.god.p1, X.god.p3) or "")
 end
 
 -- ============================================================================
@@ -9730,6 +9810,7 @@ end, "Needs network ownership of mobs")
     farmTab.Section("Hit storm")
     farmTab.Toggle("Hit storm", State.storm == true, function(v) X.setStorm(v) end, "Every frame: one hit on every body part of every mob in range (vihieufarm style, no measuring)")
     farmTab.Slider("Storm calls per frame", 1, 6, State.stormCalls, function(v) State.stormCalls = v end, 1, "x")
+    farmTab.Toggle("God mode: also hit players", false, function(v) State.godPlayers = v end, "vihieufarm's first loop also hits workspace.Characters (other players); off = mobs only")
     farmTab.Toggle("Storm: auto calls", true, function(v) State.stormAuto = v end, "Climbs to the slider's number only while damage keeps going up; off = always the slider's number")
     farmTab.Slider("Storm range", 10, 120, State.stormRange, function(v) State.stormRange = v end, 5, " st")
     farmTab.Toggle("Storm: keyed twin hit", true, function(v) State.stormKeyed = v end, "Also sends the keyed RegisterHit copy (Config.HitKey)")
