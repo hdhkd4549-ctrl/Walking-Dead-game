@@ -1,0 +1,123 @@
+--!nocheck
+-- Christmas tests. The world's gifts are invented: a "Present" model that breaks after N swings within 9 studs,
+-- gives Candy (Data.Candy) and lets "Runaway Elf" enemies out into workspace.Enemies 0.4 s later.
+local SIM = SIM
+SIM.christmasTests = function(H, reg, set, check, arena, threadErrors, logHas, logMark)
+    local say = SIM.realPrint
+    say("\n== christmas")
+    SIM.rules.mobsAttack = false
+    arena(0)
+    SIM.gifts = {}
+    local m0 = #SIM.errors + 1
+    local mark = logMark()
+    -- a pile near you and a few spread out
+    local spots = { Vector3.new(30, 8, 0), Vector3.new(34, 8, 4), Vector3.new(-60, 8, 40), Vector3.new(120, 8, -80), Vector3.new(0, 8, 200) }
+    for i, p in ipairs(spots) do SIM.spawnGift(p, { hits = i % 2 == 0 and 2 or 1, elves = i % 3 == 0 and 2 or 1, candy = 15 }) end
+    local elves = 0
+    for i = 1, #spots do elves = elves + (i % 3 == 0 and 2 or 1) end
+    local candy0 = SIM.candy.Value
+    set("Christmas/Kill the enemies that spawn", true)
+    set("Christmas/Auto open gifts", true)
+    local t0 = SIM.now
+    local opened, killed
+    for i = 1, 120 do
+        SIM.run(0.5)
+        if SIM.trace and SIM.traceChristmas and i % 4 == 0 then
+            local alive = {}
+            for _, st in ipairs(SIM.mobs) do if st.model.Parent and st.hum.Health > 0 then alive[#alive + 1] = st.name .. "@" .. tostring(st.serverCF.Position) end end
+            say(string.format("  trace1 t=%.0f pos=%s gifts=%d kills=%d | %s | alive: %s", SIM.now - t0, tostring(SIM.char.HumanoidRootPart.Position),
+                SIM.stats.giftsOpened, SIM.stats.kills, H.X.stateText(), table.concat(alive, "; ")))
+        end
+        if SIM.stats.giftsOpened >= #spots and SIM.stats.kills >= elves then break end
+    end
+    local took = SIM.now - t0
+    set("Christmas/Auto open gifts", false)
+    opened, killed = SIM.stats.giftsOpened, SIM.stats.kills
+    check("auto gifts opens every gift", opened == #spots, string.format("%d of %d in %.0f s", opened, #spots, took))
+    check("auto gifts kills the elves that came out", killed >= elves, killed .. " of " .. elves .. " elves")
+    check("Candy went up", SIM.candy.Value > candy0, (SIM.candy.Value - candy0) .. " Candy")
+    check("christmas raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
+    local learned = logHas("enemy came out", mark)
+    check("the hub learned the elf as a gift enemy", learned ~= nil, learned)
+    SIM.christmasTime = took
+    -- with the hit storm and freeze on, the elves die faster
+    arena(0)
+    SIM.gifts = {}
+    -- new places: the hub treats a box that turns up where one just opened as the empty one left behind
+    for i, p in ipairs(spots) do SIM.spawnGift(p + Vector3.new(400, 0, 0), { hits = i % 2 == 0 and 2 or 1, elves = i % 3 == 0 and 2 or 1, candy = 15 }) end
+    SIM.placePlayer(Vector3.new(400, 10, 0))
+    set("Farm/Hit storm", true)
+    set("Farm/Freeze mobs", true)
+    set("Christmas/Auto open gifts", true)
+    local t1 = SIM.now
+    for i = 1, 120 do
+        SIM.run(0.5)
+        if SIM.trace and SIM.traceChristmas and i % 6 == 0 then
+            local hp = SIM.char.HumanoidRootPart.Position
+            say(string.format("  trace t=%.0f pos=%s gifts=%d kills=%d | %s | %s | %s", SIM.now - t1, tostring(hp), SIM.stats.giftsOpened, SIM.stats.kills,
+                H.X.stateText(), H.X.stormStatus(), H.X.freezeStatus()))
+        end
+        if SIM.stats.giftsOpened >= #spots and SIM.stats.kills >= elves then break end
+    end
+    local took2 = SIM.now - t1
+    set("Christmas/Auto open gifts", false)
+    set("Farm/Hit storm", false)
+    set("Farm/Freeze mobs", false)
+    check("auto gifts with storm + freeze: all opened and killed", SIM.stats.giftsOpened == #spots and SIM.stats.kills >= elves,
+        string.format("%d gifts, %d kills in %.0f s (without storm: %.0f s)", SIM.stats.giftsOpened, SIM.stats.kills, took2, took))
+    check("christmas with storm raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
+
+    -- tough elves (25000 HP) that the game drops outside workspace.Enemies: time to clear 3 gifts, without and with storm
+    local function toughRun(withStorm, base)
+        arena(0)
+        SIM.gifts = {}
+        local folder = workspace.Map
+        for i = 1, 3 do SIM.spawnGift(base + Vector3.new(i * 25, 0, 0), { hits = 1, elves = 2, candy = 10, elfHp = 25000, elfFolder = folder }) end
+        SIM.placePlayer(base + Vector3.new(0, 2, 0))
+        set("Christmas/Hit storm + freeze on event enemies", withStorm)
+        set("Christmas/Auto open gifts", true)
+        local t = SIM.now
+        for _ = 1, 240 do
+            SIM.run(0.5)
+            if SIM.stats.giftsOpened >= 3 and SIM.stats.kills >= 6 then break end
+        end
+        local held = H.X.frz.held
+        set("Christmas/Auto open gifts", false)
+        set("Christmas/Hit storm + freeze on event enemies", false)
+        return SIM.now - t, SIM.stats.kills, SIM.stats.giftsOpened
+    end
+    local tA, kA, gA = toughRun(false, Vector3.new(-800, 8, -800))
+    local tB, kB, gB = toughRun(true, Vector3.new(800, 8, 800))
+    say(string.format("  info  3 gifts, 6 elves of 25000 HP outside Enemies: %.0f s without storm (%d kills), %.0f s with storm + freeze (%d kills)", tA, kA, tB, kB))
+    check("storm + freeze clears tough gift enemies", gB == 3 and kB >= 6, string.format("%d gifts, %d kills in %.0f s", gB, kB, tB))
+    check("storm + freeze is faster on tough gift enemies", tB < tA, string.format("%.0f s vs %.0f s", tB, tA))
+    check("tough-elf runs raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
+
+    -- freeze holds an enemy that came out of a gift outside workspace.Enemies
+    arena(0)
+    SIM.gifts = {}
+    SIM.spawnGift(Vector3.new(1500, 8, 0), { hits = 1, elves = 1, elfHp = 1e7, elfFolder = workspace.Map })
+    SIM.placePlayer(Vector3.new(1490, 10, 0))
+    set("Farm/Freeze mobs", true)
+    set("Christmas/Auto open gifts", true)
+    SIM.run(4)
+    set("Christmas/Auto open gifts", false)
+    local elf
+    for _, st in ipairs(SIM.mobs) do if st.name == "Runaway Elf" and st.model.Parent then elf = st end end
+    check("the gift enemy was tracked by the hub", elf ~= nil and H.X.spawned[elf.model] ~= nil)
+    if elf then
+        local p0 = elf.serverCF.Position
+        SIM.placePlayer(elf.serverCF.Position + Vector3.new(0, 30, 0))
+        SIM.run(2)
+        check("freeze holds a gift enemy outside workspace.Enemies", (elf.serverCF.Position - p0).Magnitude < 0.5 and elf.hum.WalkSpeed == 0,
+            string.format("moved %.2f studs, WalkSpeed %s", (elf.serverCF.Position - p0).Magnitude, tostring(elf.hum.WalkSpeed)))
+    end
+    set("Farm/Freeze mobs", false)
+    for _, st in ipairs(SIM.mobs) do st.respawn = false end
+    SIM.clearMobs()
+
+    -- One Click Christmas modes switch the storm and freeze on
+    local oc = H.X.oc
+    check("Christmas switch exists", reg("Christmas/Hit storm + freeze on event enemies") ~= nil)
+    say(string.format("  info  status: %s", H.X.gifts and tostring(#H.X.gifts.list) .. " gifts in the last scan" or "?"))
+end
