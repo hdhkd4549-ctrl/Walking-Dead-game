@@ -15762,13 +15762,14 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         return table.concat(parts, "\n")
     end
 
+    if win.U and win.U.meta then win.U.meta["Test"] = { "SYSTEM", "check", "Self test: one report to send" } end
     local tab = win.Tab("Test")
     tab.Section("Self test")
     UI.testLbl = tab.Label("Test: not run yet. Quick test reads only; full test may move you, hit and kill you once.")
     UI.testBuildLbl = tab.Label("Build: " .. X.build.text)
     tab.Button("Run quick test (safe, reads only)", function() task.spawn(X.runSelfTest, { live = false }) end)
     tab.Button("Run full test (tap twice)", function() X.testTapFull() end)
-    tab.Toggle("Allow buying in the test (spends Beli)", false, function(v) State.testBuy = v end, "Full test only: the Sea probe may buy a boat")
+    tab.Toggle("Allow buying in the test (spends Beli)", State.testBuy, function(v) State.testBuy = v end, "Full test only: the Sea probe may buy a boat")
     tab.Section("Send the result")
     tab.Button("Copy report + last " .. TC.SendLines .. " Console lines (send this)", function()
         if copyText(X.testBundle()) then notify("Test", "Report and Console copied. Paste it in the chat.", "ok") else notify("Test", "No clipboard API: use Save test report to file.", "err") end
