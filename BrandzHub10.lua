@@ -975,10 +975,13 @@ function X.tpr.run(dest)
     end)
     return true
 end
-X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capUntil = 0, total = 0 }
--- Called when the server pulls us back. 9.1 lowered the travel speed slider to 300 and never went above 300 again, so one
--- pull-back made every later flight slower. 9.2 keeps your speed: it stops for 0.35 s where the server put you (client and
--- server agree again), then flies on at full speed. Only 3 pull-backs within 10 s lower the speed, by 15 % and for 20 s.
+X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capDest = nil, steps = 0, total = 0 }
+-- Called when the server pulls us back. One pull: stand still 0.35 s where the server put you (client and server agree
+-- again), then on at full speed. 3 pulls within 10 s: 15 % slower, and that speed stays until the trip ends. 9.2g went
+-- back up after 20 s and was pulled again (the user's Delta log, Sea 2: "flying at 297 for 20 s, then 350 again").
+-- Each further 3 pulls within 10 s step down again, never under 150. The trip ends on arrival near the destination it
+-- was going to, when a goal more than 3000 studs from that destination starts, or after 30 s without any flight; the
+-- next trip starts at full speed again (9.1 kept the lower speed for every later flight, which the user disliked).
 function X.onSnapBack(g)
     local rb, now = X.rb, os.clock()
     local keep = {}
@@ -987,14 +990,29 @@ function X.onSnapBack(g)
     rb.snaps, rb.total = keep, rb.total + 1
     rb.pauseUntil = now + 0.35
     if #keep >= 3 then
-        local base = rb.cap or State.speed
-        rb.cap, rb.capUntil, rb.snaps = math.max(150, math.floor(base * 0.85)), now + 20, {}
-        notifyOnce("snapback", "Anti snap-back", string.format("The server pulled you back 3 times in 10 s: flying at %d for 20 s, then %d again.", rb.cap, State.speed), "warn")
+        local base = rb.cap or math.min(g.speed, State.speed)
+        rb.cap, rb.snaps, rb.steps = math.max(150, math.floor(base * 0.85)), {}, rb.steps + 1
+        local ok, cf = pcall(g.get)
+        if ok and typeof(cf) == "CFrame" then rb.capDest = cf.Position end
+        local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d until this trip ends (step %d; 3 more pull-backs: 15 %% slower again, never under 150).", rb.cap, rb.steps)
+        Log.add("warn", "anti snap-back: " .. msg .. " Rule: the lower speed stays for the whole trip; the next trip starts at " .. State.speed .. " again.")
+        notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
     end
 end
-function X.travelSpeed(g)
+function X.rbEndTrip(why)
     local rb = X.rb
-    if rb.cap and os.clock() > rb.capUntil then rb.cap = nil end
+    if rb.cap then Log.add("info", string.format("anti snap-back: trip over (%s), back to %d", why, State.speed)) end
+    rb.cap, rb.capDest, rb.steps, rb.idleT = nil, nil, 0, nil
+end
+function X.travelSpeed(g, at, dest)
+    local rb = X.rb
+    if rb.cap and rb.capDest then
+        if dest and (dest - rb.capDest).Magnitude > 3000 then
+            X.rbEndTrip("a new trip elsewhere")
+        elseif at and (at - rb.capDest).Magnitude < 150 then
+            X.rbEndTrip("arrived")
+        end
+    end
     return math.min(g.speed, rb.cap or math.huge)
 end
 local function setGoal(key, getFn, speed, once, onArrive)
@@ -1027,7 +1045,15 @@ end
 
 maid:Give(RunService.Heartbeat:Connect(function(dt)
     local g = State.goal
-    if not g then return end
+    if not g then
+        local rb = X.rb
+        if rb.cap then
+            rb.idleT = rb.idleT or os.clock()
+            if os.clock() - rb.idleT > 30 then X.rbEndTrip("no flight for 30 s") end
+        end
+        return
+    end
+    X.rb.idleT = nil
     local hrp = getHRP()
     if not hrp then return end
     local ok, cf = pcall(g.get)
@@ -1056,7 +1082,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         return
     end
     local before = hrp.Position
-    local arrived = stepToward(hrp, cf, X.travelSpeed(g), dt)
+    local arrived = stepToward(hrp, cf, X.travelSpeed(g, hrp.Position, cf.Position), dt)
     local after = hrp.Position
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
