@@ -12322,36 +12322,51 @@ end)
         if mine then notify("Boats", "You already have a boat: " .. mine.Name .. " (" .. how .. ").", "ok") return end
         X.getBoat(true)
     end)
-    function X.seaDiagnose()
-        local function L(t) Log.add("sea", t) end
+    -- 9.2h: one probe for Sea diagnose and the self test; add(kind, text) with kind "pass", "fail", "warn" or "info"
+    function X.seaProbe(add)
         local hum = getHum()
-        L("place " .. tostring(game.PlaceId) .. " = " .. tostring(Config.Places[game.PlaceId] or "unknown sea"))
+        local seaName = Config.Places[game.PlaceId]
+        add(seaName and "pass" or "warn", "place " .. tostring(game.PlaceId) .. " = " .. tostring(seaName or "unknown sea (not in Config.Places)") .. ", hub reads " .. tostring(X.seaName()))
         local boats = Workspace:FindFirstChild("Boats")
-        L("workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
+        add(boats and "pass" or "warn", "workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
         for i, b in ipairs(boats and boats:GetChildren() or {}) do
             if i > 15 then break end
             local o = b:FindFirstChild("Owner")
-            local seat = b:FindFirstChildWhichIsA("VehicleSeat", true) or b:FindFirstChildWhichIsA("Seat", true)
-            L(string.format("  %s | Owner %s (%s) | seat %s", b.Name, o and tostring(o.Value) or "none", o and o.ClassName or "-", seat and seat.ClassName or "none"))
+            local seat = X.boatSeatOf(b)
+            local okD, dis = pcall(function() return seat and seat.Disabled end)
+            add("info", string.format("  %s | Owner %s (%s)%s | attr Owner %s | seat %s %s%s", b.Name, o and tostring(o.Value) or "none",
+                o and o.ClassName or "-", (o and o:IsA("ValueBase") and tostring(o.Value) == tostring(LocalPlayer.UserId)) and " = your UserId" or "",
+                tostring(b:GetAttribute("Owner")), seat and seat.ClassName or "none", seat and seat.Name or "", (okD and dis) and " DISABLED" or ""))
         end
         local mb, mbHow = X.myBoat()
-        L("your boat: " .. (mb and (mb.Name .. " (by " .. mbHow .. ")") or "none"))
+        add(mb and "pass" or "info", "your boat: " .. (mb and (mb.Name .. " (by " .. mbHow .. ")") or "none (Sea > Buy boat now)"))
+        if mb then
+            local seat = X.boatSeatOf(mb)
+            local okD, dis = pcall(function() return seat and seat.Disabled end)
+            add(seat and not (okD and dis) and "pass" or "fail", "driver seat: " .. (seat and (seat:GetFullName() .. " (" .. seat.ClassName .. ")" .. ((okD and dis) and ", Disabled" or "")) or "none found in your boat"))
+        end
         local n = 0
         for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
             for _, c in ipairs(folder and folder:GetChildren() or {}) do
                 if string.find(string.lower(c.Name), "boat", 1, true) or string.find(string.lower(c.Name), "ship", 1, true) then
                     n = n + 1
                     local ok, cf = pcall(function() return c:GetPivot() end)
-                    if n <= 15 then L(string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
+                    if n <= 15 then add("info", string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
                 end
             end
         end
-        L(n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(select(2, X.boatDealer())))
-        L("last buy: " .. tostring(X.boatBuy.last) .. " | tries " .. X.boatBuy.tries .. " | team " .. tostring(LocalPlayer.Team and LocalPlayer.Team.Name)
-            .. " | would buy " .. X.teamBoatName(State.seaBoatName))
+        local dPos, dName = X.boatDealer()
+        local hrp = getHRP()
+        add(dPos and "pass" or "warn", n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(dName)
+            .. ((dPos and hrp) and string.format(" (%.0f studs away)", (dPos - hrp.Position).Magnitude) or ""))
+        local B = X.boatBuy
+        add("info", "last buy: " .. tostring(B.last) .. " | tries " .. B.tries .. " | failures in a row " .. tostring(B.fails or 0)
+            .. ((B.pauseUntil and os.clock() < B.pauseUntil) and string.format(" | buying paused %.0f s more", B.pauseUntil - os.clock()) or "")
+            .. " | team " .. tostring(LocalPlayer.Team and LocalPlayer.Team.Name) .. " | would buy " .. X.teamBoatName(State.seaBoatName)
+            .. " | Beli " .. tostring(X.beli() or "unread"))
         local seat = hum and hum.SeatPart
-        L("seated on: " .. tostring(seat and seat:GetFullName() or "nothing"))
-        local boat = seat and X.boatModel(seat) or X.myBoat()
+        add("info", "seated on: " .. tostring(seat and seat:GetFullName() or "nothing"))
+        local boat = seat and X.boatModel(seat) or mb
         if boat then
             local kinds = {}
             for _, d in ipairs(boat:GetDescendants()) do
@@ -12361,26 +12376,96 @@ end)
             end
             local parts = {}
             for k, v in pairs(kinds) do parts[#parts + 1] = k .. " x" .. v end
-            L("in " .. boat.Name .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no movers or scripts"))
+            add("info", "in " .. boat.Name .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no movers or scripts"))
             local s2 = X.boatSeatOf(boat)
             if s2 and type(isnetworkowner) == "function" then
                 local okO, mine = pcall(isnetworkowner, s2)
-                L("network owner of the boat: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
+                add("info", "network owner of the boat: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
             end
             if s2 and s2:IsA("VehicleSeat") then
-                L(string.format("seat: MaxSpeed %s Torque %s Throttle %s Steer %s", tostring(s2.MaxSpeed), tostring(s2.Torque), tostring(s2.ThrottleFloat), tostring(s2.SteerFloat)))
+                add("info", string.format("seat: MaxSpeed %s Torque %s Throttle %s Steer %s", tostring(s2.MaxSpeed), tostring(s2.Torque), tostring(s2.ThrottleFloat), tostring(s2.SteerFloat)))
             end
         end
-        L(X.boatFlyStatus())
-        L(X.seaStatus())
-        L("skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING") .. ", hook " .. (Cap.hook and "yes" or "MISSING") .. ", last " .. tostring(X.seaSk.last))
+        add("info", X.boatFlyStatus())
+        add("info", X.seaStatus())
+        local A = X.seaAim
+        local way = X.seaSk.way or X.seaAimPreview()
+        add(X.vim and "pass" or "fail", "skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING (no skills at sea)") .. ", last " .. tostring(X.seaSk.last))
+        add(way == "camera" and "warn" or "info", "aim way: " .. way .. " | hookmetamethod " .. (Cap.hook and "yes" or "no")
+            .. ", getrawmetatable " .. (type(getrawmetatable) == "function" and "yes" or "no") .. ", setreadonly " .. (type(setreadonly) == "function" and "yes" or "no")
+            .. (A.rawWhy and (" (metatable hook: " .. A.rawWhy .. ")") or "") .. ", mousemoveabs " .. (type(mousemoveabs) == "function" and "yes" or "no"))
+        add("info", string.format("aim so far: hook rewrote %d skill call(s); cursor moved %d time(s), on target %d, missed %d; last: %s; offset %.0f, %.0f px",
+            X.aim.n, A.moves, A.good, A.miss, A.last, A.dx, A.dy))
         local list = scanSeaTargets()
-        L("sea targets now: " .. #list)
+        add("info", "sea targets now: " .. #list)
         for i, t in ipairs(list) do
             if i > 10 then break end
-            L(string.format("  %s (%s) at %.0f studs", t.inst:GetFullName(), X.seaKind(t.inst), getHRP() and (t.part.Position - getHRP().Position).Magnitude or -1))
+            add("info", string.format("  %s (%s) at %.0f studs", t.inst:GetFullName(), X.seaKind(t.inst), hrp and (t.part.Position - hrp.Position).Magnitude or -1))
         end
+    end
+    function X.seaDiagnose()
+        X.seaProbe(function(_, t) Log.add("sea", t) end)
         notify("Sea", "Diagnose written to Console. Copy it and send it.", "ok")
+    end
+    -- self test (Test tab): read-only probe; aims the camera and cursor once at a point in front of you and puts the
+    -- camera back; with opts.live sits on your boat and sails 3 s; with opts.buy tries one purchase
+    X.selfTest = X.selfTest or {}
+    X.selfTest["sea"] = function(report, opts)
+        opts = opts or {}
+        X.seaProbe(report)
+        local cam = Workspace.CurrentCamera
+        local hrp = getHRP()
+        if cam and hrp and not (State.seaAuto or State.seaBeast) then
+            local okM, mouse = pcall(function() return LocalPlayer:GetMouse() end)
+            local okR, ray = pcall(function() return mouse.UnitRay end)
+            report((okM and okR and typeof(ray) == "Ray") and "pass" or "warn", "Mouse.UnitRay " .. ((okM and okR and typeof(ray) == "Ray") and "readable" or "not readable: the cursor aim cannot be checked"))
+            local A = X.seaAim
+            local m0, g0 = A.moves, A.good
+            local spot = hrp.Position + cam.CFrame.LookVector * 60 + cam.CFrame.RightVector * 25
+            local hit = X.seaPoint(spot, X.vim ~= nil or type(mousemoveabs) == "function")
+            X.seaAimRestore()
+            report(hit and (A.moves > m0 and "pass" or "info") or "warn", "aim test at a point 60 studs ahead, 25 right: " .. tostring(A.last)
+                .. ((A.moves > m0 and A.good == g0 and not hit) and " (cursor moved but the mouse ray missed)" or ""))
+        end
+        if opts.buy and not opts.live then
+            report("info", "buy test skipped: it flies you to the dealer, so it needs the live switch too")
+        elseif opts.buy and not X.myBoat() then
+            X.getBoat(true)
+            local t0 = os.clock()
+            task.wait(0.5)
+            while X.boatBuy.busy and os.clock() - t0 < 20 do task.wait(0.25) end
+            report(X.myBoat() and "pass" or (X.boatBuy.busy and "info" or "fail"), "buy: " .. tostring(X.boatBuy.last))
+        end
+        if opts.live then
+            local mb = X.myBoat()
+            if not mb then report("info", "sail test skipped: no boat") return end
+            local t0 = os.clock()
+            while os.clock() - t0 < 10 and not X.sitOnBoat(mb) do task.wait(0.3) end
+            local hum = getHum()
+            local seat = hum and hum.SeatPart
+            if not seat then clearGoal("boatseat") report("fail", "could not sit on " .. mb.Name .. " in 10 s") return end
+            report("pass", "seated on " .. seat:GetFullName())
+            if type(isnetworkowner) == "function" then
+                local okO, mine = pcall(isnetworkowner, seat)
+                report("info", "network owner once seated: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
+            end
+            local h = getHRP()
+            local from = h and h.Position
+            local flat = h and Vector3.new(h.CFrame.LookVector.X, 0, h.CFrame.LookVector.Z)
+            local target = from and (from + ((flat.Magnitude > 0.1) and flat.Unit or Vector3.xAxis) * 300)
+            local last = os.clock()
+            local t1 = os.clock()
+            while target and os.clock() - t1 < 3 do
+                local dt = task.wait()
+                local now = os.clock()
+                X.sailMove(target, 150, now - last)
+                last = now
+            end
+            X.sailRestore()
+            local h2 = getHRP()
+            local d = (from and h2) and (Vector3.new(h2.Position.X, 0, h2.Position.Z) - Vector3.new(from.X, 0, from.Z)).Magnitude or 0
+            report(d > 50 and "pass" or "fail", string.format("sailed %.0f studs in 3 s at 150 st/s (expected about 450)", d))
+        end
     end
     seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end)
     seaTab.Button("Sit on my boat", function()
