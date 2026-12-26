@@ -3329,6 +3329,8 @@ function X.getBoat(force)
             end
             while true do
                 if State.unloaded then error("unloaded") end
+                -- 9.2h: switching Auto sea event off stops the flight (9.2g flew on and bought anyway)
+                if not force and not State.seaAuto then B.cancel = true error("stopped") end
                 local hrp = getHRP()
                 if hrp and (hrp.Position - dealer).Magnitude <= cfg.DealerReach then break end
                 if hrp and not (State.goal and State.goal.key == "boatdealer") then
@@ -3396,7 +3398,11 @@ function X.getBoat(force)
             error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")" .. (beli0 and (", Beli " .. beli0) or ""))
         end)
         B.busy = false
-        if not ok then
+        if not ok then clearGoal("boatdealer") end -- a failed flight left the goal set: you kept flying to the dealer
+        if not ok and B.cancel then
+            B.cancel = nil
+            B.last = "stopped: Auto sea event was switched off on the way to the dealer"
+        elseif not ok then
             B.last = tostring(err)
             B.t = os.clock()
             B.fails = (B.fails or 0) + 1
