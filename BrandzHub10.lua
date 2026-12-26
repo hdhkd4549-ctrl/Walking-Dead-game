@@ -459,6 +459,20 @@ local Config = {
         --                recalled from older public scripts (it is not in vihieufarm) and unverified.
         SetSpawnCommand = "SetSpawnPoint", StandTime = 1.2, PulledBack = 40,
         File = "BFHub_tpreset.json" },
+    -- 9.2h water safety for every trip (movement layer), asked by the user (Dec 2026: "auto farm level just drags you in
+    -- water, which you die"). The sea level is workspace.Map["WaterBase-Plane"] (its top; searched in the whole map, and
+    -- again every 5 s while it is not streamed in), else the last ray that hit Water, else DefaultY (assumed, logged).
+    -- "Under a point" is a ray down ProbeDepth studs through collidable parts (your character, _WorldOrigin, Enemies and
+    -- Characters ignored; boats count as ground): land when it hits something solid above the sea level.
+    --   crossing: while there is no land under you or Lookahead studs ahead and the goal is more than NearDest studs away
+    --             (flat), you fly at least Height studs above the sea (straight up first when lower)
+    --   the goal: never less than MinClear studs above the sea unless the ray finds land under it (the boat seat and the
+    --             Sea tab's own spots keep their height)
+    --   holding:  when a trip ends over the sea (a farm switched off, One Click stopped, Panic) you float where you are
+    --             until you move, a new trip starts or HoldTime s pass; pull-back pauses hold you in place too.
+    -- The numbers are this hub's choice, uncalibrated.
+    WaterSafe = { Height = 50, MinClear = 6, NearDest = 150, Lookahead = 40, ProbeDepth = 3000, HoldTime = 120, Moved = 6,
+        DefaultY = 0 },
     SecretLevelsText = "secret levels available",
     XpCodes = {
         { "SUB2GAMERROBOT_EXP1", 30 }, { "EASTEREXP", 20 }, { "LIGHTNINGABUSE", 20 }, { "SUB2CAPTAINMAUI", 20 }, { "Axiore", 20 }, { "Bluxxy", 20 }, { "JCWK", 20 }, { "TantaiGaming", 15 },
@@ -664,6 +678,7 @@ local State = {
 }
 -- 9.2h: new settings go below the marker of their area, one field per line (several agents edit this file at once)
 -- [defaults: teleport]
+State.waterSafe = true
 
 -- [defaults: sea]
 
@@ -815,6 +830,145 @@ local function stepToward(hrp, goalCF, speed, dt)
     hrp.CFrame = CFrame.new(pos + delta.Unit * (speed * dt)) * rot
     hrp.AssemblyLinearVelocity = Vector3.zero
     return false
+end
+
+-- Water safety for every trip (Config.WaterSafe, Farm > "Stay above the sea")
+X.mv = { hadGoal = false, hold = nil, holds = 0, raised = 0, rises = 0, probeCache = {}, probeN = 0, water = { t = -1e9 } }
+function X.v3s(v) return v and string.format("(%.0f, %.0f, %.0f)", v.X, v.Y, v.Z) or "?" end
+function X.mv.waterLevel()
+    local W, now = X.mv.water, os.clock()
+    if not (W.part and W.part.Parent) and now - W.t > 5 then
+        W.t, W.part = now, nil
+        local map = Res.Map()
+        local ok, p = pcall(function() return map and (map:FindFirstChild("WaterBase-Plane") or map:FindFirstChild("WaterBase-Plane", true)) end)
+        if ok and p and p:IsA("BasePart") then W.part = p end
+    end
+    if W.part then
+        local ok, y = pcall(function() return W.part.Position.Y + W.part.Size.Y / 2 end)
+        if ok and y == y then return y, "Map.WaterBase-Plane" end
+    end
+    if W.seenY then return W.seenY, "a ray that hit Water" end
+    if not W.warned then
+        W.warned = true
+        Log.add("warn", string.format("water safety: no WaterBase-Plane in workspace.Map and no ray hit Water yet: the sea is assumed at Y %d (not measured)", Config.WaterSafe.DefaultY))
+    end
+    return Config.WaterSafe.DefaultY, "assumed"
+end
+-- what is under a point: "land" (solid above the sea; boats count), "water" or "none"
+function X.mv.under(pos)
+    local cfg, M, now = Config.WaterSafe, X.mv, os.clock()
+    local key = math.floor(pos.X / 16) .. "," .. math.floor(pos.Y / 16) .. "," .. math.floor(pos.Z / 16)
+    local c = M.probeCache[key]
+    if c and now - c.t < 1 then return c.kind, c.y end
+    local ignore = {}
+    if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
+    for _, n in ipairs({ "_WorldOrigin", "Enemies", "Characters" }) do
+        local f = Workspace:FindFirstChild(n)
+        if f then ignore[#ignore + 1] = f end
+    end
+    if X.waterPlatform then ignore[#ignore + 1] = X.waterPlatform end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignore
+    pcall(function() params.RespectCanCollide = true end)
+    local ok, r = pcall(function() return Workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -cfg.ProbeDepth, 0), params) end)
+    local kind, y = "none", nil
+    if ok and r then
+        y = r.Position.Y
+        if r.Material == Enum.Material.Water then
+            M.water.seenY, kind = y, "water"
+        else
+            kind = y > M.waterLevel() + 0.5 and "land" or "water"
+        end
+    end
+    M.probeN = M.probeN + 1
+    if M.probeN > 400 then M.probeCache, M.probeN = {}, 0 end
+    M.probeCache[key] = { t = now, kind = kind, y = y }
+    return kind, y
+end
+function X.mv.holdAt(hrp, pos)
+    pcall(function()
+        if (hrp.Position - pos).Magnitude > 0.05 then hrp.CFrame = CFrame.new(pos) * hrp.CFrame.Rotation end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end)
+end
+-- where to fly this frame: the goal, or a point at the safe height while the way crosses the sea; true = the goal
+function X.mv.safeAim(g, pos, cf)
+    if not State.waterSafe then return cf, true end
+    local cfg, M = Config.WaterSafe, X.mv
+    local dest, rot = cf.Position, cf.Rotation
+    local W = M.waterLevel()
+    local destSafe = dest
+    if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and M.under(dest) ~= "land" then
+        destSafe = Vector3.new(dest.X, W + cfg.MinClear, dest.Z)
+        if g.waterRaised == nil then
+            g.waterRaised = true
+            M.raised = M.raised + 1
+            Log.add("info", string.format("water safety: the %s goal %s is at or under the sea (Y %.0f) with no land under it: going to %.0f studs above the sea there instead", g.key, X.v3s(dest), W, cfg.MinClear))
+        end
+    end
+    local flatV = Vector3.new(destSafe.X - pos.X, 0, destSafe.Z - pos.Z)
+    local safeY = W + cfg.Height
+    if flatV.Magnitude > cfg.NearDest and (pos.Y < safeY or destSafe.Y < safeY) then
+        local ahead = pos + flatV.Unit * cfg.Lookahead
+        if M.under(pos) ~= "land" or M.under(ahead) ~= "land" then
+            if not g.waterRise then
+                g.waterRise = true
+                M.rises = M.rises + 1
+            end
+            if pos.Y < safeY - 1 then return CFrame.new(Vector3.new(pos.X, safeY, pos.Z)) * rot, false end
+            return CFrame.new(Vector3.new(destSafe.X, math.max(destSafe.Y, safeY), destSafe.Z)) * rot, false
+        end
+    end
+    return CFrame.new(destSafe) * rot, true
+end
+function X.mv.release(why)
+    local h = X.mv.hold
+    X.mv.hold = nil
+    if h then Log.add("info", string.format("water safety: stopped holding you after %.1f s (%s)", os.clock() - h.t, why)) end
+end
+-- no goal this frame: when a trip just ended over the sea, keep you floating there
+function X.mv.idle()
+    local M, cfg = X.mv, Config.WaterSafe
+    local ended = M.hadGoal
+    M.hadGoal = false
+    if not State.waterSafe then
+        if M.hold then M.release("Stay above the sea is off") end
+        return
+    end
+    local hrp, hum = getHRP(), getHum()
+    if not (hrp and hum) or hum.Health <= 0 or X.tpr.active then M.hold = nil return end
+    local free = hum.SeatPart ~= nil or State.fly or (X.waterPlatform ~= nil and X.waterPlatform.Parent ~= nil)
+    local W, src = M.waterLevel()
+    if ended and not M.hold and not free and M.under(hrp.Position) ~= "land" then
+        local at = hrp.Position
+        if at.Y < W + cfg.MinClear then at = Vector3.new(at.X, W + cfg.MinClear, at.Z) end
+        M.holds = M.holds + 1
+        M.hold = { pos = at, t = os.clock() }
+        Log.add("info", string.format("water safety: the trip ended over the sea at %s (sea at Y %.0f, from %s): holding you there until you move, a new trip starts or %d s pass", X.v3s(at), W, src, cfg.HoldTime))
+        notifyOnce("waterhold", "Stay above the sea", "Your trip ended over the sea, so you float there. Move to let go (you fall into the water), or start a trip.", "info")
+    end
+    local h = M.hold
+    if not h then return end
+    if free then return M.release("you sit or fly") end
+    local okM, md = pcall(function() return hum.MoveDirection end)
+    if (okM and md and md.Magnitude > 0.1) or hum.Jump then return M.release("you moved") end
+    if os.clock() - h.t > cfg.HoldTime then return M.release(cfg.HoldTime .. " s passed") end
+    if (hrp.Position - h.pos).Magnitude > cfg.Moved then
+        -- something else moved you (the server, a teleport): float on there while it is still over the sea
+        if M.under(hrp.Position) == "land" then return M.release("you were moved onto land") end
+        local p = hrp.Position
+        h.pos = Vector3.new(p.X, math.max(p.Y, W + cfg.MinClear), p.Z)
+    end
+    M.holdAt(hrp, h.pos)
+end
+function X.mv.status()
+    local W, src = X.mv.waterLevel()
+    local M = X.mv
+    local s = string.format("Stay above the sea: %s | sea at Y %.0f (%s) | %d trips lifted, %d goals raised, held %d times",
+        State.waterSafe and "on" or "off", W, src, M.rises, M.raised, M.holds)
+    if M.hold then s = s .. string.format(" | holding you now (%d s left)", math.max(0, math.ceil(Config.WaterSafe.HoldTime - (os.clock() - M.hold.t)))) end
+    return s
 end
 
 -- Teleport and reset (Config.TpReset, Farm > "Teleport and reset (islands)")
@@ -1051,9 +1205,12 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
             rb.idleT = rb.idleT or os.clock()
             if os.clock() - rb.idleT > 30 then X.rbEndTrip("no flight for 30 s") end
         end
+        X.mv.idle()
         return
     end
     X.rb.idleT = nil
+    X.mv.hadGoal = true
+    if X.mv.hold then X.mv.release("a new trip started") end
     local hrp = getHRP()
     if not hrp then return end
     local ok, cf = pcall(g.get)
@@ -1061,14 +1218,20 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         State.goal = nil
         return
     end
-    -- snap-back detection: the server teleported us backwards since our last step
     local rb = X.rb
     if rb.hrp ~= hrp or rb.goal ~= g then rb.hrp, rb.goal, rb.last, rb.dir = hrp, g, nil, nil end
+    if X.tpr.active then
+        rb.last, rb.dir = nil, nil -- the reset moves you: no flying, and that jump is no pull-back
+        return
+    end
+    -- snap-back detection: the server teleported us backwards since our last step
     if rb.last and rb.dir then
         local moved = hrp.Position - rb.last
-        if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then X.onSnapBack(g) end
+        if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then
+            X.onSnapBack(g)
+            rb.holdPos = hrp.Position
+        end
     end
-    if X.tpr.active then return end
     -- only island trips (9.2g): the user was reset next to Santa and on chimneys, because every long flight used it
     local islandTrip = g.island or g.key == "spawn" or string.sub(g.key, 1, 5) == "quest"
     if State.tpReset and islandTrip and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
@@ -1076,13 +1239,16 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         if hum and hum.Health > 0 and not hum.SeatPart and X.tpr.run(cf.Position) then return end
     end
     if os.clock() < rb.pauseUntil then
-        -- resync pause: stand still where the server put us
-        hrp.AssemblyLinearVelocity = Vector3.zero
+        -- resync pause: stand still where the server put us, held there (9.2h) so you do not sink toward the sea
+        X.mv.holdAt(hrp, rb.holdPos or hrp.Position)
         rb.last, rb.dir = hrp.Position, nil
         return
     end
+    rb.holdPos = nil
     local before = hrp.Position
-    local arrived = stepToward(hrp, cf, X.travelSpeed(g, hrp.Position, cf.Position), dt)
+    local aim, final = X.mv.safeAim(g, before, cf)
+    local arrived = stepToward(hrp, aim, X.travelSpeed(g, before, cf.Position), dt)
+    if arrived and not final then arrived = false end
     local after = hrp.Position
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
@@ -10692,6 +10858,9 @@ farmTab.Dropdown("Reset method", { "Auto", "Die there", "Set spawn" }, State.tpR
     X.tpr.failed = {}
 end)
 UI.tprLbl = farmTab.Label("Teleport and reset: not used yet")
+farmTab.Toggle("Stay above the sea", State.waterSafe, function(v) State.waterSafe = v end,
+    "Every trip crosses the sea at least " .. Config.WaterSafe.Height .. " studs above it and comes down only over land; when a trip ends over the sea you float there until you move")
+UI.waterLbl = farmTab.Label("Stay above the sea: on")
 farmTab.Slider("Attack interval (uncalibrated)", 0.01, 1, State.attackInterval, function(v) State.attackInterval = v end, 0.01, " s")
 farmTab.Toggle("Auto equip weapon", true, function(v) State.autoEquip = v end)
 farmTab.Toggle("Auto Haki", false, function(v)
@@ -15553,6 +15722,7 @@ function X.uiTick()
     if X.seen(UI.seaLbl) then UI.seaLbl.Set(X.seaStatus()) end
     if X.seen(UI.tprLbl) then UI.tprLbl.Set("Teleport and reset: " .. tostring(X.tpr.last or "not used yet") .. (X.tpr.good and (" | works: " .. X.tpr.good) or "")) end
     -- [labels: teleport]
+    if X.seen(UI.waterLbl) then UI.waterLbl.Set(X.mv.status()) end
 
     -- [labels: sea]
 
