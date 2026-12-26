@@ -1302,6 +1302,7 @@ end
 -- Giver positions: Config.Quests.giver > learned from your own quest accepts (file) > unknown.
 -- ============================================================================
 local QuestDB = { entries = {}, givers = {}, source = "none", avail = {}, missing = {} }
+X.questDB = QuestDB -- for the self-test and rbxsim
 
 local function mobAvailable(mob, count)
     -- looked everywhere this server knows and never saw one: another sea's quest (seen: Sweet Thief taken in Sea 2)
@@ -1757,9 +1758,12 @@ function QuestDB.take(q, run)
     end
     local function flyTo(pos, near)
         local hrp = getHRP()
-        if not hrp then return false end
+        -- 9.2h: a farm switched off during the last wait must not start a new flight (the tester's "keeps going when you
+        -- turn it off": the camp flight below had no check, and its goal outlived the worker)
+        if not hrp or not alive() then return false end
         local at = pos + Vector3.new(0, 2, 3)
         setGoal("quest" .. q.quest, function() return CFrame.new(at) end, State.speed, false)
+        run.goal = State.goal
         return waitFor((hrp.Position - at).Magnitude / math.max(State.speed, 50) * 1.5 + 6, function()
             local r = getHRP()
             return r and (r.Position - at).Magnitude < near
@@ -1882,6 +1886,8 @@ function QuestDB.keep(q)
     Farm.target = nil
     task.spawn(function()
         local ok, got = pcall(QuestDB.take, q, run)
+        -- the worker's own flight ends with it, also when the farm was switched off meanwhile (Farm.qRun cleared)
+        if run.goal and State.goal == run.goal then State.goal = nil end
         if Farm.qRun ~= run then return end
         Farm.qRun = nil
         clearGoal("quest")
@@ -14630,7 +14636,9 @@ end)()
         -- "multi everything" (the user, 9.2g): every mob around is pulled in and hit, not only the quest mob
         setReg("Farm/Multi-target hits", 20)
         setReg("Farm/Bring every kind of mob", true)
-        if State.stormRange < 80 then setReg("Farm/Storm range", 80) end
+        -- vihieufarm hits mobs within 60 studs ("Magnitude <= 60"); further ones may be out of the server's reach, so the
+        -- pull (bring every kind) brings them in instead of a longer range (9.2g used 80)
+        if State.stormRange < 60 then setReg("Farm/Storm range", 60) end
         setReg("Farm/Dodge when I lose HP", true)
         if State.height < 20 then setReg("Farm/Height above mob", 25) end -- out of the mobs' reach
         setReg("Farm/Auto equip weapon", true)
@@ -14663,6 +14671,8 @@ end)()
     end
     local function stopMax()
         OC.on, OC.run, OC.moving = false, nil, false
+        -- 9.2h: a sea move asked before the stop must not start One Click again in the new server
+        if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
         setReg("Farm/Auto farm by level", false)
         setReg("Farm/Auto farm nearest (any mob)", false)
         setReg("Farm/Bring mobs", false)
@@ -14677,6 +14687,16 @@ end)()
     maid:Give(LocalPlayer.CharacterAdded:Connect(function() if OC.on and not X.tpr.recent() then OC.deaths = OC.deaths + 1 end end))
     OC.autoSea = true
     function OC.tapMax()
+        -- 9.2h: at max level One Click switched over to gifts; a tap then stops those instead of starting the farm again
+        -- (which went to max level and back to gifts 15 s later: the user needed Panic to stop it)
+        if OC.maxGifts then
+            OC.maxGifts = false
+            setReg("Christmas/Auto open gifts", false)
+            setReg("Farm/Freeze mobs", false)
+            status.Set("Auto farm to max: OFF (gift opening stopped)")
+            notify("One Click", "Gift opening stopped.", "ok")
+            return
+        end
         if OC.on and (farming() or OC.moving) then stopMax() else startMax() end
     end
     tab.Toggle("Go to the best sea for my level", true, function(v) OC.autoSea, OC.seaRefused = v, false end, "Sea 2 from level 700, Sea 3 from 1500")
@@ -14728,6 +14748,7 @@ end)()
         notify("One Click", string.format("Level %.0f: quests and mobs give no more levels. The last levels to 3000 come from the 40 First Sea Island Secrets (5 levels each): One Click > Open the First Sea Secrets tab.", level), "ok")
         if OC.atMax == "Open gifts instead" then
             stopMax()
+            OC.maxGifts = true
             setReg("Christmas/Auto open gifts", true)
             status.Set("Auto farm to max: max level reached, opening gifts instead")
         elseif OC.atMax == "Stop farming" then
@@ -14843,7 +14864,15 @@ end)()
     end)
 
     tab.Section("More one-click modes")
-    tab.BigButton("Open all gifts", "Breaks every gift • searches island by island", function()
+    tab.BigButton("Open all gifts", "Breaks every gift • tap again to stop", function()
+        local on = X.regFind("Christmas/Auto open gifts")
+        if on and on.obj.Get() then
+            setReg("Christmas/Auto open gifts", false)
+            setReg("Farm/Freeze mobs", false)
+            OC.maxGifts = false
+            notify("One Click", "Gift opening stopped (kill aura and hit storm stay on).", "ok")
+            return
+        end
         X.enableFast(true)
         setReg("Farm/Kill aura", true)
         setReg("Farm/Hit storm", true)
@@ -14851,7 +14880,14 @@ end)()
         setReg("Christmas/Auto open gifts", true)
         notify("One Click", "Opening gifts with hit storm + freeze on the enemies that come out. Open one by hand first if they do not break.", "ok")
     end, "gift")
-    tab.BigButton("Christmas Candy rush", "Chimney deliveries • stops at the Candy cap", function()
+    tab.BigButton("Christmas Candy rush", "Chimney deliveries • tap again to stop", function()
+        local on = X.regFind("Christmas/Auto chimney delivery")
+        if on and on.obj.Get() then
+            setReg("Christmas/Auto chimney delivery", false)
+            setReg("Farm/Freeze mobs", false)
+            notify("One Click", "Candy rush stopped (kill aura and hit storm stay on).", "ok")
+            return
+        end
         setReg("Christmas/Auto chimney delivery", true)
         setReg("Christmas/Stop farming at the Candy cap (" .. Config.ChristmasEvent.CandyCap .. ")", true)
         X.enableFast(true)
