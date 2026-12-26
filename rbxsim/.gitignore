@@ -1,0 +1,5 @@
+build/
+luau/
+shots/
+node_modules/
+Full-API-Dump.json
