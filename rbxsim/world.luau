@@ -640,6 +640,40 @@ SIM.commF = function(cmd, ...)
 end
 
 -- [sim world: teleport]
+-- player gravity, off unless a check turns it on (SIM.rules.playerGravity): before Heartbeat a character that is not
+-- anchored, not seated and not standing on ground falls (velocity grows by Gravity * dt, as in Roblox), so a script
+-- that stops holding it over the sea lets it sink. SIM.inSea counts the frames its root spends in the water (Y < 1).
+SIM.rules.playerGravity = false
+SIM.inSea = 0
+do
+    local inner = SIM.physics
+    SIM.physics = function(dt)
+        inner(dt)
+        if not SIM.rules.playerGravity then return end
+        local ch = SIM.char
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum) or D(hum)._props.Health <= 0 then return end
+        local p = D(hrp)._props
+        if p.Anchored or D(hum).seatPart then return end
+        local pos = p.CFrame.Position
+        local hit = SIM.raycast(pos + V3(0, 1, 0), V3(0, -5000, 0))
+        local ground = hit and hit.Material ~= Enum.Material.Water and hit.Position.Y or nil
+        local v = p.AssemblyLinearVelocity
+        if ground and pos.Y <= ground + 3.05 then
+            p.AssemblyLinearVelocity = V3(v.X, math.max(v.Y, 0), v.Z)
+            return
+        end
+        v = V3(v.X, v.Y - (tonumber(WS.Gravity) or 196.2) * dt, v.Z)
+        local ny = pos.Y + v.Y * dt
+        if ground and ny < ground + 3 then ny, v = ground + 3, V3(v.X, 0, v.Z) end
+        if not ground and ny < -20 then ny, v = -20, V3(v.X, 0, v.Z) end -- sunk to the sea floor
+        p.CFrame = CF(pos.X, ny, pos.Z) * p.CFrame.Rotation
+        p.AssemblyLinearVelocity = v
+        if not ground and ny < 1 then SIM.inSea = SIM.inSea + 1 end
+        follow(ch)
+    end
+end
 
 -- [sim world: sea]
 

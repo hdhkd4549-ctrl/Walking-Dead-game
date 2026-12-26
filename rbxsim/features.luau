@@ -119,24 +119,27 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     check("island trip: faster than flying 5600 studs", tTp < tFly, string.format("%.1f s vs %.1f s", tTp, tFly))
     check("exactly one death for one trip", SIM.deaths - deaths0 == 1, (SIM.deaths - deaths0) .. " deaths")
     check("the way that worked is remembered", T.good == "Die there", tostring(T.good))
-    -- a server where you come back where you set your spawn: "Die there" fails once, "Set spawn" works and is kept
+    -- a server where you come back where you set your spawn: "Die there" and (9.2h) "Touch spawn" fail once each,
+    -- "Set spawn" works and is kept (one way per trip)
     SIM.rules.respawnAtSpawnPoint, SIM.spawnPointSet = true, nil
     T.good, T.failed = nil, {}
     local d2 = SIM.deaths
     local s1 = trip(true)
     local last1 = tostring(T.last)
-    local s2, ts2 = trip(true)
-    say(string.format("  info  set-spawn server: trip 1 %s | trip 2 %s (%.1f s)", last1, tostring(T.last), ts2))
-    check("set-spawn server: the first way fails, the second works and is kept", s1 and s2 and T.good == "Set spawn" and SIM.deaths - d2 == 2,
+    local s2 = trip(true)
+    local last2 = tostring(T.last)
+    local s3, ts3 = trip(true)
+    say(string.format("  info  set-spawn server: trip 1 %s | trip 2 %s | trip 3 %s (%.1f s)", last1, last2, tostring(T.last), ts3))
+    check("set-spawn server: Die there and Touch spawn fail, Set spawn works and is kept", s1 and s2 and s3 and T.good == "Set spawn" and SIM.deaths - d2 == 3,
         string.format("good %s, %d deaths", tostring(T.good), SIM.deaths - d2))
     SIM.rules.respawnAtSpawnPoint, SIM.spawnPointSet = false, nil
     -- a server that always sends you home: each way tried once, then only flying
     SIM.rules.respawnNear = false
     T.good, T.failed = nil, {}
     local d3 = SIM.deaths
-    local h1, h2, h3 = trip(true), trip(true), trip(true)
+    local h1, h2, h3, h4 = trip(true), trip(true), trip(true), trip(true)
     SIM.rules.respawnNear = true
-    check("home-respawn server: each way tried once, then it only flies (and still arrives)", h1 and h2 and h3 and SIM.deaths - d3 == 2,
+    check("home-respawn server: each of the 3 ways tried once, then it only flies (and still arrives)", h1 and h2 and h3 and h4 and SIM.deaths - d3 == 3,
         string.format("%d deaths | %s", SIM.deaths - d3, tostring(T.last)))
     T.good, T.failed = nil, {}
     -- a goal far out at sea is no island trip
