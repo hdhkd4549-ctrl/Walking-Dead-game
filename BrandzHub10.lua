@@ -19,6 +19,16 @@
     reads the seat's joystick input on phones and turns the boat's float movers off, Teleport and reset only on
     island trips (never Santa, chimneys, gifts or the sea) with two ways to die there, One Click brings and hits every
     kind of mob. Again rbxsim only: none of it ran in Roblox.
+    9.2h: a Test tab (quick or full self test of every area, one report with the last 200 Console lines to send, and
+    a check that you run the newest build). Re-execute after a server hop loads this file (it loaded 9.1 from old
+    branches). Every trip stays above the sea, a trip that ends over the sea leaves you floating, and places behind
+    a door (Cursed Ship and others) are reached through the game's own entrance call. Anti snap-back keeps the lower
+    speed for the rest of the trip. Teleport and reset has three ways per place and counts a reset only after a new
+    character. Turning a farm off stops its trip; farm spots stay out of the water. Sea: your boat is found by owner,
+    UserId or seat, no repeat purchases, skill aim also without hookmetamethod. PvP silent aim rewrites the skill and
+    gun calls (camera fallback without a hook). Raids stop when the raid ends. Christmas: real chimneys instead of
+    the sky; chimney delivery and the free North Pole fruit take priority. Panic keeps settings that start on.
+    Again rbxsim only: none of it ran in Roblox.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -52,7 +62,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2g"
+local VERSION = "9.2h"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
