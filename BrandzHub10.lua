@@ -455,6 +455,25 @@ local Config = {
         -- own controls: each way gets DriveTrial s and counts when the boat goes DriveMoved studs, the turn keeps the goal
         -- within DriveDeadband degrees, and when no way works all are tried again after DriveRetry s (my choices)
         DriveTrial = 4, DriveMoved = 25, DriveDeadband = 8, DriveRetry = 30, BoatInputName = "UE/BoatInput",
+        -- 9.2n: Start and Auto sea event FLY YOU there; the boat way is the second choice (Sea > "How to get there"). The
+        -- user (Dec 27 2026, 9.2m, Sea 3): "it doesn't even fly and go to the place ... I'm trying to make it fly to the
+        -- destination". The server owns the boats on this build (the 9.2k log above), your own character is yours to move.
+        -- Every number is my choice; none is game data and none was measured in the game:
+        --   FlyHeight   studs over the water on the whole way and while waiting (at least SpotOver over the spot itself)
+        --   Look...     at the zone: a slow round over LookPoints points of a ring of LookRadius studs at LookSpeed,
+        --               LookPause s at each, so sea enemies and other players' events come into streaming range
+        --   FightNear   fights start this many studs before the zone; until then it flies on, so an enemy on the way
+        --               cannot keep you from getting there
+        --   StandRetry  s between two tries to get you off a seat
+        --   FlyStuck    s without FlyStuckMoved studs of progress: the Console says what holds you; FlyLogEvery: s between
+        --               two progress lines
+        Ways = { "Fly me there (no boat)", "Sail the boat" },
+        FlyHeight = 120, SpotOver = 20, LookRadius = 800, LookPoints = 6, LookSpeed = 120, LookPause = 3, FightNear = 3000,
+        StandRetry = 1, FlyStuck = 10, FlyStuckMoved = 30, FlyLogEvery = 15,
+        -- 9.2n Boat fly and Auto drive: every HeldWindow s the hub compares how far it moved the boat with how far the boat
+        -- really went; under HeldShare of it the server holds the boat, and the hub says so (my choice; the user's log:
+        -- 43 of 1504 studs)
+        HeldWindow = 3, HeldShare = 0.2,
         Zones = { -- Sea 3 only
             ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
             ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
@@ -999,6 +1018,7 @@ State.tpRespawnWait = Config.TpReset.RespawnWait
 
 -- [defaults: sea]
 State.seaStart = false -- 9.2i Sea > Start (one tap)
+State.seaWay = Config.SeaEvent.Ways[1] -- 9.2n Sea > "How to get there": fly you there, or sail the boat
 
 -- [defaults: hitting and farm]
 -- 9.2i multi-hit: every enemy in range goes into each hit call (Farm > Multi-hit), at most hitMaxMobs enemies and
@@ -5275,7 +5295,7 @@ function X.getBoat(force)
         notifyOnce("nodealer", "Boats", "No boat dealer found in workspace.NPCs here. Stand next to one and press Sea > Buy boat now, then send me Sea diagnose.", "warn")
         return
     end
-    B.busy = true
+    B.busy, B.stop = true, nil
     task.spawn(function()
         local ok, err = pcall(function()
             -- 1. get there. Polled, not a callback: in 9.2f another task could take the movement and the purchase
@@ -5297,7 +5317,8 @@ function X.getBoat(force)
                 if State.unloaded then error("unloaded") end
                 -- 9.2h: switching Auto sea event off stops the flight (9.2g flew on and bought anyway). 9.2i: Auto drive
                 -- and Start want a boat too (9.2h stopped Auto drive's purchase flight at once)
-                if not force and not X.boatWanted() then B.cancel = true error("stopped") end
+                -- 9.2n: B.stop: Start flies you instead (also stops a purchase asked for by hand before it)
+                if B.stop or (not force and not X.boatWanted()) then B.cancel = true error("stopped") end
                 local hrp = getHRP()
                 if hrp and (hrp.Position - dealer).Magnitude <= cfg.DealerReach then break end
                 if hrp and not (State.goal and State.goal.key == "boatdealer") then
@@ -5317,6 +5338,7 @@ function X.getBoat(force)
                 Log.add("sea", string.format("boats: at %s, %d interaction(s) used", tostring(dealerName), used))
                 task.wait(0.5)
             end
+            if B.stop then B.cancel = true error("stopped") end
             -- 3. buy: your team's version of the chosen boat first, then the name as chosen
             local names = {}
             local function add(n) for _, x in ipairs(names) do if x == n then return end end names[#names + 1] = n end
@@ -5698,8 +5720,25 @@ function X.seatLogSent(sent, seat)
         if not State.unloaded then Log.add("sea", string.format("boarding try %d, 0.5 s later: %s", n, X.seatState(seat))) end
     end)
 end
--- Auto sea event, Auto drive and Start get a boat when you have none
-function X.boatWanted() return State.seaAuto or State.autoDrive or State.seaStart end
+-- 9.2n: Start and Auto sea event fly you there unless you picked "Sail the boat"
+function X.seaFlies() return State.seaWay ~= Config.SeaEvent.Ways[2] end
+-- Auto drive gets a boat when you have none; Auto sea event and Start too when they sail
+function X.boatWanted() return State.autoDrive or ((State.seaAuto or State.seaStart) and not X.seaFlies()) end
+-- 9.2n: off any seat the game's way: its own call (RE/ServerSeat "Stand", seen at the chimney room's cannon, 9.2j), Sit
+-- off, a jump; key: the jump key too, as a player leaves a seat. The weld is the server's: it is never cut here, a
+-- character the server still counts as part of its boat could not be flown anyway.
+function X.standUp(hum, key)
+    local cfg = Config.SeaEvent
+    X.serverSeat(cfg.SeatStand, nil)
+    pcall(function()
+        hum.Sit = false
+        hum.Jump = true
+    end)
+    if key and X.vim then
+        pcall(function() X.vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game) end)
+        task.delay(cfg.KeyHold, function() pcall(function() X.vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game) end) end)
+    end
+end
 -- onto your boat's seat, vihieufarm's way (root onto the seat part, then wait for Humanoid.Sit); true when seated.
 -- 9.2i: works on a seat Part as well as on a real Seat / VehicleSeat (9.2h read seat.Occupant from the Part and threw).
 X.sit = { t = -1e9, waitUntil = 0, seat = nil, state = "not tried" }
@@ -5945,6 +5984,42 @@ function X.boatServerOwned(seat)
     B.ownSeat, B.ownT, B.own = seat, os.clock(), (ok and mine == false) or nil
     return B.own
 end
+-- 9.2n: Boat fly and Auto drive move the boat from your side. On the user's build the server puts it back (the 9.2k log:
+-- 43 of 1504 studs) and nothing said so; his friend: "sea event/auto drive still inactive". Every HeldWindow s this
+-- compares the way the hub asked for (move: this frame's step) with the way the seat really went. Returns the text to
+-- show while the boat is held, else nil. One pop-up in 5 min, one Console line a minute.
+X.held = { n = 0, popT = -1e9, logT = -1e9 }
+function X.boatHeld(who, seat, move)
+    local H, cfg, now, pos = X.held, Config.SeaEvent, os.clock(), seat.Position
+    local w = H.win
+    if not w or w.seat ~= seat or w.who ~= who or now - w.last > 1 then
+        H.win, H.text = { seat = seat, who = who, t = now, last = now, pos = pos, ask = move }, nil
+        return nil
+    end
+    w.last, w.ask = now, w.ask + move
+    local span = now - w.t
+    if span < cfg.HeldWindow then return H.text end
+    local ask, real = w.ask.Magnitude, (pos - w.pos).Magnitude
+    w.t, w.pos, w.ask = now, pos, Vector3.zero
+    if ask < 50 then return H.text end -- hardly moved, or back and forth: nothing to compare
+    if real >= ask * cfg.HeldShare then
+        H.text = nil
+        return nil
+    end
+    H.n = H.n + 1
+    H.text = string.format("%s: the hub moved it %.0f studs in %.0f s, it really went %.0f. Sea > Start flies YOU to the sea events, no boat needed.",
+        X.boatServerOwned(seat) and "the game's server moves the boats on this build (isnetworkowner(seat) is false) and puts yours back" or "something puts your boat back",
+        ask, span, real)
+    H.last = who .. ": " .. H.text
+    if now - H.popT >= 300 then
+        H.popT, H.logT = now, now
+        notify(who, H.text, "warn")
+    elseif now - H.logT >= 60 then
+        H.logT = now
+        Log.add("warn", H.last)
+    end
+    return H.text
+end
 -- true: sail with the game's controls (Sea > "Sail with"; Auto: when the server owns the boat, or the helper part got nowhere)
 function X.bdriveWanted(seat)
     local w = State.sailWith
@@ -5994,7 +6069,41 @@ local function bdCopy(b)
     buffer.copy(c, 0, b, 0)
     return c
 end
--- the game's own boat input (fed by HookState.sink): kept with the joystick of that moment and the boat's speed
+local CAP_SPEED = 8 -- studs/s the boat has to do for a forward input to count (9.2l)
+local CAP_JUDGE = 0.25 -- 9.2n s a standing boat gets to show that the input moves it (my choice)
+local function bdFlat(v) return Vector3.new(v.X, 0, v.Z) end
+-- what the joystick of a sample asks for; nil: not a push forward
+local function capWhat(mv)
+    if mv.Z >= -0.3 then return nil end
+    return (mv.X < -0.35 and "left") or (mv.X > 0.35 and "right") or (math.abs(mv.X) < 0.35 and mv.Z < -0.6 and "forward") or nil
+end
+local function capKeep(smp, what)
+    local B = X.bdrive
+    local list = (what == "left" and B.left) or (what == "right" and B.right) or B.fwd
+    list[#list + 1] = smp
+    if #list > 20 then table.remove(list, 1) end
+    smp.why = "kept as " .. what
+    if B.lastOut == smp then B.lastOut = nil end
+end
+-- 9.2n: the boat's speed from how far its seat went over the captures of the last second. Up to 9.2m this was
+-- seat.AssemblyLinearVelocity: it can read 0 on a boat the server moves (its snapshots place the parts), so nothing you
+-- drove by hand was kept and the third way to drive had nothing to send.
+local function capSpeed(seat, now)
+    local B, pos = X.bdrive, seat.Position
+    local T = B.trk
+    if not T or T.seat ~= seat or now - T[#T].t > 5 then
+        B.trk = { seat = seat, { t = now, pos = pos } }
+        return 0
+    end
+    while #T > 1 and now - T[1].t > 1 do table.remove(T, 1) end
+    local a = T[1]
+    local span = now - a.t
+    if now - T[#T].t >= 0.1 then T[#T + 1] = { t = now, pos = pos } end
+    if span >= 0.05 then T.v = bdFlat(pos - a.pos).Magnitude / span end
+    return T.v or 0
+end
+-- the game's own boat input (fed by HookState.sink): kept with the joystick of that moment and the boat's speed.
+-- 9.2n: every sample says why it was kept or not (smp.why, X.bdriveStatus shows the last one)
 function X.boatInputCapture(remote, method, args)
     if method ~= "FireServer" or typeof(remote) ~= "Instance" or remote.Name ~= Config.SeaEvent.BoatInputName then return end
     local b = args[1]
@@ -6002,24 +6111,52 @@ function X.boatInputCapture(remote, method, args)
     local B = X.bdrive
     B.capN = B.capN + 1
     B.remote = remote
-    if B.active then return end -- while the hub drives, the joystick it reads is its own
+    if B.active then -- while the hub drives, the joystick it reads is its own
+        B.capHub = (B.capHub or 0) + 1
+        return
+    end
     local okC, copy = pcall(bdCopy, b)
     if not okC then return end
-    local mv = X.moveVector() or Vector3.zero
+    local mv, now = X.moveVector(), os.clock()
     local hum = getHum()
     local seat = hum and X.seatedOn(hum)
-    local v = seat and seat.AssemblyLinearVelocity or Vector3.zero
-    local smp = { buf = copy, mv = mv, speed = Vector3.new(v.X, 0, v.Z).Magnitude, t = os.clock() }
+    local smp = { buf = copy, mv = mv or Vector3.zero, speed = seat and capSpeed(seat, now) or 0, t = now }
     B.lastCap = smp
-    if mv.Magnitude < 0.1 then
-        B.idle = smp
-    elseif mv.Z < -0.3 and smp.speed > 8 then
-        local list = (mv.X < -0.35 and B.left) or (mv.X > 0.35 and B.right) or (math.abs(mv.X) < 0.35 and mv.Z < -0.6 and B.fwd) or nil
-        if list then
-            list[#list + 1] = smp
-            if #list > 20 then table.remove(list, 1) end
+    local what = mv and capWhat(mv)
+    -- a push that found the boat standing still waits here: a game that sends its input only when it changes sends it once,
+    -- before the boat moves. How far the boat got until a later call decides.
+    local P = B.pend
+    if P then
+        local gone = now - P.smp.t
+        if P.seat ~= seat or (gone < CAP_JUDGE and what ~= P.what) then
+            B.pend = nil -- another boat, or let go too soon to tell
+        elseif gone >= CAP_JUDGE then
+            B.pend = nil
+            P.smp.speed = bdFlat(seat.Position - P.pos).Magnitude / gone
+            if P.smp.speed > CAP_SPEED then
+                capKeep(P.smp, P.what)
+            else
+                P.smp.why = string.format("not kept: the boat did not get going on it (more than %d studs/s needed)", CAP_SPEED)
+            end
         end
     end
+    if not mv then
+        smp.why = "not kept: the joystick could not be read (" .. tostring(X.pm.why) .. ")"
+    elseif mv.Magnitude < 0.1 then
+        B.idle, smp.why = smp, "kept as idle"
+        return
+    elseif not seat then
+        smp.why = "not kept: the hub saw you on no seat"
+    elseif not what then
+        smp.why = "not kept: the joystick was not pushed forward"
+    elseif smp.speed > CAP_SPEED then
+        capKeep(smp, what)
+        return
+    else
+        smp.why = string.format("not kept: the boat stood still (more than %d studs/s needed)", CAP_SPEED)
+        B.pend = B.pend or { smp = smp, seat = seat, pos = seat.Position, what = what }
+    end
+    B.lastOut = smp
 end
 local function bdAvailable(way)
     local B = X.bdrive
@@ -6165,12 +6302,16 @@ function X.bdriveStep(seat, target, dt)
 end
 function X.bdriveStatus()
     local B = X.bdrive
-    local function hex(smp)
-        return smp and formatValue(smp.buf) .. string.format(" (joystick %.2f, %.2f; boat %.0f studs/s)", smp.mv.X, smp.mv.Z, smp.speed) or "none"
+    local function hex(smp, why)
+        return smp and formatValue(smp.buf) .. string.format(" (joystick %.2f, %.2f; boat %.0f studs/s%s)", smp.mv.X, smp.mv.Z, smp.speed,
+            why and (", " .. tostring(smp.why)) or "") or "none"
     end
     return string.format("sail with: %s | game controls: %s, way %s, works %s, turn sign %d | boat input calls seen %d; idle %s; forward %d, left %d, right %d; last forward %s",
         tostring(State.sailWith), B.active and "on" or "off", tostring(B.way and BD_NAME[B.way] or "none"),
         tostring(B.works and BD_NAME[B.works] or "not known yet"), B.sign, B.capN, hex(B.idle), #B.fwd, #B.left, #B.right, hex(B.fwd[#B.fwd]))
+        -- 9.2n: the last call seen and the last push that was left out, with the reason
+        .. "; last seen " .. hex(B.lastCap, true) .. ((B.lastOut and B.lastOut ~= B.lastCap) and ("; last push left out " .. hex(B.lastOut, true)) or "")
+        .. ((B.capHub or 0) > 0 and string.format("; %d more while the hub drove (not used)", B.capHub) or "")
         .. " | " .. B.log .. (B.progText and (" | last 12 s: " .. B.progText) or "")
 end
 end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
@@ -6289,6 +6430,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
 
     if drive then
         local target, mode, problem = driveTarget()
+        Sea.driveProblem = problem -- 9.2n for X.driveStatus
         if problem then
             notifyOnce("drive", "Auto drive", problem, "err")
             return
@@ -6315,7 +6457,9 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         end
         if State.driveMethod == "Sail" then
             -- vihieufarm's way: move with the boat (root on the seat weld), straight at the target
+            local m0 = X.sail.moved
             X.sailMove(target or (seat.Position + flatLook * 200), State.driveSpeed * mult, dt)
+            X.boatHeld("Auto drive", seat, desired * (X.sail.moved - m0)) -- 9.2n: says so when the server puts it back
             return
         end
         local newDir = flatLook:Lerp(desired, clampNum(State.turnRate * dt, 0, 1))
@@ -6337,6 +6481,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         local ramp = State.driveRamp > 0 and clampNum((os.clock() - Sea.driveT0) / State.driveRamp, 0.05, 1) or 1
         local speed = State.driveSpeed * mult * ramp
         root.AssemblyLinearVelocity = Vector3.new(newDir.X * speed, vy, newDir.Z * speed)
+        X.boatHeld("Auto drive", seat, newDir * (speed * dt)) -- 9.2n
     elseif State.boatBoost then
         -- Adaptive mode boosts VehicleSeat properties and supplies a velocity
         -- assist if the updated boat controller ignores those properties. For
@@ -6368,6 +6513,22 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     end
 end))
 end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
+-- 9.2n: what Auto drive does now, for the line under its toggle (his friend: "auto drive still inactive")
+function X.driveStatus()
+    if not State.autoDrive then return "Auto drive: off" end
+    if State.seaAuto then return "Auto drive: waiting, Auto sea event has the wheel" end
+    local seat = X.seatedOn(getHum())
+    if not seat then
+        local own = X.myBoat()
+        if own then return "Auto drive: getting onto your " .. own.Name .. ": " .. tostring(X.sit.state) end
+        if State.seaBuyBoat then return "Auto drive: you have no boat, " .. (X.boatBuy.busy and "buying one: " or "last try to buy one: ") .. tostring(X.boatBuy.last) end
+        return "Auto drive: you have no boat (Buy boat now gets one)"
+    end
+    if Sea.driveProblem then return "Auto drive: not driving. " .. Sea.driveProblem end
+    if X.held.text then return "Auto drive: your boat does not go. " .. X.held.text end
+    local boat = X.boatModel(seat)
+    return string.format("Auto drive: driving %s (%s, %s)", boat and boat.Name or "the boat you sit on", State.driveMode, State.driveMethod)
+end
 
 -- Auto sea beast / auto sea event: engage the nearest target, otherwise (sea event only) get back on the boat and let auto drive patrol.
 -- ============================================================================
@@ -6377,6 +6538,7 @@ end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled wi
 --   enemy boats (FishBoat, PirateBrigade, PirateGrandBrigade in workspace.Enemies): stand at Engine * BoatOffset,
 --     skills aimed at the Engine
 --   no target: no boat > buy one; not seated > sit on yours; seated > sail (spots, Sea 3 danger zone, Sea 2 straight out)
+--   9.2n: that is the "Sail the boat" way; by default (Sea > "How to get there") it flies you to the same places (X.flyOut)
 -- ============================================================================
 Sea.phase, Sea.sailTo, Sea.sailStart = "off", nil, nil
 function X.seaKind(inst)
@@ -6407,15 +6569,28 @@ function X.seaStand(inst, kind)
     local part = X.seaAimPart(inst, kind)
     if not part then return nil end
     local cfg, p = Config.SeaEvent, part.Position
-    if kind == "mob" then return hoverCF(part) end
-    if kind == "boat" then
+    local at
+    if kind == "mob" then
+        at = hoverCF(part)
+    elseif kind == "boat" then
         local off, len = cfg.BoatOffset.PirateBrigade, 0
         for name, o in pairs(cfg.BoatOffset) do
             if #name > len and string.find(inst.Name, name, 1, true) then off, len = o, #name end
         end
-        return part.CFrame * CFrame.new(off)
+        at = part.CFrame * CFrame.new(off)
+        -- 9.2n: vihieufarm's spots are 30 to 50 studs UNDER the boat, in the sea. The user's rule: "Never drag me through
+        -- water where I die". With "Stay above the sea" on: the same distance over the boat instead
+        if State.waterSafe and at.Position.Y < X.mv.waterLevel(at.Position) + Config.WaterSafe.MinClear then
+            at = part.CFrame * CFrame.new(off.X, -off.Y, off.Z)
+        end
+    else
+        at = CFrame.new(p.X, X.waterY() + State.seaBeastHover, p.Z)
     end
-    return CFrame.new(p.X, X.waterY() + State.seaBeastHover, p.Z)
+    if State.waterSafe then
+        local lift = X.mv.waterLevel(at.Position) + Config.WaterSafe.MinClear - at.Position.Y
+        if lift > 0 then at = at + Vector3.new(0, lift, 0) end
+    end
+    return at
 end
 function X.seaAllowed(kind)
     if kind == "mob" then return State.seaMobs end
@@ -6627,8 +6802,9 @@ function X.seaSkills()
         end
     end)
 end
--- where to sail with no target in sight
-function X.seaSailGoal(hrp)
+-- where to go with no target in sight; stay (9.2n, the flight): the saved spot is not moved on when you are at it, the
+-- flight looks round it first and moves on itself
+function X.seaSailGoal(hrp, stay)
     local sea = X.seaName()
     local n = #Spots.list
     -- 9.2k: Start sails to the danger zone its card names (Sea 3), also when you have saved spots (those were sailed
@@ -6640,7 +6816,7 @@ function X.seaSailGoal(hrp)
     if n > 0 then
         Sea.patrolIdx = ((Sea.patrolIdx - 1) % n) + 1
         local sp = Spots.list[Sea.patrolIdx]
-        if (Vector3.new(sp.pos.X, 0, sp.pos.Z) - Vector3.new(hrp.Position.X, 0, hrp.Position.Z)).Magnitude < State.driveArrive then
+        if not stay and (Vector3.new(sp.pos.X, 0, sp.pos.Z) - Vector3.new(hrp.Position.X, 0, hrp.Position.Z)).Magnitude < State.driveArrive then
             Sea.patrolIdx = Sea.patrolIdx + (State.patrolReverse and -1 or 1)
             Sea.patrolIdx = ((Sea.patrolIdx - 1) % n) + 1
             sp = Spots.list[Sea.patrolIdx]
@@ -6659,21 +6835,413 @@ function X.seaSailGoal(hrp)
     end
     return Sea.sailStart, string.format("%.0f studs out to sea (save spots to patrol)", Config.SeaEvent.SailOut)
 end
+-- ============================================================================
+-- 9.2n: Start and Auto sea event FLY YOU to the sea events (Sea > "How to get there", the default). The user, 9.2m: "it
+-- doesn't even fly and go to the place ... I'm trying to make it fly to the destination". Up to 9.2m Start flew to the boat
+-- dealer, bought, boarded and then sailed a boat the game's server does not let the hub move (Config.SeaEvent, 9.2l). Your
+-- own character is yours to move, as on every farm trip. So, with no target in sight (seaTick):
+--   off a seat first when one holds you (X.flyTie, X.standUp); straight up to FlyHeight over the water, then level to the
+--   danger zone, your saved spots in turn or straight out in Sea 2 (X.seaSailGoal); held there as long as Start is on by a
+--   goal that does not end (X.mv.idle's water hold lasts HoldTime s only); a slow round over a ring of points meanwhile.
+-- The goal key is "zonefly": seaTick clears every "sea..." goal while no target is in sight, and X.mv.safeAim lets "sea..."
+-- goals go under the water. Switched off over the sea, X.mv.idle keeps you floating.
+-- Each step is one line in the Console and the text of the card under Start.
+-- ============================================================================
+X.flyOut = { phase = "off", text = "Off", standN = 0, standOk = 0, trips = 0, deaths = 0, stuckN = 0 }
+do
+local KEY = "zonefly"
+local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+local function say(text) Log.add("sea", "flight: " .. text) end
+-- a pop-up and one Console line
+local function tell(text, kind) notify(State.seaStart and "Start" or "Auto sea event", text, kind or "ok") end
+
+-- what holds your character: the seat you are on (X.seatedOn), a weld to any other seat or to an anchored part, or
+-- Humanoid.Sit alone. The second value is true when something really ties you (you cannot fly then); a Sit that stays on
+-- with nothing tied is no reason to stay. nil: free
+function X.flyTie(hum, hrp)
+    local seat, boat, how = X.seatedOn(hum)
+    local name = seat and ("the seat " .. seat.Name .. (boat and (" of " .. boat.Name) or ""))
+    if seat and how ~= "Sit" then
+        return name .. (how == "weld" and " (a weld ties you to the boat)" or " (Humanoid.SeatPart)"), true
+    end
+    local char = hum.Parent
+    local ok, joints = pcall(function() return hrp:GetJoints() end)
+    for _, j in ipairs(ok and type(joints) == "table" and joints or {}) do
+        local a, b = X.jointEnds(j)
+        if a and char and a:IsDescendantOf(char) ~= b:IsDescendantOf(char) then
+            local other = a:IsDescendantOf(char) and b or a
+            local okA, fixed = pcall(function() return other.Anchored end)
+            if (okA and fixed) or string.find(string.lower(other.Name .. " " .. j.Name), "seat", 1, true) then
+                return string.format("%s (%s %s ties you to it)", other.Name, j.ClassName, j.Name), true
+            end
+        end
+    end
+    if seat or hum.Sit then return (name or "a seat") .. " (Humanoid.Sit is on)", false end
+    return nil
+end
+
+-- why you do not get on, for the no-progress line
+local function holds(hum, hrp)
+    local F, out = X.flyOut, {}
+    if hum.Health <= 0 then out[#out + 1] = "you are dead" end
+    local tie = X.flyTie(hum, hrp)
+    if tie then out[#out + 1] = "you are on " .. tie end
+    local g = State.goal
+    if not g then out[#out + 1] = "the flight goal was cleared"
+    elseif g.key ~= KEY then out[#out + 1] = "another goal moves you (" .. tostring(g.key) .. ")" end
+    if X.tpr.active then out[#out + 1] = "Teleport and reset is running" end
+    if X.portal.busy then out[#out + 1] = "a portal request is running" end
+    local okA, fixed = pcall(function() return hrp.Anchored end)
+    if okA and fixed then out[#out + 1] = "the game anchored your character" end
+    if State.fly then out[#out + 1] = "Player > Fly is on" end
+    local pulls = F.trip and (X.rb.total or 0) - F.trip.pulls0 or 0
+    if pulls > 0 then out[#out + 1] = string.format("the server pulled you back %d time(s) on this flight", pulls) end
+    return #out > 0 and table.concat(out, ", ") or "nothing the hub can see, so the game puts you back"
+end
+
+-- something else moves you: the flight waits and says so (again every 60 s)
+function X.flyOutWait(who, tail)
+    local F, now = X.flyOut, os.clock()
+    clearGoal(KEY)
+    F.phase = "wait"
+    F.text = "Waiting: " .. who .. " moves you now. " .. (tail or "The flight goes on by itself after it.")
+    if F.wait ~= who or now - F.waitT >= 60 then
+        F.wait, F.waitT = who, now
+        say("waiting, " .. who .. " moves you now")
+    end
+end
+
+local function standDone(note)
+    local F = X.flyOut
+    F.standOk = F.standOk + 1
+    F.standLast = F.stand.tie .. ": " .. note
+    F.standNote = "needed, " .. note
+    F.stand = nil
+    say(note .. ", you are free")
+end
+-- true: nothing else moves you and nothing ties you, the flight (and a fight) may go on
+function X.flyOutReady(hum, hrp)
+    local F, now = X.flyOut, os.clock()
+    local P, g = X.xmasPriority, State.goal
+    if P and P.owner then X.flyOutWait("a Christmas job (" .. tostring(P.owner) .. ")") return false end
+    if X.boatBuy.busy and not X.boatBuy.stop then X.flyOutWait("Buy boat now") return false end
+    if g and g.key ~= KEY and string.sub(g.key, 1, 3) ~= "sea" then
+        X.flyOutWait("another trip of the hub (" .. tostring(g.key) .. ")")
+        return false
+    end
+    if F.wait then
+        say("going on, " .. F.wait .. " is done")
+        F.wait, F.prog = nil, nil
+    end
+    -- the full look at your seat and welds before each flight, while standing up and when Sit is on, else every 2 s
+    if not (F.stand or not (g and g.key == KEY) or hum.Sit or now - (F.tieT or -1e9) >= 2) then return true end
+    F.tieT = now
+    local tie, tied = X.flyTie(hum, hrp)
+    if not hum.Sit then F.sitOk = nil end
+    if tie and not tied and F.sitOk then tie = nil end
+    if not tie then
+        if F.stand then standDone(string.format("stood up after %.1f s, %d try(s)", now - F.stand.t0, F.stand.tries)) end
+        return true
+    end
+    local S = F.stand
+    if not S then
+        S = { t0 = now, t = -1e9, tries = 0 }
+        F.stand, F.standN = S, F.standN + 1
+        clearGoal(KEY)
+        say("you are on " .. tie .. ": standing up first, nobody tied to a seat can fly")
+    end
+    S.tie = tie
+    if now - S.t >= Config.SeaEvent.StandRetry then
+        if not tied and S.tries >= 1 then
+            F.sitOk = true
+            standDone("Humanoid.Sit stays on but nothing ties you")
+            return true
+        end
+        S.t, S.tries = now, S.tries + 1
+        X.standUp(hum, S.tries > 1)
+        if S.tries == 5 then
+            tell("you are still on " .. tie .. " after 5 tries to stand up. Jump off by hand, the flight starts by itself then.", "warn")
+        elseif S.tries % 30 == 0 then
+            Log.add("warn", string.format("flight: still on %s after %d tries to stand up", tie, S.tries))
+        end
+    end
+    F.phase = "stand"
+    F.text = string.format("Getting you off %s before flying (try %d).%s", tie, S.tries, S.tries >= 5 and " It does not let go: jump off by hand." or "")
+    return false
+end
+
+-- the flight driver's goal: straight up first when you are low, then level to the point
+local function aim()
+    local F, hrp = X.flyOut, getHRP()
+    if not (hrp and F.point and F.alt) then return nil end
+    local p, rot = hrp.Position, F.rot or CFrame.new()
+    if F.climb then
+        if p.Y < F.alt - 3 then return CFrame.new(p.X, F.alt, p.Z) * rot end
+        F.climb = nil
+    end
+    return CFrame.new(F.point.X, F.alt, F.point.Z) * rot
+end
+local function fly(hrp, speed)
+    local F, g = X.flyOut, State.goal
+    local dir = flat(F.point - hrp.Position)
+    if dir.Magnitude > 1 then F.rot = CFrame.lookAt(Vector3.zero, dir) end
+    if not (g and g.key == KEY) then
+        setGoal(KEY, aim, speed, false)
+        g = State.goal
+    end
+    g.speed = speed -- the speed setting may change on the way
+end
+
+local function endTrip(res)
+    local F, hrp = X.flyOut, getHRP()
+    local T = F.trip
+    if not T then return nil end
+    F.trip = nil
+    T.res, T.secs = res, os.clock() - T.t0
+    T.left = hrp and (flat(T.to) - flat(hrp.Position)).Magnitude or T.dist
+    T.pulls = (X.rb.total or 0) - T.pulls0
+    F.last = T
+    return T
+end
+local function newTrip(hrp, to, what, why)
+    local F, cfg, pos = X.flyOut, Config.SeaEvent, hrp.Position
+    F.to, F.what, F.at, F.look = to, what, false, nil
+    F.fought, F.fightT, F.prog, F.m, F.hold, F.passed = nil, nil, nil, nil, nil, nil
+    F.trip = { from = pos, to = to, what = what, t0 = os.clock(), dist = (flat(to) - flat(pos)).Magnitude, pulls0 = X.rb.total or 0,
+        stand = F.standNote or "not needed" }
+    F.standNote, F.logT, F.trips = nil, os.clock(), F.trips + 1
+    local text = string.format("%s %s at (%.0f, %.0f), %.0f studs away, at up to %d studs/s and %d studs over the water", why, what, to.X, to.Z,
+        F.trip.dist, State.speed, cfg.FlyHeight)
+    if F.on then
+        say(text)
+    else
+        F.on = true
+        tell(text .. ". No boat needed")
+    end
+    if not F.told then
+        -- said once per session, not hidden: public guides (the Blox Fruits wiki page "Terrorshark", U7Buy's sea events
+        -- guide; search summaries, December 2026) say that sea events spawn around a player's boat, sailing or parked
+        F.told = true
+        notify("Sea events", "They start near a player's boat, sailing or parked (public guides, not checked here). With no boat of yours out there you mostly meet other players' events.", "info")
+    end
+end
+
+local function arrive(hrp, height)
+    local F = X.flyOut
+    local T = endTrip("arrived")
+    F.at, F.look, F.hold = true, { i = 0, lap = 1 }, nil
+    local text = string.format("arrived at %s: %.0f studs in %.0f s, %d pull-back(s). Holding you %.0f studs over the water and looking around",
+        F.what, T.dist, T.secs, T.pulls, height)
+    if F.arrived then say(text) else tell(text) end
+    F.arrived = true
+end
+-- one round is done: a line for the first two, then every fifth (about 5 min)
+local function lapLine(pos, lap)
+    if lap > 2 and lap % 5 ~= 0 then return end
+    local folder = Workspace:FindFirstChild("Boats")
+    local boats, near = folder and folder:GetChildren() or {}, nil
+    for _, b in ipairs(boats) do
+        local ok, cf = pcall(function() return b:GetPivot() end)
+        local d = ok and (cf.Position - pos).Magnitude
+        if d and (not near or d < near) then near = d end
+    end
+    say(string.format("round %d over %s: %d sea enemies in sight, %d boat(s) in workspace.Boats%s", lap, X.flyOut.what, #scanSeaTargets(), #boats,
+        near and string.format(", the nearest %.0f studs from you", near) or ""))
+end
+
+-- one step with no target in sight (seaTick, ten times a second)
+function X.flyOutTick(hum, hrp)
+    local F, cfg, now = X.flyOut, Config.SeaEvent, os.clock()
+    local pos = hrp.Position
+    local to, what = X.seaSailGoal(hrp, true)
+    local water = X.mv.waterLevel(to)
+    F.alt = math.max(water + cfg.FlyHeight, to.Y + cfg.SpotOver)
+    if F.to ~= to or F.what ~= what then
+        local why = F.why or (F.to and "you chose another place: flying to") or "flying to"
+        endTrip("changed to " .. what)
+        newTrip(hrp, to, what, why)
+        F.why = nil
+    elseif F.fought then
+        local spent = now - F.fightT
+        if F.trip then F.trip.t0 = F.trip.t0 + spent end -- the fight is no part of the flight's time
+        say(string.format("%s is gone after %.0f s: back to %s", F.fought, spent, what))
+        F.fought, F.fightT, F.prog, F.m = nil, nil, nil, nil
+    end
+    local d = (flat(to) - flat(pos)).Magnitude
+    if F.at and d > cfg.LookRadius + 1500 then -- a fight that went far, or the game moved you
+        newTrip(hrp, to, what, "you are off the zone, flying back to")
+    end
+    if pos.Y < F.alt - 10 then F.climb = true end
+    local M = F.m
+    if not M then
+        M = { t = now, p = pos }
+        F.m = M
+    elseif now - M.t >= 1 then
+        M.v = (pos - M.p).Magnitude / (now - M.t)
+        M.t, M.p = now, pos
+    end
+    if not F.at and d <= 20 and math.abs(pos.Y - F.alt) <= 15 then arrive(hrp, F.alt - water) end
+    if F.at then
+        local L, n = F.look, cfg.LookPoints
+        local pt = to
+        if L.i > 0 then
+            local a = (L.i - 1) / n * 2 * math.pi
+            pt = Vector3.new(to.X + math.cos(a) * cfg.LookRadius, to.Y, to.Z + math.sin(a) * cfg.LookRadius)
+        end
+        F.point, F.phase = pt, "look"
+        local dp = (flat(pt) - flat(pos)).Magnitude
+        if dp <= 5 then
+            L.t = L.t or now
+            if now - L.t >= cfg.LookPause then
+                L.t, L.i = nil, L.i + 1
+                if L.i > n then
+                    lapLine(pos, L.lap)
+                    L.i, L.lap = 1, L.lap + 1
+                    if #Spots.list > 1 and string.sub(what, 1, 11) == "patrol spot" then
+                        F.why = "looked round " .. what .. ", next"
+                        Sea.patrolIdx = Sea.patrolIdx + (State.patrolReverse and -1 or 1)
+                    end
+                end
+            end
+        end
+        fly(hrp, dp > cfg.LookRadius * 1.5 and State.speed or math.min(cfg.LookSpeed, State.speed))
+        F.text = string.format("At %s, %.0f studs over the water, looking around (point %d of %d, round %d). No sea enemy in sight. They come to players' boats: with none of yours out here you mostly meet other players' events.",
+            what, pos.Y - water, math.max(L.i, 1), n, L.lap)
+        return
+    end
+    F.point, F.phase = to, "fly"
+    fly(hrp, State.speed)
+    -- no progress for FlyStuck s: say it, with everything that may hold you (3 times, then once a minute)
+    local left = d + math.max(0, F.alt - pos.Y)
+    local W = F.prog
+    if not W then
+        W = { t = now, left = left, n = 0 }
+        F.prog = W
+    elseif W.left - left >= cfg.FlyStuckMoved then
+        if F.hold then say("getting on again") end
+        W.t, W.left, W.n, F.hold = now, left, 0, nil
+    elseif now - W.t >= cfg.FlyStuck then
+        W.t, W.left, W.n = now, left, W.n + 1
+        F.hold, F.stuckN = holds(hum, hrp), F.stuckN + 1
+        local text = string.format("no progress for %d s: you are at %s, %s is at %s, %.0f studs left; asked %.0f studs/s, measured %.0f. What holds you: %s",
+            cfg.FlyStuck, X.v3s(pos), what, X.v3s(to), left, X.rb.speedNow or State.speed, M.v or 0, F.hold)
+        if W.n == 1 then tell(text, "warn") elseif W.n <= 3 or W.n % 6 == 0 then Log.add("warn", "flight: " .. text) end
+    end
+    local rate = (M.v and M.v > 20) and string.format(", %.0f studs/s, about %.0f s to go", M.v, d / M.v) or (M.v and string.format(", %.0f studs/s", M.v) or "")
+    F.text = F.hold and string.format("On the way to %s, %.0f studs left, but you do not get on: %s. The flight keeps trying.", what, d, F.hold)
+        or string.format("Flying to %s: %.0f studs left%s.", what, d, rate)
+    if now - F.logT >= cfg.FlyLogEvery then
+        F.logT = now
+        say(string.format("flying to %s: %.0f studs left%s", what, d, rate))
+    end
+end
+
+-- may this target be fought now? At the zone and from FightNear studs before it; on the way there it flies on
+function X.flyOutFights(hrp, t)
+    local F = X.flyOut
+    local to, what = X.seaSailGoal(hrp, true)
+    if F.to ~= to or F.what ~= what then return false end -- nothing planned yet, or you chose another place: there first
+    if F.at or (flat(to) - flat(hrp.Position)).Magnitude <= Config.SeaEvent.FightNear then return true end
+    local name = t.inst.Name
+    F.passed = F.passed or {}
+    if not F.passed[name] then
+        F.passed[name] = true
+        say(string.format("passing %s, %.0f studs from you: fights start at %s", name, (t.part.Position - hrp.Position).Magnitude, what))
+    end
+    return false
+end
+function X.flyOutFight(name, d)
+    local F = X.flyOut
+    F.phase, F.fought, F.fightT = "fight", name, F.fightT or os.clock()
+    F.text = string.format("Fighting %s%s. After it: back to %s.", name, d < 1e6 and string.format(", %.0f studs away", d) or "", tostring(F.what))
+end
+-- dead, or no character yet: the flight starts again from where you come back
+function X.flyOutDown(hum)
+    local F = X.flyOut
+    clearGoal(KEY)
+    if not hum or hum.Health > 0 then
+        if F.phase ~= "dead" then F.phase, F.text = "wait", "Waiting for your character." end
+        return
+    end
+    if F.phase == "dead" then return end
+    F.phase, F.deaths = "dead", F.deaths + 1
+    endTrip("you died")
+    say(string.format("you died (%d time(s) this session): flying to %s again when you are back", F.deaths, tostring(F.what)))
+    F.text = "You died. The flight to " .. tostring(F.what) .. " starts again when you are back."
+    F.why = "back alive, flying to"
+    F.to, F.at, F.look, F.stand, F.wait, F.fought, F.fightT = nil, nil, nil, nil, nil, nil, nil
+end
+function X.flyOutStop(why)
+    local F = X.flyOut
+    clearGoal(KEY)
+    if F.phase == "off" then return end
+    local hrp = getHRP()
+    local left = (hrp and F.to) and (flat(F.to) - flat(hrp.Position)).Magnitude or 0
+    F.was = F.phase == "fly" and string.format("on the way to %s, %.0f studs left", F.what, left) or F.phase == "look" and "at " .. tostring(F.what)
+        or F.phase == "fight" and "while fighting " .. tostring(F.fought) or F.phase == "stand" and "before you were off the seat" or "while it waited"
+    endTrip("stopped (" .. why .. ")")
+    say("off, " .. F.was .. " (" .. why .. ")")
+    F.phase, F.text = "off", "Off"
+    F.on, F.arrived, F.to, F.what, F.why, F.at, F.look, F.point, F.climb = nil, nil, nil, nil, nil, nil, nil, nil, nil
+    F.stand, F.standNote, F.sitOk, F.wait, F.fought, F.fightT, F.prog, F.m, F.hold, F.passed = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
+end
+-- Sea diagnose and the Test tab: the way chosen, the last flight, the stand-up; add(kind, text)
+function X.flyOutReport(add)
+    local F = X.flyOut
+    add("info", string.format("how to get there: %s | flight now: %s", tostring(State.seaWay), F.text))
+    local T, L = F.trip, F.last
+    if T then
+        local hrp = getHRP()
+        add("info", string.format("flying since %.0f s from %s to %s at %s: %.0f of %.0f studs left, %d pull-back(s) | stand-up: %s", os.clock() - T.t0, X.v3s(T.from), T.what,
+            X.v3s(T.to), hrp and (flat(T.to) - flat(hrp.Position)).Magnitude or T.dist, T.dist, (X.rb.total or 0) - T.pulls0, T.stand))
+    end
+    if L then
+        add(L.res == "arrived" and "pass" or "info", string.format("last flight: from %s to %s at %s, %.0f studs | %s after %.0f s, %.0f studs/s on average, %.0f studs left, %d pull-back(s) | stand-up: %s",
+            X.v3s(L.from), L.what, X.v3s(L.to), L.dist, L.res, L.secs, (L.dist - L.left) / math.max(L.secs, 0.1), L.left, L.pulls, L.stand))
+    else
+        add("info", "last flight: none finished this session (Sea > Start flies you there)")
+    end
+    add((F.stand or F.stuckN > 0) and "warn" or "info", string.format("standing up before a flight: needed %d time(s), worked %d%s | flights %d, deaths %d, no progress for %d s: %d time(s)%s",
+        F.standN, F.standOk, F.standLast and (" (last: " .. F.standLast .. ")") or "", F.trips, F.deaths, Config.SeaEvent.FlyStuck, F.stuckN, F.hold and (", now: " .. F.hold) or ""))
+end
+end -- scope: these locals stay out of the main chunk (Luau's 200 locals at -O0)
 local function seaTick()
-    if farmActive() then return end
+    -- 9.2n: Start and Auto sea event fly you unless you picked "Sail the boat" (X.flyOut)
+    local fly = State.seaAuto and X.seaFlies()
+    if farmActive() then
+        if fly then
+            X.flyOutWait("a farm or raid (Farm tab)", "Switch it off, then the flight goes on.")
+            Sea.phase = X.flyOut.text
+        end
+        return
+    end
     local sea = X.seaName()
     if sea == "Sea 1" then
         notifyOnce("sea1", "Sea", "This is the First Sea: sea beasts and sea events are in the Second and Third Sea. Nothing to fight here.", "warn")
         Sea.phase = "First Sea: no sea events here"
+        X.flyOut.text = "This is the First Sea, it has no sea events. Travel to the Second or Third Sea, then tap Start again."
         return
     end
     local hum, hrp = getHum(), getHRP()
-    if not (hum and hrp and hum.Health > 0) then return end
-    if X.boatBuy and X.boatBuy.busy then
+    if not (hum and hrp and hum.Health > 0) then
+        if fly then
+            X.flyOutDown(hum)
+            Sea.phase = X.flyOut.text
+        end
+        return
+    end
+    if fly then
+        Sea.sailTo = nil
+        if not X.flyOutReady(hum, hrp) then
+            Sea.phase = X.flyOut.text
+            return
+        end
+    elseif X.boatBuy and X.boatBuy.busy then
         Sea.phase = "buying a boat: " .. tostring(X.boatBuy.last)
         return
     end
     local best = X.seaPick(hrp)
+    if best and fly and not X.flyOutFights(hrp, best) then best = nil end
     if best then
         X.sailWatch(nil)
         local kind = X.seaKind(best.inst)
@@ -6681,6 +7249,11 @@ local function seaTick()
         if seatNow then
             -- stand up to fight (vihieufarm sets Sit = false when a target shows up)
             Sea.boatSeat = seatNow
+            -- 9.2n: the game's own call too, once a second: Sit = false alone may leave you on the server's seat weld
+            if os.clock() - (Sea.standT or -1e9) >= 1 then
+                Sea.standT = os.clock()
+                X.serverSeat(Config.SeaEvent.SeatStand, nil)
+            end
             hum.Sit = false
             hum.Jump = true
             X.sailRestore()
@@ -6698,6 +7271,10 @@ local function seaTick()
         local part = X.seaAimPart(best.inst, kind)
         if part then X.aim.pos = part.Position end
         local d = part and (hrp.Position - part.Position).Magnitude or math.huge
+        if fly then
+            X.flyOutFight(best.inst.Name, d)
+            Sea.phase = X.flyOut.text
+        end
         if kind == "mob" then
             if State.autoEquip then equipSelected() end
             if not (State.storm and X.storm.conn) then X.attackStep(best.inst) end
@@ -6711,12 +7288,17 @@ local function seaTick()
         end
         return
     end
-    if Sea.target then Log.add("sea", "target gone") end
+    if Sea.target and not fly then Log.add("sea", "target gone") end -- 9.2n: the flight says it with the time it took
     if X.seaAim.saved and not X.seaSk.busy then X.seaAimRestore() end
     Sea.target = nil
     clearGoal("sea")
     if not State.seaAuto then
         Sea.phase = "waiting for a target"
+        return
+    end
+    if fly then
+        X.flyOutTick(hum, hrp)
+        Sea.phase = X.flyOut.text
         return
     end
     local own = X.myBoat()
@@ -6776,6 +7358,13 @@ end))
 local function refreshSeaLoop()
     if State.seaAuto and Cap.hook then installRemoteHook() end
     updateHookEnabled()
+    if not (State.seaAuto and X.seaFlies()) then
+        X.flyOutStop("switched off") -- 9.2n: also while Auto sea beast keeps this loop running
+    else
+        -- 9.2n: you fly now: a purchase flight still under way ends, and Auto drive (it would put you back on a boat) goes off
+        if X.boatBuy.busy then X.boatBuy.stop = true end
+        if State.autoDrive and driveToggle then driveToggle.Set(false) end
+    end
     if State.seaBeast or State.seaAuto then
         Sea.phase = "starting"
         startLoop("sea", 0.1, seaTick)
@@ -6802,8 +7391,10 @@ end
 --   3 go to your boat and board it (X.sitOnBoat)   4 sail to the sea-event area and fight what shows up there (seaTick
 --   and its fight toggles). It runs on Auto sea event's engine (State.seaAuto); off stops the purchase flight, the
 --   boarding, the sailing and the aim, and puts boat collisions, the camera and the goals back (refreshSeaLoop).
+-- 9.2n: those four steps are the "Sail the boat" way now. By default Start flies you there (X.flyOut above): no boat, no
+-- steps, and the card shows the flight's own text. X.seaFlow.text: how the last run ended, for the card while Start is off.
 -- ============================================================================
-X.seaFlow = { step = 0, lastStep = 0, text = "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails." }
+X.seaFlow = { step = 0, lastStep = 0 }
 -- 9.2k: where Start sails, for its card (X.seaSailGoal's order under Start)
 function X.seaDestText()
     local sea = X.seaName()
@@ -6815,10 +7406,17 @@ function X.seaDestText()
 end
 function X.seaFlowStatus()
     local F = X.seaFlow
+    local flies = X.seaFlies()
     if not State.seaStart then
+        -- 9.2n: the zone dropdown is under Advanced: auto drive (the card named another section up to 9.2m)
         local dest = X.seaDestText()
-        return F.text .. " Sails to: " .. dest .. (dest:find("^danger zone") and " (Advanced: sea events > Danger zone)." or ".")
+        dest = dest .. (dest:find("^danger zone") and " (Advanced: auto drive > Danger zone)." or ".")
+        if flies then
+            return (F.text or "Off. Tap Start: it flies you there, no boat needed, looks around and fights what shows up.") .. " Flies to: " .. dest
+        end
+        return (F.text or "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails.") .. " Sails to: " .. dest
     end
+    if flies then return X.flyOut.text end
     local hum, hrp = getHum(), getHRP()
     if X.seaName() == "Sea 1" then
         F.step = 1
@@ -6854,6 +7452,10 @@ function X.seaFlowTick()
     -- the engine was switched off elsewhere (Auto sea event, another driver took the wheel): Start stops too
     if not State.seaAuto then X.seaStartSet(false) return end
     local text = X.seaFlowStatus()
+    if X.seaFlies() then -- 9.2n: the flight writes its own Console lines and pop-ups
+        if UI.seaStartLbl then UI.seaStartLbl.Set(text) end
+        return
+    end
     if F.step ~= F.lastStep then
         F.lastStep = F.step
         notify("Start", text, "ok")
@@ -6886,17 +7488,22 @@ function X.seaStartSet(on)
         -- one driver at a time: farm, gifts and boat fly stop (X.takeWheel), Auto drive too
         if X.takeWheel then X.takeWheel("sea") else for name, stop in pairs(X.steer or {}) do if name ~= "sea" then pcall(stop) end end end
         if State.autoDrive and driveToggle then driveToggle.Set(false) end
-        local B = X.boatBuy
-        B.t, B.pauseUntil, B.fails = -1e9, 0, 0 -- a tap on Start tries at once, also after earlier failures
         State.seaStart, State.seaAuto = true, true
         Sea.patrolIdx, Sea.sailStart = 1, nil
-        F.step, F.lastStep, F.logKey = 0, 0, nil
-        X.sit.state, X.sit.calls = "not tried yet", 0 -- the log shows this run's boarding, not an earlier one
-        Log.add("sea", "Start: on, sails to " .. X.seaDestText()) -- before the loops: their first lines come at once
+        X.seaFlowFresh()
+        if X.seaFlies() then
+            -- 9.2n: one tap has to be enough: the boss farm goes off too (X.takeWheel leaves it on, and the sea waits for it)
+            local e = State.farmBoss and X.regFind and X.regFind("Farm/Auto farm strongest enemy (bosses)")
+            if e and e.obj.Get() then e.obj.Set(false) end
+            Log.add("sea", "Start: on, flies you to " .. X.seaDestText())
+        else
+            Log.add("sea", "Start: on, sails to " .. X.seaDestText()) -- before the loops: their first lines come at once
+        end
         if UI.autoSeaToggle then UI.autoSeaToggle.Set(true, true) end
         refreshSeaLoop()
         startLoop("seaflow", 0.25, X.seaFlowTick)
     else
+        local flies = X.seaFlies()
         State.seaStart = false
         stopLoop("seaflow")
         if State.seaAuto then
@@ -6907,9 +7514,43 @@ function X.seaStartSet(on)
         clearGoal("boatseat")
         clearGoal("boatdealer")
         X.sit.waitUntil = 0
-        F.text = string.format("Off (stopped at step %d of 4). Tap Start to begin again.", F.step)
-        Log.add("sea", "Start: off at step " .. F.step)
+        if flies then
+            F.text = "Off" .. (X.flyOut.was and (" (stopped " .. X.flyOut.was .. ")") or "") .. ". Tap Start to go again."
+            Log.add("sea", "Start: off")
+        else
+            F.text = string.format("Off (stopped at step %d of 4). Tap Start to begin again.", F.step)
+            Log.add("sea", "Start: off at step " .. F.step)
+        end
         F.step, F.lastStep = 0, 0
+    end
+    if UI.seaStartLbl then UI.seaStartLbl.Set(X.seaFlowStatus()) end
+end
+-- a fresh run: a tap tries at once, also after earlier failures, and the log shows this run's boarding, not an earlier one
+function X.seaFlowFresh()
+    local F, B = X.seaFlow, X.boatBuy
+    B.t, B.pauseUntil, B.fails = -1e9, 0, 0
+    F.step, F.lastStep, F.logKey = 0, 0, nil
+    X.sit.state, X.sit.calls, X.sit.waitUntil = "not tried yet", 0, 0
+end
+-- 9.2n Sea > "How to get there"; works while Start or Auto sea event is on too
+function X.seaWaySet(way)
+    local W = Config.SeaEvent.Ways
+    if (way ~= W[1] and way ~= W[2]) or way == State.seaWay then return end
+    State.seaWay = way
+    X.seaFlow.text = nil -- how a run of the other way ended says nothing here
+    if State.seaAuto then
+        Log.add("sea", "how to get there: " .. way)
+        if X.seaFlies() then
+            -- let go of the boat: the sail mover, the game's controls, the boarding and the purchase
+            Sea.sailTo = nil
+            X.sailWatch(nil)
+            X.sailRestore()
+            X.bdriveRelease("you fly there now")
+            clearGoal("boatseat")
+            clearGoal("boatdealer")
+        end
+        X.seaFlowFresh()
+        refreshSeaLoop() -- ends the flight when you sail now
     end
     if UI.seaStartLbl then UI.seaStartLbl.Set(X.seaFlowStatus()) end
 end
@@ -9885,6 +10526,7 @@ function X.boatFlyFrame(dt)
     if not isFiniteVec(pos) then return end
     local flatLook = Vector3.new(look.X, 0, look.Z)
     local face = flatLook.Magnitude > 0.01 and CFrame.lookAt(pos, pos + flatLook.Unit) or (CFrame.new(pos) * pivot.Rotation)
+    local held = X.boatHeld("Boat fly", seat, pos - pivot.Position) -- 9.2n: read before the boat is moved
     boat:PivotTo(face)
     for _, p in ipairs(boat:GetDescendants()) do
         if p:IsA("BasePart") then
@@ -9893,12 +10535,12 @@ function X.boatFlyFrame(dt)
         end
     end
     B.moved = B.moved + (pos - pivot.Position).Magnitude
-    local owner = ""
-    if type(isnetworkowner) == "function" then
-        local okO, mine = pcall(isnetworkowner, seat)
-        if okO and mine == false then owner = " (the server owns this boat: it may move on your screen only)" end
+    if held then -- 9.2n: said plainly, with the way that does get you there
+        B.state = "your boat does not go: " .. held
+        return
     end
-    B.state = (from and ("flying (" .. from .. ")") or "hovering") .. owner
+    B.state = (from and ("flying (" .. from .. ")") or "hovering")
+        .. (X.boatServerOwned(seat) and " (the server owns this boat: it may move on your screen only)" or "")
 end
 function X.setBoatFly(on)
     local B = X.bfly
@@ -9930,7 +10572,7 @@ function X.seaUnload()
     X.aim.untilT = 0
     pcall(X.sailRestore)
     pcall(X.seaAimRestore)
-    for _, g in ipairs({ "boatseat", "boatdealer", "sea" }) do pcall(clearGoal, g) end
+    for _, g in ipairs({ "boatseat", "boatdealer", "sea", "zonefly" }) do pcall(clearGoal, g) end
 end
 function X.boatFlyStatus()
     local B = X.bfly
@@ -11240,6 +11882,7 @@ function X.routeTick()
 end
 function X.resitTick()
     if farmActive() or State.goal then return end
+    if State.seaAuto and X.seaFlies() then return end -- 9.2n: Start flies you off the boat, not back onto it
     local hum, hrp, seat = getHum(), getHRP(), Sea.boatSeat
     if not (hum and hrp and seat and seat.Parent) or X.seatedOn(hum) then return end
     if (hrp.Position - seat.Position).Magnitude < 80 and not X.seatTaken(seat, hum) then
@@ -16376,9 +17019,13 @@ local seaTab = win.Tab("Sea")
 -- 9.2i: one control at the top does it all (the user did not know which button buys, boards and sails); everything
 -- else is in the Advanced sections, each with a line on what it does
 seaTab.Section("Start here")
-UI.seaStartToggle = seaTab.Toggle("Start: get a boat, board it and sail (one tap)", false, function(v) X.seaStartSet(v) end,
-    "Buys a boat only if you have none (flies to the boat dealer), goes to your boat, boards it, sails to the danger zone below (Lv 6 unless you pick another in Advanced: sea events) and fights there with the fight toggles in Advanced: sea events. Tap again to stop")
+-- 9.2n: it flies you there now (the user: "I'm trying to make it fly to the destination"); a settings file with the old
+-- label still finds it (X.renamed)
+UI.seaStartToggle = seaTab.Toggle("Start: fly to the sea events and fight (one tap)", false, function(v) X.seaStartSet(v) end,
+    "Flies you to the danger zone (Lv 6 unless you pick another in Advanced: auto drive), no boat needed. Holds you over the water there, looks around and fights with the fight toggles in Advanced: sea events. Tap again to stop: you float where you are")
 UI.seaStartLbl = seaTab.Label(X.seaFlowStatus())
+UI.seaWayDD = seaTab.Dropdown("How to get there", Config.SeaEvent.Ways, State.seaWay, X.seaWaySet)
+seaTab.Label("Fly me there: you fly over the water at Farm > Travel speed, no boat. Sail the boat: gets a boat (buys one only if you have none), boards it and sails; on this game's servers the boat often does not go. Also for Auto sea event")
 -- 9.2k: the game's seat call, learned from you (see X.seatLearn)
 UI.learnSeatToggle = seaTab.Toggle("Learn boat seat (sit in your boat by hand once)", State.learnSeat, function(v) X.seatLearnSet(v) end,
     "Records the call the game sends when you sit in your own boat yourself, keeps it for this server place and sends it when Start or Boat fly boards you. Needs hookmetamethod (Delta has it)")
@@ -16387,7 +17034,9 @@ if State.learnSeat then X.seatLearnSet(true) end
 seaTab.Dropdown("Sail with", { "Auto", "The game's controls", "Move the boat (helper part)" }, State.sailWith, function(v)
     State.sailWith = v
     if v == "Move the boat (helper part)" then X.bdriveRelease("Sail with: helper part") end
-end, "Auto: the game's own controls (W/A/D keys, the joystick, or your own recorded boat input) when the server owns your boat, else the helper part. Drive your boat by hand for a few seconds once: the hub keeps your boat input as the last way")
+end)
+-- 9.2n: this text was the dropdown's refresh function up to 9.2m (a Refresh button that only logged an error)
+seaTab.Label("For Sail the boat. Auto: the game's own controls (W/A/D keys, the joystick, or your own recorded boat input) when the server owns your boat, else the helper part. Drive your boat by hand for a few seconds once: the hub keeps your boat input as the last way")
 seaTab.Section("Advanced: sea events")
 local beastToggle, autoSeaToggle
 -- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
@@ -16425,16 +17074,16 @@ autoSeaToggle = seaTab.Toggle("Auto sea event", false, function(v)
     if v then Sea.patrolIdx, Sea.sailStart = 1, nil end
     refreshSeaLoop()
     if not v and State.seaStart then X.seaStartSet(false) end -- the engine of Start: off stops Start too
-end, "The engine under Start: gets a boat (buys one when Buy a boat when you have none is on), sits on it, sails (saved spots, Sea 3 danger zone, Sea 2 straight out), stands up to fight what shows up, goes back to the boat")
+end, "The engine under Start: goes your saved spots in turn, else the Sea 3 danger zone, else straight out in Sea 2, the way picked in How to get there (it flies you unless you pick the boat), fights what shows up and goes back")
 UI.autoSeaToggle = autoSeaToggle
 UI.seaLbl = seaTab.Label("Sea: off")
 seaTab.Toggle("Fight sea mobs (sharks, piranhas, crews)", true, function(v) State.seaMobs = v end, "Hovers over them like the farm and hits them (hit storm / fast attack)")
-seaTab.Toggle("Fight enemy boats", true, function(v) State.seaBoats = v end, "Stands at the boat's Engine (vihieufarm's spots) and uses skills")
+seaTab.Toggle("Fight enemy boats", true, function(v) State.seaBoats = v end, "Stands at the boat's Engine (vihieufarm's spots; over the boat instead of under water while Farm > Stay above the sea is on) and uses skills")
 seaTab.Toggle("Fight sea beasts", true, function(v) State.seaBeasts = v end, "Hovers over the water above the beast and uses skills")
 seaTab.Toggle("Use skills on beasts and boats", true, function(v) State.seaSkills = v end,
     "Per weapon type: holds the tool, presses its keys (Melee ZXC, Sword ZX, Fruit ZXCVF, Gun ZX). The hit position goes to the target when the executor can hook")
 seaTab.Slider("Sail speed (uncalibrated)", 50, 600, State.sailSpeed, function(v) State.sailSpeed = v end, 10, " st/s")
-seaTab.Label("How fast you and your boat sail to the sea-event area")
+seaTab.Label("How fast you and your boat sail to the sea-event area (Sail the boat only)")
 seaTab.Slider("Hover over sea beasts", 50, 400, State.seaBeastHover, function(v) State.seaBeastHover = v end, 10, " st")
 seaTab.Label("How high over the water you hover above a sea beast")
 seaTab.Button("Log sea target candidates", function()
@@ -16459,9 +17108,14 @@ seaTab.Button("Log Workspace objects named sea/boat", function()
 end, nil, "Writes Workspace objects with sea or boat in their name to the Console")
 seaTab.Section("Advanced: auto drive")
 driveToggle = seaTab.Toggle("Auto drive", false, function(v)
+    if v and State.seaAuto and X.seaFlies() then X.steer.sea() end -- 9.2n: you fly or you drive, not both
     State.autoDrive = v
-    if v then Sea.patrolIdx = 1 end
+    if v then
+        Sea.patrolIdx, Sea.driveProblem = 1, nil
+        X.held.win, X.held.text = nil, nil
+    end
 end, "Boards your own boat (buys one when Buy a boat when you have none is on) and drives it by the drive mode below; no obstacle avoidance")
+UI.driveLbl = seaTab.Label("Auto drive: off") -- 9.2n
 seaTab.Dropdown("Drive mode", { "Hold heading", "Spot", "Patrol spots", "Danger zone" }, State.driveMode, function(v) State.driveMode = v end)
 seaTab.Label("Where Auto drive goes: straight on, to one saved spot, along your saved spots, or to a Sea 3 danger zone")
 seaTab.Dropdown("Drive method", { "Sail", "Steer" }, State.driveMethod, function(v)
@@ -16473,7 +17127,7 @@ seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone,
     State.seaZone = v
     if UI.seaStartLbl then UI.seaStartLbl.Set(X.seaFlowStatus()) end -- the Start card names the zone
 end)
-seaTab.Label("The Sea 3 danger zone (vihieufarm's spots) that Start, Auto sea event and Danger zone mode sail to")
+seaTab.Label("The Sea 3 danger zone (vihieufarm's spots) that Start and Auto sea event go to, and Auto drive in Danger zone mode")
 UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
 seaTab.Label("The saved spot for Spot mode (the Teleport tab saves spots)")
 seaTab.Slider("Drive speed (uncalibrated)", 20, 400, State.driveSpeed, function(v) State.driveSpeed = v end, 5, " st/s")
@@ -16499,9 +17153,9 @@ seaTab.Label("The boat speed the velocity push starts from")
 ;(function()
     seaTab.Section("Advanced: your boat")
     seaTab.Toggle("Buy a boat when you have none", true, function(v) State.seaBuyBoat = v end,
-        "Auto drive / Auto sea event: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
+        "Auto drive and Sail the boat: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
     seaTab.Dropdown("Boat to buy", X.boatNames(), State.seaBoatName, function(v) State.seaBoatName = v end, X.boatNames)
-    seaTab.Label("The boat Start and the buying get (your team's version: Pirate... or Marine...)")
+    seaTab.Label("The boat Sail the boat and the buying get (your team's version: Pirate... or Marine...)")
     seaTab.Button("Buy boat now", function()
         local mine, how = X.myBoat()
         if mine then notify("Boats", "You already have a boat: " .. mine.Name .. " (" .. how .. ").", "ok") return end
@@ -16603,8 +17257,12 @@ seaTab.Label("The boat speed the velocity push starts from")
             end
         end
         add("info", X.boatFlyStatus())
+        add("info", X.driveStatus())
+        add(X.held.last and "warn" or "info", X.held.last and string.format("your boat did not go %d time(s) this session, last: %s", X.held.n, X.held.last)
+            or "your boat held by the server: not seen this session (measured while Boat fly or Auto drive moves it)")
         add("info", X.seaStatus())
         add("info", "Start (one tap): " .. X.seaFlowStatus())
+        X.flyOutReport(add) -- 9.2n: the way chosen, the last flight, the stand-up
         local A = X.seaAim
         local way = X.seaSk.way or X.seaAimPreview()
         add(X.vim and "pass" or "fail", "skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING (no skills at sea)") .. ", last " .. tostring(X.seaSk.last))
@@ -16681,7 +17339,9 @@ seaTab.Label("The boat speed the velocity push starts from")
             X.sailRestore()
             local h2 = getHRP()
             local d = (from and h2) and (Vector3.new(h2.Position.X, 0, h2.Position.Z) - Vector3.new(from.X, 0, from.Z)).Magnitude or 0
-            report(d > 50 and "pass" or "fail", string.format("sailed %.0f studs in 3 s at 150 st/s (expected about 450)", d))
+            local owned = d <= 50 and seat.Parent and X.boatServerOwned(seat)
+            report(d > 50 and "pass" or owned and "warn" or "fail", string.format("sailed %.0f studs in 3 s at 150 st/s (expected about 450)", d)
+                .. (owned and ": the game's server owns the boats on this build and puts yours back. Sea > Start flies you there, no boat needed" or ""))
         end
     end
     seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end, nil, "Writes boats, seats, the dealer and the sea state to the Console")
@@ -22363,7 +23023,12 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
         end
         return values
     end
+    -- 9.2n: controls whose label changed: a settings file saved before still sets them
+    X.renamed = { ["Sea/Start: get a boat, board it and sail (one tap)"] = "Sea/Start: fly to the sea events and fight (one tap)" }
     local function apply(values)
+        for old, now in pairs(X.renamed) do
+            if values[now] == nil then values[now] = values[old] end
+        end
         local n = 0
         for _, e in ipairs(win.Registry) do
             local v = values[e.key]
@@ -23155,6 +23820,7 @@ function X.uiTick()
     if X.seen(UI.freezeLbl) then UI.freezeLbl.Set(X.freezeStatus()) end
     if X.seen(UI.boatFlyLbl) then UI.boatFlyLbl.Set(X.boatFlyStatus()) end
     if X.seen(UI.seaLbl) then UI.seaLbl.Set(X.seaStatus()) end
+    if X.seen(UI.driveLbl) then UI.driveLbl.Set(X.driveStatus()) end
     if X.seen(UI.tprLbl) then UI.tprLbl.Set("Teleport and reset: " .. tostring(X.tpr.last or "not used yet") .. (X.tpr.good and (" | works: " .. X.tpr.good) or "")) end
     -- [labels: teleport]
     if X.seen(UI.waterLbl) then UI.waterLbl.Set(X.mv.status()) end
