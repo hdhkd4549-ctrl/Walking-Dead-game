@@ -64,6 +64,18 @@
     Bring cannot pull, and One Click turns on skills on bosses and crowds. Misc: the Remote logger can also list the calls
     another script sends ([another script]). The server rules are rbxsim's inventions: none of it ran in Roblox.
 
+    9.2l from the user's 9.2k report ("it interacts too fast", "talking too fast with the NPC", "the C thing still doesn't
+    work", "the multi-hitting doesn't work", "it doesn't mark all islands"). Santa: the hub stops in front of him, waits
+    out one talk every 12 s (doubled when the game says too fast), uses the game's own talk control (a prompt it shows or
+    the "?" button) and sends OnTalkToNPC only when there is none, then presses his green or Yes option one page at a
+    time; his Status at most once a minute and never right before a talk. Sea: the user's log showed the server owns the
+    boat (isnetworkowner false, the helper part got 43 studs in 5 s): such a boat is driven with the game's controls
+    (the W/A/D keys, the joystick, or your own UE/BoatInput recorded while you drove by hand), each tried for 4 s, the
+    working one kept, steering that checks itself; Sea > "Sail with" picks it by hand; the logger shows a buffer's bytes.
+    Multi-hit: pulled mobs are held on a ring round the target every frame with no collisions, mobs the server leashes
+    are left alone, and the hub learns how far hits count. Islands: World > Island lists every island (Locations zones,
+    map models, spawn parts merged), each with a landing that works before the island has loaded.
+
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
       use only public Roblox APIs and no Blox Fruits data.
@@ -96,7 +108,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2k"
+local VERSION = "9.2l"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {

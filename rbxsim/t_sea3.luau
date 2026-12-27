@@ -258,11 +258,13 @@ table.insert(SIM.extraTests, { name = "sea 9.2l boat the server owns: the game's
         check("boat input: after the keys and the joystick, your own input moves the boat", logFind(mark, "your own recorded boat input (UE/BoatInput) moves the boat") ~= nil
             and d0 - d1 > 200, string.format("%.0f studs nearer | %s", d0 - d1, tostring(logFind(mark, "game controls:"))))
         check("boat input: the game's own idle input is held back while the hub sends yours", idleDuring == 0, string.format("%d idle buffers reached the server", idleDuring))
-        finish(H, set, S)
+        set("Sea/Auto sea event", false)
+        SIM.run(0.3)
         local idle1 = srv.idle
-        SIM.run(1)
+        SIM.run(1) -- still seated: the game's script goes on sending
         check("boat input: switched off, the game's own input goes through again", srv.idle > idle1 and HS.dropRemote == nil,
             string.format("%d idle buffers after", srv.idle - idle1))
+        finish(H, set, S)
         alive = false
         SIM.run(0.2)
         M.FireServer, M.InvokeServer = fire0, invoke0

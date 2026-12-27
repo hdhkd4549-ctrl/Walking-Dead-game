@@ -888,8 +888,10 @@ function methods.PivotTo(inst, cf)
     local p = primary(inst)
     if not p then return end
     local delta = cf * D(p)._props.CFrame:Inverse()
+    -- the primary part takes cf exactly: built from its own frame each time, a pivot moved every frame let rounding in
+    -- Inverse() grow until the rotation shrank to nothing (Roblox keeps CFrames orthonormal)
     for _, x in ipairs(methods.GetDescendants(inst)) do
-        if isA(D(x).ClassName, "BasePart") then x.CFrame = delta * D(x)._props.CFrame end
+        if isA(D(x).ClassName, "BasePart") then x.CFrame = (x == p) and cf or (delta * D(x)._props.CFrame) end
     end
 end
 methods.SetPrimaryPartCFrame = methods.PivotTo
