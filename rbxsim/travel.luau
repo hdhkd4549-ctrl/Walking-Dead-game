@@ -44,5 +44,6 @@ SIM.travelTests = function(H, reg, set, check, arena, threadErrors)
     SIM.run(21)
     check("temporary speed cap ends after 20 s", H.X.rb.cap == nil or os.clock() > H.X.rb.capUntil)
     SIM.rules.moveCheck = false
+    H.X.rb.learned = nil -- 9.2i keeps the speed that held for the session: later checks fly at the slider again
     check("travel raised no thread errors", #threadErrors(m0) == 0, threadErrors(m0)[1])
 end

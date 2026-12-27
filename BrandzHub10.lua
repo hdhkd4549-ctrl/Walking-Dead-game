@@ -511,8 +511,21 @@ local Config = {
     --   holding:  when a trip ends over the sea (a farm switched off, One Click stopped, Panic) you float where you are
     --             until you move, a new trip starts or HoldTime s pass; pull-back pauses hold you in place too.
     -- The numbers are this hub's choice, uncalibrated.
+    -- 9.2i, the user's Delta log (Sea 3, Christmas): "the trip ended over the sea at (-1506, -5729, -13937) (sea at Y
+    -- -6293, from Map.WaterBase-Plane)" while the self test read the sea at Y -20: a second WaterBase-Plane far below
+    -- (most likely in workspace.Map[ChimneyRooms], where a chimney delivery puts you) was taken for the sea. Planes in
+    -- ChimneyRooms never count; a plane more than FarBelow studs under the highest one seen is no sea either; and you
+    -- are never held over the sea while more than FarBelow studs under it or inside a chimney room. The folder name is
+    -- from the coordinator's reading of that log (unverified); FarBelow and RoomMargin are this hub's choice, unverified.
     WaterSafe = { Height = 50, MinClear = 6, NearDest = 150, Lookahead = 40, ProbeDepth = 3000, HoldTime = 120, Moved = 6,
-        DefaultY = 0 },
+        DefaultY = 0, ChimneyRooms = "ChristmasChimneyRooms", FarBelow = 200, RoomMargin = 10 },
+    -- 9.2i anti snap-back speed, kept for the session and per place id in File (the user's Delta log, Sea 3, Dec 2026:
+    -- "16 pull-backs this session", every long trip stepped down 350 > 297 > 252 and the next one began at 350 again).
+    -- 3 pull-backs within 10 s: Step times the speed, never under Floor. Each trip starts at the last speed that held;
+    -- a clean trip (no pull-back, at least CleanTrip studs flown at that speed) raises it by Rise, never above your
+    -- travel speed. Step and Floor are 9.2h's numbers; Rise (the coordinator's example, +5 %) and CleanTrip are this
+    -- hub's choice; all uncalibrated and unverified.
+    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json" },
     -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
     -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
     -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
@@ -1621,50 +1634,113 @@ X.selfTest["teleport"] = function(report, opts)
     end
     T.testTrip(report, math.min(State.tpRespawnWait, 12))
 end
-X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capDest = nil, steps = 0, total = 0 }
+X.rb = { snaps = {}, pauseUntil = 0, cap = nil, steps = 0, total = 0, learned = nil, trip = nil, clean = 0, places = {} }
 -- Called when the server pulls us back. One pull: stand still 0.35 s where the server put you (client and server agree
--- again), then on at full speed. 3 pulls within 10 s: 15 % slower, and that speed stays until the trip ends. 9.2g went
--- back up after 20 s and was pulled again (the user's Delta log, Sea 2: "flying at 297 for 20 s, then 350 again").
--- Each further 3 pulls within 10 s step down again, never under 150. The trip ends on arrival near the destination it
--- was going to, when a goal more than 3000 studs from that destination starts, or after 30 s without any flight; the
--- next trip starts at full speed again (9.1 kept the lower speed for every later flight, which the user disliked).
+-- again), then on. 3 pulls within 10 s: Config.AntiSnap.Step slower (15 %), never under Floor (150); each further 3
+-- pulls within 10 s step down again. 9.2g went back up after 20 s and was pulled again ("flying at 297 for 20 s, then
+-- 350 again"); 9.2h started every trip at 350 again, and the user's Sea 3 log (Dec 2026) then shows almost every long
+-- trip pulled back ("16 pull-backs this session", 350 > 297 > 252 on each). 9.2i: the speed that held is kept for the
+-- session and per place id (Config.AntiSnap.File): every trip starts at it, and each clean trip (no pull-back, CleanTrip
+-- studs or more at that speed) adds Rise (5 %), never above your travel speed. A trip ends on arrival within 150 studs
+-- of where it is going, when its goal jumps more than 3000 studs away, or after 30 s without any flight.
+function X.rbPlace() return tostring(game.PlaceId) end
+if Cap.files then
+    pcall(function()
+        local d = isfile(Config.AntiSnap.File) and HttpService:JSONDecode(readfile(Config.AntiSnap.File))
+        if type(d) ~= "table" or type(d.places) ~= "table" then return end
+        for k, v in pairs(d.places) do
+            if isFiniteNum(v) and v >= Config.AntiSnap.Floor then X.rb.places[tostring(k)] = math.floor(v) end
+        end
+    end)
+    X.rb.learned = X.rb.places[X.rbPlace()]
+    if X.rb.learned then
+        Log.add("info", string.format("anti snap-back: trips here start at %d, the speed that held last time on this place (%s)", X.rb.learned, Config.AntiSnap.File))
+    end
+end
+function X.rbSave()
+    local rb = X.rb
+    rb.places[X.rbPlace()] = rb.learned
+    if Cap.files then pcall(function() writefile(Config.AntiSnap.File, HttpService:JSONEncode({ places = rb.places })) end) end
+end
+-- your own choice of speed (Misc > Speed) drops what the pull-backs taught
+function X.rbForget(why)
+    local rb = X.rb
+    if rb.learned then
+        Log.add("info", string.format("anti snap-back: %s, so the learned %d is dropped: trips start at %d", why, rb.learned, State.speed))
+    end
+    rb.learned, rb.cap, rb.snaps, rb.steps = nil, nil, {}, 0
+    X.rbSave()
+end
 function X.onSnapBack(g)
-    local rb, now = X.rb, os.clock()
+    local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
     local keep = {}
     for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
     keep[#keep + 1] = now
     rb.snaps, rb.total = keep, rb.total + 1
+    if rb.trip then rb.trip.pulls = rb.trip.pulls + 1 end
     rb.pauseUntil = now + 0.35
-    if #keep >= 3 then
-        local base = rb.cap or math.min(g.speed, State.speed)
-        rb.cap, rb.snaps, rb.steps = math.max(150, math.floor(base * 0.85)), {}, rb.steps + 1
-        local ok, cf = pcall(g.get)
-        if ok and typeof(cf) == "CFrame" then rb.capDest = cf.Position end
-        local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d until this trip ends (step %d; 3 more pull-backs: 15 %% slower again, never under 150).", rb.cap, rb.steps)
-        Log.add("warn", "anti snap-back: " .. msg .. " Rule: the lower speed stays for the whole trip; the next trip starts at " .. State.speed .. " again.")
-        notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
-    end
+    if #keep < 3 then return end
+    rb.snaps = {}
+    local base = rb.cap or math.min(g.speed, State.speed, rb.learned or math.huge)
+    local new = math.max(cfg.Floor, math.floor(base * cfg.Step))
+    if new >= base then return end -- at the floor already: nothing slower to try
+    rb.cap, rb.learned, rb.steps = new, new, rb.steps + 1
+    X.rbSave()
+    local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d from now on (step %d; 3 more pull-backs: %d %% slower again, never under %d).",
+        new, rb.steps, math.floor((1 - cfg.Step) * 100 + 0.5), cfg.Floor)
+    Log.add("warn", "anti snap-back: " .. msg .. string.format(" Rule: the speed that held is kept for this session and this place: every trip starts at it, and each clean trip (no pull-back, %d+ studs) adds %d %%, up to your %d.",
+        cfg.CleanTrip, math.floor(cfg.Rise * 100 + 0.5), State.speed))
+    notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
 end
 function X.rbStatus()
-    local rb = X.rb
-    if rb.cap then return string.format("held at %d until this trip ends (step %d, %d pull-backs this session)", rb.cap, rb.steps, rb.total) end
-    return string.format("full speed (%d pull-backs this session)", rb.total)
+    local rb, cfg = X.rb, Config.AntiSnap
+    local s
+    if rb.cap then
+        s = string.format("flying at %d this trip (step %d), and the next trips start there", rb.cap, rb.steps)
+    elseif rb.learned and rb.learned < State.speed then
+        s = string.format("trips start at %d, the last speed that held (+%d %% per clean trip of %d+ studs, up to your %d)", rb.learned,
+            math.floor(cfg.Rise * 100 + 0.5), cfg.CleanTrip, State.speed)
+    else
+        s = "full speed"
+    end
+    return string.format("%s | %d pull-backs, %d clean trips this session", s, rb.total, rb.clean)
 end
 function X.rbEndTrip(why)
-    local rb = X.rb
-    if rb.cap then Log.add("info", string.format("anti snap-back: trip over (%s), back to %d", why, State.speed)) end
-    rb.cap, rb.capDest, rb.steps, rb.idleT = nil, nil, 0, nil
+    local rb, cfg = X.rb, Config.AntiSnap
+    local t = rb.trip
+    if t and t.pulls == 0 and rb.learned and t.flown >= cfg.CleanTrip and t.top >= rb.learned then
+        local was = rb.learned
+        local up = math.floor(was * (1 + cfg.Rise))
+        rb.clean = rb.clean + 1
+        rb.learned = up < State.speed and up or nil
+        X.rbSave()
+        Log.add("info", string.format("anti snap-back: a clean trip at %d (%.0f studs, no pull-back; %s): %s", was, t.flown, why,
+            rb.learned and string.format("trips start at %d now (+%d %% per clean trip, up to your %d)", rb.learned, math.floor(cfg.Rise * 100 + 0.5), State.speed)
+            or string.format("back to your full %d", State.speed)))
+    elseif rb.steps > 0 then
+        Log.add("info", string.format("anti snap-back: trip over (%s); the next trips start at %d, the last speed that held", why, rb.learned or State.speed))
+    end
+    rb.trip, rb.cap, rb.steps, rb.idleT = nil, nil, 0, nil
 end
 function X.travelSpeed(g, at, dest)
     local rb = X.rb
-    if rb.cap and rb.capDest then
-        if dest and (dest - rb.capDest).Magnitude > 3000 then
+    local t = rb.trip
+    if t and dest then
+        if (dest - t.dest).Magnitude > 3000 then
             X.rbEndTrip("a new trip elsewhere")
-        elseif at and (at - rb.capDest).Magnitude < 150 then
+        elseif at and (at - dest).Magnitude < 150 then
             X.rbEndTrip("arrived")
+        else
+            t.dest = dest
         end
     end
-    return math.min(g.speed, rb.cap or math.huge)
+    if not rb.trip and at and dest and (at - dest).Magnitude >= 150 then
+        rb.trip, rb.cap, rb.steps = { dest = dest, flown = 0, pulls = 0, top = 0 }, nil, 0
+    end
+    local v = math.min(g.speed, rb.cap or math.huge, rb.learned or math.huge)
+    if rb.trip and v > rb.trip.top then rb.trip.top = v end
+    rb.speedNow = v
+    return v
 end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
@@ -1698,7 +1774,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     local g = State.goal
     if not g then
         local rb = X.rb
-        if rb.cap then
+        if rb.trip then
             rb.idleT = rb.idleT or os.clock()
             if os.clock() - rb.idleT > 30 then X.rbEndTrip("no flight for 30 s") end
         end
@@ -1757,6 +1833,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     local arrived = stepToward(hrp, aim, X.travelSpeed(g, before, cf.Position), dt)
     if arrived and not final then arrived = false end
     local after = hrp.Position
+    if rb.trip then rb.trip.flown = rb.trip.flown + (after - before).Magnitude end
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
     if arrived and g.once then
@@ -17231,7 +17308,7 @@ end)()
             add("picked: none of %d quests fits here", QuestDB.count())
         end
         add("quest text: %s", QuestDB.text())
-        add("speed %s | snap-backs %d", tostring(State.speed), #X.rb.snaps)
+        add("speed %s | anti snap-back: %s", tostring(State.speed), X.rbStatus())
         local hum, g = getHum(), X.guard
         add("me: hp %s | height %.0f | dodging %s | fled %d times | deaths %d | points %s | team %s", hum and string.format("%.0f/%.0f", hum.Health, hum.MaxHealth) or "?", (X.standoff()), tostring(g.dodge), g.saved,
             OC.deaths or 0, tostring(Res.Points()), LocalPlayer.Team and LocalPlayer.Team.Name or "none")
@@ -17438,7 +17515,7 @@ miscTab.Dropdown("Speed", { "250", "275", "320", "325", "350", "375" }, tostring
     local n = tonumber(v)
     if not n then return end
     State.speed, State.ws = n, n
-    X.rb.max, X.rb.snaps, X.rb.cap = nil, {}, nil -- your choice counts, not what an earlier pull-back lowered it to
+    X.rbForget("you chose " .. n) -- your choice counts, not what an earlier pull-back lowered it to
     if State.goal then State.goal.speed = n end
     for _, key in ipairs({ "Farm/Travel speed (uncalibrated)", "Player/Walk speed value" }) do
         local e = X.regFind(key)
