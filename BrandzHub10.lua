@@ -3159,9 +3159,13 @@ function X.stuckTarget(t, now)
     if not th then return false end
     local G = Farm.ghost
     if G and now - G.t > 2.5 then
-        -- the target went back to its real place 2.5 s ago: did it take damage there, and did any pulled mob?
+        -- the target went back to its real place 2.5 s ago: did it take damage there while the pulled mobs named with it did not
+        -- (fewer than 1 in 4 times: one of them may really stand next to you)?
         Farm.ghost = nil
-        if (f.hurtBy[G.m] or -1e9) > G.t and (Farm.pullHurtT or -1e9) < G.from and not Farm.pullProof then
+        local named, hurtN = (Farm.pullNamedN or 0) - G.n, (Farm.pullHurtN or 0) - G.h
+        if hurtN * 2 >= named then
+            Farm.ghosts = 0
+        elseif named >= 10 and hurtN * 4 < named and (f.hurtBy[G.m] or -1e9) > G.t and not Farm.pullProof then
             Farm.ghosts = (Farm.ghosts or 0) + 1
             if Farm.ghosts >= 2 and not Farm.pullBad then X.unpull("two pulled mobs took damage only at their real places") end
         end
@@ -3182,7 +3186,7 @@ function X.stuckTarget(t, now)
     local pull = Farm.targetPulled
     if pull and not Farm.pullBad and (others or secs > 4) then
         Farm.targetPulled = nil
-        if not others then Farm.ghost = { m = t, t = now, from = Farm.stuckT } end
+        if not others then Farm.ghost = { m = t, t = now, n = Farm.pullNamedN or 0, h = Farm.pullHurtN or 0 } end
         X.putBack(t, pull, now)
         Farm.stuckT, Farm.stuckFor, Farm.stuckAll = now, 0, f.hurtAll or 0
         return false
@@ -9392,9 +9396,10 @@ function X.watchDamage(now)
                 end
                 local pull = Farm.pulled[m] or (m == Farm.target and Farm.targetPulled) or nil
                 if pull then
-                    Farm.pullHurtT, Farm.ghosts = now, 0 -- 9.2n: a pulled mob lost HP
                     -- its real place is out of the hit range: the server has it where Bring put it
-                    if hrp and (pull.origin - hrp.Position).Magnitude > (X.mh.cut or 60) + 15 then Farm.pullProof = true end
+                    local far = hrp and (pull.origin - hrp.Position).Magnitude or 0
+                    if Farm.pulled[m] then Farm.pullHurtN = (Farm.pullHurtN or 0) + 1 end -- 9.2n: X.stuckTarget
+                    if far > (X.mh.cut or 60) + 15 then Farm.pullProof = true end
                 end
             end
             dead = hum.Health <= 0
@@ -9781,6 +9786,7 @@ function X.sendHit(target, reach)
     for i = 1, mobs do
         local m = list[i].model
         X.named[m] = (X.named[m] or 0) + 1
+        if Farm.pulled[m] then Farm.pullNamedN = (Farm.pullNamedN or 0) + 1 end
         if f.seenHP[m] == nil then
             local r = X.foe(m)
             f.seenHP[m] = r and r.hum.Health or nil
@@ -10279,7 +10285,7 @@ end
 -- frame after every 20 s of good hits (2 to 23 s lost each time) and forgot which pace had been too fast. Now:
 --   * it starts with the pace and the stand known to count: fast attack's (this session's or the saved one), else the
 --     storm's own from last time, else 8 a second from your Height; with one call a frame only where that was seen to count;
---   * nothing lands from there: half the pace first (1.2 s), then closer (X.stormStand);
+--   * nothing lands from there: closer, down to 8 studs over the target (1.2 s each), then half the pace, then closer again;
 --   * faster only as a measured try of about a second: 3 times the pace, or 1.25 times once that failed. Kept when the
 --     damage per enemy rises by 60 % of the extra calls, else back at once, and the next try waits twice as long (30 s up
 --     to 16 min);
@@ -10329,7 +10335,7 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
     end
     P.seenT = now
     local T, per = P.try, lost / math.max(S.mobs, 1)
-    local still = now - P.hurtT
+    local still = now - (quiet and P.hurtT or math.max(P.hurtT, S.standT or -1e9))
     if measuring or blind then
         -- the damage changes with the weapon under test, or cannot be told from the swing's: the pace stays
         if T then P.rate, P.try, P.changeT = T.from, nil, now end
@@ -10342,7 +10348,7 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
             S.tryGap = T.step > 1.5 and (S.tryGap or 30) or math.min((S.tryGap or 30) * 2, 960)
             S.tryStep, S.tryAt = 1.25, now + (T.step > 1.5 and 10 or S.tryGap)
             P.rate, P.try, P.changeT, P.cutT, P.refT, P.refD = T.from, nil, now, now, 0, 0
-            P.hurtT = now + 0.8 -- the server may ignore hits for a moment after too many: not this pace's fault
+            P.hurtT = now + 0.6 + lag -- the server may ignore hits for a moment after too many: not this pace's fault
         elseif got then
             P.try, P.good, P.refT, P.refD, S.tryGap, S.tryAt, S.tryStep = nil, 0, T.secs, T.dmg, 30, now, T.step < 1.5 and 1.6 or 3
             if P.rate >= 59 then
@@ -10352,10 +10358,11 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
                 return true
             end
         end
-    elseif still > (quiet or 1.2) then
+    elseif still > (quiet or 1.2) + lag - 0.2 then -- 0.2: the shortest lag, a longer one is waited for
         if not quiet then
-            -- nothing has landed from this place yet: is it the pace? Half of it once, then X.stormStand moves closer
-            if not P.halved then
+            -- nothing has landed from this place yet: X.stormStand moves closer. Still nothing from 8 studs over the target
+            -- (where the user's hits counted, 9.2k): is it the pace? Half of it once, then closer again
+            if not P.halved and X.fast.stand >= 3 then
                 P.halved, P.rate = true, math.max(2, P.rate / 2)
                 P.changeT, P.hurtT, S.hurtT = now, now, now
                 S.tryStep, S.tryAt = 2, now
@@ -10383,7 +10390,8 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
             X.stormSave()
         end
         local step = S.tryStep or 3
-        if P.landed and now >= S.tryAt and P.refT >= (step > 1.5 and 1 or 2.5) and P.refD > 0 then
+        -- not while a higher stand is being tried (X.stormStand): one question to the server at a time
+        if P.landed and not S.upFrom and now >= S.tryAt and P.refT >= (step > 1.5 and 1 or 2.5) and P.refD > 0 then
             local to = P.rate * step
             if to >= 50 then to = 60 end
             P.try = { from = P.rate, t = now, step = to / P.rate, secs = 0, dmg = 0, ref = P.refD / P.refT, need = step > 1.5 and 0.8 or 2.5 }
@@ -10423,14 +10431,14 @@ function X.stormStand(now, dt, lost, landedHere)
     local G, P, god = X.god, S.pace, State.hitSpeed == "God mode"
     if god then
         if now - (G.changeT or -1e9) < 3 then return end
-    elseif P and ((landedHere and now - P.changeT < 3) or (not landedHere and not P.halved and f.stand < #X.stands)) then
-        if lost <= 0 then return end -- 9.2n: from a new place the pace is halved first (X.stormPace)
+    elseif P and lost <= 0 and ((landedHere and now - P.changeT < 3) or (not landedHere and not P.halved and f.stand >= 3 and f.stand < #X.stands)) then
+        return -- 9.2n: from here the pace is halved first (X.stormPace)
     end
     if still > (S.standFor > 10 and 5 or landedHere and 2 or 1.2) and moved > 1.2 and f.stand < #X.stands then
         if S.standFor > 10 then S.upGap, S.upAt = 60, now + 10 end -- it was a good place: back there soon
         f.stand, S.standT, S.hurtT = f.stand + 1, now, now
         Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff())))
-    elseif lost > 0 and f.stand > 1 and now >= (S.upAt or (S.standT or S.onT or now) + 60) and S.goodStand == f.stand then
+    elseif lost > 0 and f.stand > 1 and now >= (S.upAt or (S.standT or S.onT or now) + 60) and S.goodStand == f.stand and not (P and (P.try or now - P.changeT < 3)) then
         S.upFrom, f.stand, S.standT = f.stand, f.stand - 1, now -- higher is safer: try it again
     end
 end
@@ -10599,7 +10607,10 @@ function X.stormFrame()
     local head = recs[1].part
     X.fast.nHit, X.fast.sendT = mobs, now
     X.fast.callN, X.fast.callNames = (X.fast.callN or 0) + calls, (X.fast.callNames or 0) + calls * mobs
-    for _, r in ipairs(recs) do X.named[r.model] = (X.named[r.model] or 0) + calls end
+    for _, r in ipairs(recs) do
+        X.named[r.model] = (X.named[r.model] or 0) + calls
+        if Farm.pulled[r.model] then Farm.pullNamedN = (Farm.pullNamedN or 0) + 1 end
+    end
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
         local hitId = string.sub(tostring(LocalPlayer.UserId), 2, 4) .. string.sub(tostring(coroutine.running()), 11, 15)
