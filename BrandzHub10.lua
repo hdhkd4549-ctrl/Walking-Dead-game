@@ -4501,7 +4501,9 @@ function Macro.play(name)
 end
 
 local function updateHookEnabled()
+    -- 9.2l: sailing too: the game's own boat input is kept (X.boatInputCapture) and held back while the hub sends yours
     HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas or State.learnSeat
+        or State.seaAuto
 end
 
 HookState.sink = function(remote, method, args)
@@ -5666,6 +5668,11 @@ function X.sailWatch(seat, to, what)
     local left = (flat(to) - flat(pos)).Magnitude
     S.win = { seat = seat, to = to, t = now, pos = pos, moved = S.moved }
     S.lastWin = { real = real, asked = asked, span = span, left = left }
+    local BW = X.bdrive
+    if BW and not BW.active and asked > 50 then
+        -- 9.2l: the helper part moved this boat: Auto keeps it (an isnetworkowner that says false is not always right)
+        BW.helperWorks = real >= math.max(20, asked * 0.2) or nil
+    end
     Log.add("sea", string.format("sailing to %s: the boat moved %.0f studs in %.0f s (the hub moved it %.0f), %.0f studs to go",
         tostring(what), real, span, asked, left))
     if real < math.max(20, asked * 0.2) then
@@ -5720,6 +5727,10 @@ function X.bdriveWanted(seat)
     local w = State.sailWith
     if w == "The game's controls" then return true end
     if w == "Move the boat (helper part)" then return false end
+    local B = X.bdrive
+    -- no way of the game's controls moved it a moment ago, or the helper part moved it fine: the helper part sails
+    if B.failT and os.clock() - B.failT < Config.SeaEvent.DriveRetry then return false end
+    if B.helperWorks then return false end
     return X.boatServerOwned(seat) == true or (X.sail.stuck or 0) > 0
 end
 local function bdKey(code, down)
@@ -6521,6 +6532,8 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     end
 end))
 local function refreshSeaLoop()
+    if State.seaAuto and Cap.hook then installRemoteHook() end
+    updateHookEnabled()
     if State.seaBeast or State.seaAuto then
         Sea.phase = "starting"
         startLoop("sea", 0.1, seaTick)

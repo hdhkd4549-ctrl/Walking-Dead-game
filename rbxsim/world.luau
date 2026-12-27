@@ -176,6 +176,14 @@ SIM.ownerOf = function(part)
     local st = m and D(m).mob
     if not st then
         if SIM.char and part:IsDescendantOf(SIM.char) then return "client" end
+        -- a boat you sit in is yours to simulate, unless a check says the server owns boats (the user's 9.2k log)
+        local boats = WS:FindFirstChild("Boats")
+        local seat = SIM.seatOf and SIM.seatOf()
+        if boats and seat and not SIM.rules.boatServerOwned and part:IsDescendantOf(boats) then
+            local bm = seat
+            while bm and D(bm).Parent and D(bm).Parent ~= boats do bm = D(bm).Parent end
+            if bm and D(bm).Parent == boats and part:IsDescendantOf(bm) then return "client" end
+        end
         return "server"
     end
     local ownable = st.ownable

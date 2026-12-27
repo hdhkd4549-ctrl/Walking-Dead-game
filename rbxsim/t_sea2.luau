@@ -334,7 +334,10 @@ table.insert(SIM.extraTests, { name = "sea 9.2k seated boat that does not move",
     SIM.sit(seat)
     SIM.run(0.2)
     local pin = b:GetPivot()
-    -- invented rule: the server owns the boat (the sim's isnetworkowner says false for it) and puts it back every frame
+    -- invented rule: the server owns the boat (the sim's isnetworkowner says false for it) and puts it back every frame;
+    -- this check is about the helper part, so Sail with is set to it (t_sea3 has the game's controls)
+    SIM.rules.boatServerOwned = true
+    set("Sea/Sail with", "Move the boat (helper part)")
     local function holdBack()
         if not b.Parent then return end
         b:PivotTo(pin)
@@ -366,6 +369,9 @@ table.insert(SIM.extraTests, { name = "sea 9.2k seated boat that does not move",
     check("held-back boat: the sail window is kept for Sea diagnose", W ~= nil and W.real < 20 and W.asked > 500,
         W and string.format("real %.0f, asked %.0f", W.real, W.asked) or "none")
     -- put the world back
+    SIM.rules.boatServerOwned = nil
+    set("Sea/Sail with", "Auto")
+    X.bdrive.helperWorks = nil
     SIM.stand()
     clearBoats()
     game.PlaceId = place0
