@@ -41,6 +41,17 @@
     chimney rooms. Travel: the speed that held is kept for the next trips; the sea level comes from the plane under
     you, never one in a chimney room. One Click: codes count only when accepted, waits while a Christmas job holds
     its farm, and its stop turns no farm back on. Again rbxsim only: none of it ran in Roblox.
+    9.2j from the user's 9.2i Test tab report (the event's real objects and calls): chimney delivery uses the event's own
+    chimneys (Map.<village>.ChristmasEvent.ChristmasChimney, Mouth attribute Open), asks Santa (ChristmasSanta "Status",
+    OnTalkToNPC, his dialogue's yes/deliver button), tries the gift sacks, sends ChimneyJump with the Mouth and the server
+    time, gives the gift at the room's GiftAnchor and leaves by ExitZone or the cannon; elves are no enemies; Christmas >
+    "Farm candy" farms every kind of enemy on the Christmas island. Boats: the game's seat call (RE/ServerSeat Sit/Stand,
+    recorded at the chimney cannon) when the seat's touch does nothing. Bring mobs and Bring every kind are on by default
+    (multi-hit needs the mobs near you); the state line says how many enemies were named and how many lost HP; Test tab:
+    every mob kind of the sea with spawn points and quest levels. Teleport: no island point deep under the map (the test
+    trip went for "Observatory", 6000 studs under the village), the team's player spawn parts are landing points, and a
+    jump by the game (chimney room, cannon) is no pull-back. The server's rules behind those calls are not known: rbxsim
+    invents them, and again none of it ran in Roblox.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -74,7 +85,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2i"
+local VERSION = "9.2j"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
@@ -389,6 +400,10 @@ local Config = {
         -- (vihieufarm boards with VehicleSeat.CFrame * (0, 1, 0) and waits for Humanoid.Sit; how the game seats you on
         -- that Part is unverified)
         SitReach = 10, SitWait = 1.5, BoardOffset = Vector3.new(0, 1, 0),
+        -- 9.2j: the game's own seat call, recorded by Learn Christmas calls in the user's game (9.2i report, Delta, Sea 3,
+        -- Dec 27 2026): Modules.Net["RE/ServerSeat"]:FireServer("Sit", <ChimneyRoom.CannonSeat>), later ("Stand", nil).
+        -- Sending it for a boat's "VehicleSeat" Part (a plain Part too, no Seat object) is my inference, unverified.
+        SeatRemote = { "Modules", "Net", "RE/ServerSeat" }, SeatSit = "Sit", SeatStand = "Stand",
         Zones = { -- Sea 3 only
             ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
             ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
@@ -506,7 +521,9 @@ local Config = {
     -- Teleport and reset, as vihieufarm's BTP() does it (read Dec 2026; vihieufarm defines it but never calls it): set
     -- Humanoid.Health = 0 and put the root on the target every 0.5 s until the new character stands within 2000 studs.
     -- The user reports that you then respawn on the island you died over (islands only). Not measured here.
-    TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12,
+    -- 9.2j UnderSea (my choice): an island point deeper than this under the sea is no island. The user's 9.2i report: the
+    -- test trip picked "Observatory", a marker about 6000 studs under the Christmas village (next to the chimney rooms)
+    TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12, UnderSea = 500,
         -- 9.2f: the user saw it put them in the water. It now dies only over land: the island point (workspace._WorldOrigin
         -- .Locations children, SpawnLocations) nearest to the goal, checked by a ray down that must hit ground, not water.
         -- One death per trip. Saves at least MinSaving studs or it flies. RespawnWait: the most it waits for the new
@@ -560,7 +577,9 @@ local Config = {
     -- a clean trip (no pull-back, at least CleanTrip studs flown at that speed) raises it by Rise, never above your
     -- travel speed. Step and Floor are 9.2h's numbers; Rise (the coordinator's example, +5 %) and CleanTrip are this
     -- hub's choice; all uncalibrated and unverified.
-    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json" },
+    -- 9.2j BackMatch (my choice): a jump counts as a pull-back only when it puts you within this many studs of a place you
+    -- were at in the last 4 s; any other jump is the game moving you (chimney room, cannon, portal) and changes no speed
+    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json", BackMatch = 30 },
     -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
     -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
     -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
@@ -658,6 +677,26 @@ local Config = {
         LearnFile = "BFHub_christmas_calls.txt",
         -- names that make a value a Candy candidate in the Christmas report (my choice; the user's log: "Candy: not found")
         CandyWords = { "candy", "cane", "christmas", "xmas", "gift", "present", "festive" },
+        -- 9.2j Farm candy: enemies within this many studs of the North Pole count as on the Christmas island (my choice)
+        FarmRadius = 1200,
+        -- 9.2j: the event's real objects and calls, read from the user's 9.2i report (Delta, Sea 3, place version 102,
+        -- Dec 27 2026; see C.v2 in the Christmas tab). Names are the game's. RoomWait, PromptWait, ExitWait, MouthAbove,
+        -- RetryFailed and the dialogue words are my choices.
+        V2 = {
+            EventFolder = "ChristmasEvent", ChimneyName = "ChristmasChimney", MouthName = "Mouth", OpenAttr = "Open", HouseAttr = "House",
+            Remote = { "Remotes", "ChristmasEvent" }, JumpArg = "ChimneyJump",
+            SantaRemote = { "Remotes", "ChristmasSanta" }, SantaStatus = "Status", TalkRemote = { "Remotes", "OnTalkToNPC" },
+            GiftAttrs = { "GiftCount", "NewGiftCount" }, AvailAttr = "ChristmasDeliveriesAvailable",
+            AnchorName = "GiftAnchor", GivePrompt = "GiveGift", ExitName = "ExitZone", CannonName = "CannonSeat",
+            SackFolders = { "ChristmasHandoff", "ChristmasGiftSacks" },
+            RoomWait = 6, PromptWait = 4, ExitWait = 6, MouthAbove = 3, RetryFailed = 300,
+            -- whole words of a dialogue button; a button with a No word is never clicked
+            DialogYes = { "deliver", "deliveries", "delivering", "help", "start", "accept", "sure", "yes", "ready", "ok", "okay" },
+            DialogNo = { "no", "nope", "bye", "goodbye", "later", "cancel", "leave", "close", "exit", "buy", "shop", "exchange", "trade", "spend", "reroll", "candy", "robux" },
+        },
+        -- 9.2j: Workspace.ChimneyElves.Elf took no damage from 110 hit calls in 10 s (the user's 9.2i report) and the room's
+        -- Give Gift prompt reads "Elves on Break": those elves are no enemies. The hub never fights a model in these folders.
+        NotEnemyFolders = { "ChimneyElves", "ChristmasChimneyRooms" },
     },
 
     -- Raid data. Recalled from public scripts, unverified on a live build.
@@ -763,7 +802,7 @@ local State = {
     mob = nil, weapon = nil,
     farmMob = false, levelFarm = false,
     height = 25, speed = 350,
-    autoEquip = true, autoHaki = false, bring = false,
+    autoEquip = true, autoHaki = false, bring = true,
     -- movement / player
     goal = nil, noclip = false, smooth = true,
     wsOn = true, ws = 350, jpOn = false, jp = 80,
@@ -817,7 +856,7 @@ local State = {
     logLines = 60, logSearch = "", logPause = false,
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
-    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, godRate = 20, ocBoost = true, tpReset = false, tpResetMethod = "Auto", bringAll = false,
+    storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, godRate = 20, ocBoost = true, tpReset = false, tpResetMethod = "Auto", bringAll = true,
     boatFly = false, boatFlySpeed = 150, seaBuyBoat = true, seaBoatName = "PirateSloop", seaZone = "Lv 1",
     boatFlyAuto = false, driveMethod = "Sail", sailSpeed = 300, seaSkills = true, seaMobs = true, seaBoats = true, seaBeasts = true, seaBeastHover = 200, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
@@ -1011,6 +1050,18 @@ function X.seatedOn(hum)
     return nil
 end
 -- someone else sits on this seat: Occupant on a real seat; on a seat part, another character joined to it or sitting on it
+-- 9.2j: the game's seat call (Config.SeaEvent.SeatRemote); nil when this build has none
+function X.seatRemote()
+    local f = ReplicatedStorage
+    for _, n in ipairs(Config.SeaEvent.SeatRemote) do f = f and f:FindFirstChild(n) end
+    return (f and f:IsA("RemoteEvent")) and f or nil
+end
+function X.serverSeat(action, part)
+    local r = X.seatRemote()
+    if not (r and X.fireOwn) then return false end
+    X.seatCalls = (X.seatCalls or 0) + 1
+    return X.fireOwn(r, "FireServer", table.pack(action, part))
+end
 function X.seatTaken(seat, hum)
     if not seat then return false end
     if X.isSeat(seat) then
@@ -1542,9 +1593,30 @@ function X.tpr.islandPoints()
         list[#list + 1] = { name = sp.Name, pos = sp.Position, src = "SpawnLocation" }
         nSpawn = nSpawn + 1
     end
+    -- 9.2j: the game's own player spawn parts for your team (_WorldOrigin.PlayerSpawns.<team>): each one stands on an
+    -- island where players appear, so a landing there is on land (the user: "mark every island")
+    local nPs = 0
+    for _, o in ipairs((X.tpr.spawnObjects())) do
+        if o.src ~= "SpawnLocation" and isFiniteVec(o.pos) then
+            list[#list + 1] = { name = o.name .. " (player spawn)", pos = o.pos, src = o.src }
+            nPs = nPs + 1
+        end
+    end
+    -- 9.2j: no point deep under the sea and none in a chimney room (Config.TpReset.UnderSea)
+    local W = X.mv.waterLevel()
+    local kept, deep = {}, {}
+    for _, p in ipairs(list) do
+        if p.pos.Y < W - (cfg.UnderSea or 500) or (X.inChimneyRoom and X.inChimneyRoom(p.pos)) then
+            deep[#deep + 1] = p.name
+        else
+            kept[#kept + 1] = p
+        end
+    end
+    list = kept
     C.t, C.list = os.clock(), list
-    C.probe = string.format("workspace.Map models %d, _WorldOrigin.Locations %d%s, SpawnLocations %d", nMap, nLoc,
-        nSkip > 0 and (" (" .. nSkip .. " named Sea skipped)") or "", nSpawn)
+    C.probe = string.format("workspace.Map models %d, _WorldOrigin.Locations %d%s, SpawnLocations %d, player spawn parts %d%s", nMap, nLoc,
+        nSkip > 0 and (" (" .. nSkip .. " named Sea skipped)") or "", nSpawn, nPs,
+        #deep > 0 and string.format("; %d under the map skipped: %s", #deep, table.concat(deep, ", ", 1, math.min(#deep, 6))) or "")
     return list
 end
 -- where to die for a trip to dest: { pos = ground point, name = island } or nil, why
@@ -1599,7 +1671,8 @@ function X.tpr.pickMethod(skip)
     end
     return nil
 end
--- spawn objects: _WorldOrigin[PlayerSpawns][your team] parts (recalled, unverified), then every SpawnLocation
+-- spawn objects: _WorldOrigin[PlayerSpawns][your team] parts (seen in the user's 9.2i report: "_WorldOrigin.PlayerSpawns
+-- found with a Marines folder, 49 parts, 0 SpawnLocations"), then every SpawnLocation
 X.tpr.spawnCache = { t = -1e9, list = {}, probe = "" }
 function X.tpr.spawnObjects()
     local C, cfg = X.tpr.spawnCache, Config.TpReset
@@ -1981,8 +2054,41 @@ function X.rbForget(why)
     rb.learned, rb.cap, rb.snaps, rb.steps = nil, nil, {}, 0
     X.rbSave()
 end
-function X.onSnapBack(g)
+-- 9.2j: a pull-back puts you where you were a moment ago; any other jump (the game moving you into a chimney room, out
+-- of a cannon, through a portal) is no pull-back and must not slow the next trips. The user's 9.2i Christmas session:
+-- "9 pull-backs, 0 clean trips", the learned speed down to 252, while the game itself had moved them into chimney rooms.
+function X.rbTrail(pos)
+    local rb, now = X.rb, os.clock()
+    rb.trail = rb.trail or {}
+    local tr = rb.trail
+    if #tr == 0 or now - tr[#tr].t >= 0.05 then tr[#tr + 1] = { t = now, pos = pos } end
+    while #tr > 0 and now - tr[1].t > 4 do table.remove(tr, 1) end
+end
+function X.rbWasHere(pos)
+    local tr, now = X.rb.trail or {}, os.clock()
+    for i = #tr, 1, -1 do
+        local e = tr[i]
+        if now - e.t >= 0.1 and (e.pos - pos).Magnitude <= Config.AntiSnap.BackMatch then return true end
+    end
+    return false
+end
+function X.rbMovedByGame(dist, pos)
+    local rb, now = X.rb, os.clock()
+    rb.gameMoves = (rb.gameMoves or 0) + 1
+    rb.trail = {}
+    if now - (rb.gameMoveLog or -1e9) > 10 then
+        rb.gameMoveLog = now
+        Log.add("info", string.format("anti snap-back: the game moved you %.0f studs to %s, not back to where you were: no pull-back, the speed stays", dist, X.v3s(pos)))
+    end
+end
+function X.onSnapBack(g, dist)
     local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
+    if now - (rb.snapLog or -1e9) > 3 then
+        rb.snapLog = now
+        local hrp = getHRP()
+        Log.add("info", string.format("anti snap-back: pulled back %.0f studs while flying at %d studs/s, now at %s (pull-back %d this session)",
+            dist or 0, math.floor(rb.speedNow or g.speed or 0), X.v3s(hrp and hrp.Position), rb.total + 1))
+    end
     local keep = {}
     for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
     keep[#keep + 1] = now
@@ -2013,7 +2119,7 @@ function X.rbStatus()
     else
         s = "full speed"
     end
-    return string.format("%s | %d pull-backs, %d clean trips this session", s, rb.total, rb.clean)
+    return string.format("%s | %d pull-backs, %d clean trips this session, %d moves by the game (not counted)", s, rb.total, rb.clean, rb.gameMoves or 0)
 end
 function X.rbEndTrip(why)
     local rb, cfg = X.rb, Config.AntiSnap
@@ -2121,8 +2227,12 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     if rb.last and rb.dir then
         local moved = hrp.Position - rb.last
         if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then
-            X.onSnapBack(g)
-            rb.holdPos = hrp.Position
+            if X.rbWasHere(hrp.Position) then
+                X.onSnapBack(g, moved.Magnitude)
+                rb.holdPos = hrp.Position
+            else
+                X.rbMovedByGame(moved.Magnitude, hrp.Position)
+            end
         end
     end
     if X.portal.check(g, hrp, cf.Position) then return end
@@ -2144,6 +2254,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     if arrived and not final then arrived = false end
     local after = hrp.Position
     if rb.trip then rb.trip.flown = rb.trip.flown + (after - before).Magnitude end
+    X.rbTrail(before)
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
     if arrived and g.once then
@@ -2244,6 +2355,12 @@ local function listToolTips()
     return table.concat(parts, ", ")
 end
 
+-- 9.2j: Christmas > Farm candy: only for "Auto farm nearest (any mob)", never for a quest, boss or raid farm
+function X.farmAreaNow(name, strongest)
+    local a = State.farmArea
+    if a and State.farmAny and name == nil and not strongest and not State.raidMode and not State.levelFarm then return a end
+    return nil
+end
 local function findNearestEnemy(name, strongest)
     local folder, hrp = Res.Enemies(), getHRP()
     if not folder or not hrp then return nil end
@@ -2254,7 +2371,9 @@ local function findNearestEnemy(name, strongest)
         local banned = Farm.blacklist[m]
         if (name == nil or m.Name == name or X.baseName(m.Name) == name) and enemyOk(m) and not (banned and banned > now) and not State.ignoreMobs[string.lower(m.Name)] and (State.maxMobHP <= 0 or m:FindFirstChildOfClass("Humanoid").MaxHealth <= State.maxMobHP) then
             local d = (m.HumanoidRootPart.Position - hrp.Position).Magnitude
-            if (State.maxTargetDist <= 0 or d <= State.maxTargetDist) and (not raidPts or X.nearAny(m.HumanoidRootPart.Position, raidPts, 700)) then
+            local area = X.farmAreaNow(name, strongest) -- 9.2j: Christmas > Farm candy keeps the farm on the event island
+            if (State.maxTargetDist <= 0 or d <= State.maxTargetDist) and (not raidPts or X.nearAny(m.HumanoidRootPart.Position, raidPts, 700))
+                and not (area and (m.HumanoidRootPart.Position - area.center).Magnitude > area.radius) then
                 local h = m:FindFirstChildOfClass("Humanoid")
                 local hp, maxhp = h.Health, h.MaxHealth
                 local score
@@ -3213,6 +3332,15 @@ local function farmTick()
                 end
                 return
             end
+        end
+        if X.farmAreaNow(mobName, strongest) then
+            -- 9.2j: nothing alive on the event island: wait over its middle for the next spawn (no patrol elsewhere)
+            Farm.status = "Waiting for enemies on " .. tostring(State.farmArea.name)
+            if not State.goal or State.goal.key ~= "farmarea" then
+                local c = State.farmArea.center
+                setGoal("farmarea", function() return Farm.dry(CFrame.new(c + Vector3.new(0, State.height + 20, 0))) end, State.speed, false)
+            end
+            return
         end
         Farm.patrol(mobName)
         return
@@ -4619,6 +4747,7 @@ function X.sitOnBoat(boat)
     if cur then
         -- in another boat's seat: moving now would carry that boat along, so stand up first
         S.state = "standing up from " .. (curBoat and curBoat.Name or cur.Name)
+        X.serverSeat(Config.SeaEvent.SeatStand, nil) -- 9.2j: the game's own way up (seen with the chimney room's cannon)
         hum.Sit = false
         hum.Jump = true
         return false
@@ -4647,6 +4776,9 @@ function X.sitOnBoat(boat)
         hrp.CFrame = onSeat()
         hrp.AssemblyLinearVelocity = Vector3.zero
     end)
+    -- 9.2j: ask the server to seat you, the way the game itself does it (Config.SeaEvent.SeatRemote). The user's 9.2i
+    -- report: standing on the seat Part and touching it left "Humanoid.Sit false, SeatPart none"
+    if X.serverSeat(cfg.SeatSit, seat) then S.state = "on the seat, asked the server to seat you (RE/ServerSeat Sit)" end
     -- the seat part's touch, for executors that can send one (a script-made seat may sit you on Touched)
     if Cap.touch and type(firetouchinterest) == "function" then
         pcall(firetouchinterest, hrp, seat, 0)
@@ -7721,18 +7853,63 @@ function X.watchDamage(now)
         f.dpsAcc, f.dpsT = 0, now
     end
     X.bwFeed(now, lost)
+    -- 9.2j: once a minute while hits name several enemies: how many lost HP, by distance (the server's hit range shows here)
+    if now - (f.mhLog or -1e9) > 60 then
+        local n, _, named = X.hitSummary(now)
+        if named >= 2 then
+            f.mhLog = now
+            local dists = {}
+            for b = 0, 9 do
+                if f.sent[b] then dists[#dists + 1] = string.format("%d+: %d sent, %.0f dmg", b * 10, f.sent[b], f.byDist[b] or 0) end
+            end
+            Log.add("info", string.format("multi-hit: the last hit calls named %d enemies, %d of them lost HP | by distance from you: %s | %s", named, n,
+                #dists > 0 and table.concat(dists, " | ") or "-", X.bringStatus()))
+        end
+    end
     return lost
 end
 -- 9.2i: enemies that lost HP within the last 1.5 s, and the damage per second over all of them
 function X.hitSummary(now)
-    local f, n = X.fast, 0
+    local f, n, named = X.fast, 0, 0
     for _, t in pairs(f.hurtBy) do if now - t <= 1.5 then n = n + 1 end end -- weak keys: dead mobs drop out by themselves
-    return n, (now - f.hurtT < 3) and (f.dps or 0) or 0
+    -- 9.2j: and how many the hit calls named in that time, so "multi-hit does not work" shows as "2 of 7"
+    for m, t in pairs(f.sentT) do if now - t <= 1.5 and m.Parent then named = named + 1 end end
+    return n, (now - f.hurtT < 3) and (f.dps or 0) or 0, named
+end
+-- 9.2j: what Bring mobs can do here: how many enemies near you this client controls (only those really move)
+function X.bringStatus()
+    local folder, hrp = Res.Enemies(), getHRP()
+    local near, owned = 0, 0
+    local canTell = type(isnetworkowner) == "function"
+    if folder and hrp then
+        for _, m in ipairs(folder:GetChildren()) do
+            local r = m:FindFirstChild("HumanoidRootPart")
+            if r and (r.Position - hrp.Position).Magnitude <= 300 then
+                near = near + 1
+                if canTell then
+                    local ok, o = pcall(isnetworkowner, r)
+                    if ok and o then owned = owned + 1 end
+                end
+            end
+        end
+    end
+    return string.format("bring %s%s, %d pulled at the last farm step | you control %s of %d enemies within 300 studs (isnetworkowner)%s",
+        State.bring and "on" or "off", State.bringAll and " (every kind)" or " (quest mob only)", Farm.pullN or 0,
+        canTell and tostring(owned) or "?", near, Farm.pullBad and " | pulling is off this session: it moved nothing for the server" or "")
 end
 -- 9.2i: why an enemy took no damage at all, logged once per kind (folder + name). "Kind": the user's 9.2h log showed
 -- Workspace.ChimneyElves.Elf coming out of a chimney and taking no damage for 10 s. Whether the server counts hits only
 -- on workspace.Enemies, or that Elf is no enemy, cannot be told from here: the line says what the hub saw.
 X.deadKinds = {}
+-- 9.2j: Config.ChristmasEvent.NotEnemyFolders
+function X.notEnemy(m)
+    local p, n = m and m.Parent, 0
+    while p and p ~= Workspace and n < 8 do
+        if table.find(Config.ChristmasEvent.NotEnemyFolders, p.Name) then return true end
+        p, n = p.Parent, n + 1
+    end
+    return false
+end
 function X.enemyKind(m)
     return (m.Parent and m.Parent:GetFullName() or "?") .. "." .. X.baseName(m.Name)
 end
@@ -9244,6 +9421,48 @@ function X.raidStatus()
 end
 
 X.selfTest = X.selfTest or {}
+-- 9.2j: every kind of mob in this sea, from the game's own spawn list (the user: "research all mobs, mark the names").
+-- Read-only: nothing moves, nothing is hit.
+X.selfTest["mobs"] = function(report, opts)
+    local hrp = getHRP()
+    local here = hrp and hrp.Position
+    local kinds = {}
+    local function add(name, pos, alive)
+        local k = X.baseName(name)
+        local e = kinds[k]
+        if not e then
+            e = { name = k, spawns = 0, alive = 0, near = math.huge }
+            kinds[k] = e
+        end
+        if alive then e.alive = e.alive + 1 else e.spawns = e.spawns + 1 end
+        if here and pos and isFiniteVec(pos) then e.near = math.min(e.near, (pos - here).Magnitude) end
+    end
+    local sp = Res.EnemySpawns()
+    for _, c in ipairs(sp and sp:GetChildren() or {}) do
+        local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or (c:IsA("Model") and c:GetPivot()) or nil end)
+        add(c.Name, ok and cf and cf.Position or nil, false)
+    end
+    local en = Res.Enemies()
+    for _, m in ipairs(en and en:GetChildren() or {}) do
+        local r = m:FindFirstChild("HumanoidRootPart")
+        add(m.Name, r and r.Position, true)
+    end
+    local lv = {}
+    for _, q in ipairs(QuestDB.entries) do
+        if q.mob and not lv[q.mob] then lv[q.mob] = string.format("quest Lv %.0f-%.0f", q.minLevel or 0, q.maxLevel or 0) end
+    end
+    local list = {}
+    for _, e in pairs(kinds) do list[#list + 1] = e end
+    table.sort(list, function(a, b) return a.near < b.near end)
+    report(#list > 0 and "pass" or "warn", string.format("mob kinds in this sea: %d (from _WorldOrigin.EnemySpawns: %d spawn points, and workspace.Enemies: %d alive)",
+        #list, sp and #sp:GetChildren() or 0, en and #en:GetChildren() or 0))
+    for i, e in ipairs(list) do
+        if i > 70 then report("info", string.format("... and %d more kinds", #list - 70)) break end
+        report("info", string.format("%s | %d spawn point(s), %d alive | nearest %s%s", e.name, e.spawns, e.alive,
+            e.near < math.huge and string.format("%.0f studs", e.near) or "?", lv[e.name] and (" | " .. lv[e.name]) or ""))
+    end
+    report("info", "multi-hit: " .. X.bringStatus())
+end
 X.selfTest["raid"] = function(report, opts)
     local timer, path = X.raidTimer()
     if timer == nil then
@@ -13195,7 +13414,10 @@ farmTab.Toggle("Auto Haki", false, function(v)
     State.autoHaki = v
     Farm.hakiTries = 0
 end, "Uses recalled command, unverified")
-farmTab.Toggle("Bring mobs", false, function(v)
+-- 9.2j: on by default, as in vihieufarm (the user: "the multi hitting still doesn't work"). The server only takes a
+-- hit on an enemy near you; without a pull only the one or two mobs under you are near. The pull moves only mobs this
+-- client controls (isnetworkowner, where the executor has it), so where the game keeps them it changes nothing.
+farmTab.Toggle("Bring mobs", State.bring, function(v)
     State.bring = v
     if v and Cap.hiddenprop then
         pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
@@ -13203,7 +13425,7 @@ farmTab.Toggle("Bring mobs", false, function(v)
         notify("Bring mobs", "sethiddenproperty missing; mobs may not move for the server.", "err")
     end
 end, "Needs network ownership of mobs")
-farmTab.Toggle("Bring every kind of mob", false, function(v) State.bringAll = v end,
+farmTab.Toggle("Bring every kind of mob", State.bringAll, function(v) State.bringAll = v end,
     "Bring mobs pulls every enemy in the bring radius onto your target, not only the quest mob, so one hit reaches all of them")
 
 ;(function()
@@ -14695,6 +14917,9 @@ seaTab.Label("The boat speed the velocity push starts from")
         add("info", "seated on: " .. tostring(seat and (seat:GetFullName() .. " (" .. seat.ClassName .. ", by " .. seatHow .. ")") or "nothing")
             .. " | Humanoid.Sit " .. tostring(hum and hum.Sit) .. ", SeatPart " .. tostring(hum and hum.SeatPart and hum.SeatPart:GetFullName() or "none")
             .. " | boarding: " .. tostring(X.sit.state))
+        local sr = X.seatRemote()
+        add(sr and "pass" or "warn", "seat call (game's own, seen at the chimney room's cannon): " .. (sr and sr:GetFullName() or "Modules.Net RE/ServerSeat not found")
+            .. string.format(" | sent %d time(s) this session", X.seatCalls or 0))
         local boat = seat and X.boatModel(seat) or mb
         if boat then
             local kinds = {}
@@ -16565,6 +16790,7 @@ local christmasTab = win.Tab("Christmas")
     end
     -- did m come out of a gift or chimney? Remembered, because it runs around afterwards.
     local function cameOut(m, onlySpot)
+        if X.notEnemy(m) then return false end -- 9.2j: the chimney elves (Config.ChristmasEvent.NotEnemyFolders)
         if X.spawned[m] then return onlySpot == nil or X.spawned[m] == onlySpot end
         local t = born[m]
         if not t or not enemyOk(m) or XM.isQuestMob(X.baseName(m.Name)) then return false end
@@ -17662,6 +17888,413 @@ local christmasTab = win.Tab("Christmas")
             if not going() then return false end
             return true, sign
         end
+        -- ------------------------------------------------------------------------
+        -- 9.2j: deliveries the way the user's own game did them, read from the user's 9.2i report (Delta, Sea 3, place
+        -- version 102, Dec 27 2026; Learn Christmas calls recorded the game's own calls while the user played):
+        --   * the delivery chimneys are Models "ChristmasChimney" (attribute House) in Workspace.Map.CandyCane.ChristmasEvent,
+        --     each with a Part "Mouth" that has the attribute Open (true seen); 9.2i visited the house models' "Chimney"
+        --     parts instead (17 of them, "no sign of a delivery" at each)
+        --   * at a chimney the game sent Remotes.ChristmasEvent:FireServer("ChimneyJump", <that Mouth>, 1798360153.2): the
+        --     number is the time of that moment (08:29 UTC, with fractions), as Workspace:GetServerTimeNow() gives it; right
+        --     after, the player was in Workspace.Map.ChristmasChimneyRooms.ChimneyRoom
+        --   * that room has GiftAnchor.GiveGift (ProximityPrompt "Give Gift" / "Elves on Break", hold 0, reach 12, off at the
+        --     time), ExitZone (a touch part) and CannonSeat (the game sent Modules.Net["RE/ServerSeat"]("Sit", CannonSeat))
+        --   * the player has the attributes GiftCount and NewGiftCount (0 both) and ChristmasDeliveriesAvailable (true)
+        --   * talking to Santa the game sent Remotes.ChristmasSanta:InvokeServer("Status") and Remotes.OnTalkToNPC(Santa)
+        -- My inferences, unverified: that ChimneyJump at an open Mouth takes you in, that Give Gift takes a gift you carry,
+        -- that ExitZone or the cannon takes you back up, and where the gifts come from (Santa's dialogue or a gift sack):
+        -- every step logs what the game did, so the next log says which of these holds.
+        -- ------------------------------------------------------------------------
+        local V2 = CE.V2
+        C.v2 = { sent = 0, rooms = 0, given = 0, left = 0, failed = {}, dialog = {}, santaReply = nil, noGive = 0 }
+        local function v2remote(path)
+            local f = ReplicatedStorage
+            for _, n in ipairs(path) do f = f and f:FindFirstChild(n) end
+            return f
+        end
+        local function v2log(text) Log.add("christmas", "deliveries: " .. text) end
+        local function v2fmt(v, depth)
+            depth = depth or 0
+            if type(v) ~= "table" then return formatValue(v, 1) end
+            if depth >= 2 then return "{...}" end
+            local parts, n = {}, 0
+            for k, val in pairs(v) do
+                n = n + 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = tostring(k) .. "=" .. v2fmt(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        -- gifts you carry (GiftCount + NewGiftCount), nil when the player has neither attribute
+        function C.v2gifts()
+            local n, any = 0, false
+            for _, a in ipairs(V2.GiftAttrs) do
+                local v = LocalPlayer:GetAttribute(a)
+                if type(v) == "number" then n, any = n + v, true end
+            end
+            return any and n or nil
+        end
+        -- every delivery chimney: { inst, mouth, open, house, pos }
+        function C.v2chimneys()
+            local out, map, folders = {}, Res.Map(), {}
+            for _, c in ipairs(map and map:GetChildren() or {}) do
+                local ev = c:FindFirstChild(V2.EventFolder)
+                if ev then folders[#folders + 1] = ev end
+            end
+            local ev0 = map and map:FindFirstChild(V2.EventFolder)
+            if ev0 then folders[#folders + 1] = ev0 end
+            for _, ev in ipairs(folders) do
+                local n = 0
+                for _, d in ipairs(ev:GetDescendants()) do
+                    n = n + 1
+                    if n > 3000 then break end
+                    if d.Name == V2.ChimneyName then
+                        local mouth = d:FindFirstChild(V2.MouthName, true)
+                        if mouth and mouth:IsA("BasePart") then
+                            out[#out + 1] = { inst = d, mouth = mouth, open = mouth:GetAttribute(V2.OpenAttr) == true,
+                                house = tostring(d:GetAttribute(V2.HouseAttr) or "?"), pos = mouth.Position }
+                        end
+                    end
+                end
+            end
+            return out
+        end
+        -- Santa's status: the read-only call the game itself sends when you talk to him; nil when it does not answer in 4 s
+        function C.v2status()
+            local rf = v2remote(V2.SantaRemote)
+            if not (rf and rf:IsA("RemoteFunction")) then return nil, "Remotes.ChristmasSanta not found" end
+            local box = { done = false }
+            X.own = true
+            task.spawn(function()
+                local ok, r = pcall(function() return rf:InvokeServer(V2.SantaStatus) end)
+                box.ok, box.r, box.done = ok, r, true
+            end)
+            X.own = false
+            local t0 = os.clock()
+            while not box.done and os.clock() - t0 < 4 do task.wait(0.1) end
+            if not box.done then return nil, "no answer in 4 s" end
+            if not box.ok then return nil, "error: " .. tostring(box.r) end
+            C.v2.santaReply = v2fmt(box.r)
+            return box.r, C.v2.santaReply
+        end
+        local function wordsOf(text)
+            return " " .. string.gsub(string.lower(text or ""), "[^%w']+", " ") .. " "
+        end
+        local function hasWord(t, list)
+            for _, w in ipairs(list) do if string.find(t, " " .. w .. " ", 1, true) then return w end end
+            return nil
+        end
+        local function shownAllTheWay(d, pg)
+            local p = d
+            while p and p ~= pg do
+                if (p:IsA("GuiObject") and not p.Visible) or (p:IsA("ScreenGui") and not p.Enabled) then return false end
+                p = p.Parent
+            end
+            return true
+        end
+        -- one visible button of the game's dialogue whose text has a Yes word and no No word (V2.DialogYes / DialogNo), clicked
+        -- the way the button's own scripts listen to it. Returns its text; every button seen is noted for the report.
+        local function v2clickDialog()
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            if not pg then return nil end
+            local n = 0
+            for _, d in ipairs(pg:GetDescendants()) do
+                n = n + 1
+                if n > 8000 then break end
+                if (d:IsA("TextButton") or d:IsA("ImageButton")) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) and shownAllTheWay(d, pg) then
+                    local txt = d:IsA("TextButton") and d.Text or ""
+                    if txt == "" then
+                        local l = d:FindFirstChildWhichIsA("TextLabel", true)
+                        txt = l and l.Text or ""
+                    end
+                    if txt ~= "" and #C.v2.dialog < 30 then C.v2.dialog[#C.v2.dialog + 1] = txt end
+                    local t = wordsOf(txt)
+                    if hasWord(t, V2.DialogYes) and not hasWord(t, V2.DialogNo) then
+                        local clicked = false
+                        if type(getconnections) == "function" then
+                            for _, sig in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down" }) do
+                                local okC, conns = pcall(function() return getconnections(d[sig]) end)
+                                if okC and type(conns) == "table" and #conns > 0 then
+                                    for _, c in ipairs(conns) do
+                                        if not pcall(function() c:Fire() end) then pcall(function() c.Function() end) end
+                                    end
+                                    clicked = true
+                                    break
+                                end
+                            end
+                        end
+                        if not clicked and type(firesignal) == "function" then
+                            clicked = pcall(function() firesignal(d.MouseButton1Click) end)
+                        end
+                        if clicked then return txt end
+                    end
+                end
+            end
+            return nil
+        end
+        local function v2sacks()
+            local out = {}
+            for _, fname in ipairs(V2.SackFolders) do
+                local f = Workspace:FindFirstChild(fname)
+                for _, c in ipairs(f and f:GetChildren() or {}) do
+                    local cf = getInstanceCFrame(c)
+                    if cf then out[#out + 1] = { inst = c, pos = cf.Position, folder = fname } end
+                end
+            end
+            return out
+        end
+        C.v2sacks = v2sacks
+        -- waits without handing the wheel over (in a chimney room a hand-over would fly you off mid-delivery)
+        local function still(seconds, run)
+            local t0 = os.clock()
+            while os.clock() - t0 < seconds do
+                if not keep(run)() then return false end
+                task.wait(0.05)
+            end
+            return true
+        end
+        local function inRoomNow()
+            local h = getHRP()
+            return h and X.inChimneyRoom(h.Position) or nil
+        end
+        -- the gifts: Santa (his status, his talk call, his prompt if any, a yes / deliver button of his dialogue), then the
+        -- gift sacks in the world. Returns the gifts you carry after that (nil: stopped) and what was done.
+        local function v2getGifts(run, santa)
+            local g0 = C.v2gifts() or 0
+            if g0 > 0 then return g0, "you carry " .. g0 end
+            local steps = {}
+            if santa then
+                deliverStatus.Set("Chimneys: asking Santa for gifts")
+                if not go(CFrame.new(santa.pos + Vector3.new(0, 1, 6)), run) then return nil end
+                local _, txt = C.v2status()
+                steps[#steps + 1] = "Status -> " .. tostring(txt)
+                local talk = v2remote(V2.TalkRemote)
+                if talk and talk:IsA("RemoteEvent") then
+                    X.fireOwn(talk, "FireServer", table.pack(santa.inst))
+                    steps[#steps + 1] = "talked to him (OnTalkToNPC)"
+                end
+                local used = interact(santa.inst)
+                if used > 0 then steps[#steps + 1] = used .. " prompt/click" end
+                for _ = 1, 3 do
+                    if not still(0.8, run) then return nil end
+                    local clicked = State.xmasDialog and v2clickDialog()
+                    if clicked then steps[#steps + 1] = "clicked \"" .. clicked .. "\"" end
+                    if (C.v2gifts() or 0) > 0 then return C.v2gifts(), table.concat(steps, ", ") end
+                    if not clicked then break end
+                end
+                local rep = C.replay("santa", santa.inst)
+                if rep then
+                    steps[#steps + 1] = "sent the learned call " .. rep.short
+                    if not still(1, run) then return nil end
+                end
+            end
+            for _, sk in ipairs(v2sacks()) do
+                if (C.v2gifts() or 0) > 0 then break end
+                local me = getHRP()
+                if me and (sk.pos - me.Position).Magnitude < 2500 then
+                    deliverStatus.Set("Chimneys: trying the gift sack in " .. sk.folder)
+                    if not go(CFrame.new(sk.pos + Vector3.new(0, 3, 0)), run) then return nil end
+                    local used = interact(sk.inst)
+                    local hrp = getHRP()
+                    local touched = 0
+                    if hrp and Cap.touch then
+                        local list = sk.inst:IsA("BasePart") and { sk.inst } or sk.inst:GetDescendants()
+                        for _, prt in ipairs(list) do
+                            if prt:IsA("BasePart") and touched < 20 then
+                                pcall(firetouchinterest, hrp, prt, 0)
+                                pcall(firetouchinterest, hrp, prt, 1)
+                                touched = touched + 1
+                            end
+                        end
+                    end
+                    if not still(1, run) then return nil end
+                    steps[#steps + 1] = string.format("%s sack: %d prompt/click, %d touched", sk.folder, used, touched)
+                end
+            end
+            return C.v2gifts() or 0, table.concat(steps, ", ")
+        end
+        -- into one chimney: true, how, room | false, why | nil when stopped
+        local function v2jump(ch, run, idx, total)
+            local mouth = ch.mouth
+            if not (mouth and mouth.Parent) then return false, "the chimney is gone" end
+            deliverStatus.Set(string.format("Chimneys: %d of %d (%s)", idx, total, ch.house))
+            if not go(CFrame.new(mouth.Position + Vector3.new(0, V2.MouthAbove + 3, 0)), run) then return nil end
+            clearGoal("travel")
+            local function atMouth()
+                local h = getHRP()
+                if h and mouth.Parent and (h.Position - mouth.Position).Magnitude < 40 then
+                    h.CFrame = CFrame.new(mouth.Position + Vector3.new(0, 1, 0))
+                    h.AssemblyLinearVelocity = Vector3.zero
+                end
+                return h
+            end
+            -- 1. in the mouth, with its touch (in the user's session the game's own scripts sent ChimneyJump there)
+            local hrp = atMouth()
+            if not hrp then return nil end
+            if Cap.touch then
+                pcall(firetouchinterest, hrp, mouth, 0)
+                pcall(firetouchinterest, hrp, mouth, 1)
+            end
+            local how = "the mouth's touch"
+            local t0 = os.clock()
+            while not inRoomNow() and os.clock() - t0 < 1 do
+                if not still(0.1, run) then return nil end
+            end
+            -- 2. the game's call itself
+            if not inRoomNow() then
+                local re = v2remote(V2.Remote)
+                if not (re and re:IsA("RemoteEvent")) then return false, "Remotes.ChristmasEvent not found" end
+                atMouth()
+                X.fireOwn(re, "FireServer", table.pack(V2.JumpArg, mouth, Workspace:GetServerTimeNow()))
+                C.v2.sent = C.v2.sent + 1
+                how = "ChimneyJump"
+                local t1 = os.clock()
+                while not inRoomNow() and os.clock() - t1 < V2.RoomWait do
+                    atMouth()
+                    if not still(0.1, run) then return nil end
+                end
+            end
+            local room = inRoomNow()
+            if not room then
+                return false, string.format("%s sent, the game did not take you in (Mouth Open %s, gifts %s)", how,
+                    tostring(mouth:GetAttribute(V2.OpenAttr)), tostring(C.v2gifts()))
+            end
+            return true, how, room
+        end
+        -- inside a room: give the gift, then out by ExitZone, else the cannon. Returns false when stopped, else true, gave, out
+        local function v2room(room, run, label)
+            C.v2.rooms = C.v2.rooms + 1
+            local anchor = room:FindFirstChild(V2.AnchorName, true)
+            local prompt = anchor and anchor:FindFirstChild(V2.GivePrompt, true)
+            if prompt and not prompt:IsA("ProximityPrompt") then prompt = nil end
+            if anchor and not prompt then prompt = anchor:FindFirstChildWhichIsA("ProximityPrompt", true) end
+            local g0, gave = C.v2gifts(), false
+            local promptWas = "not found"
+            if anchor and anchor:IsA("BasePart") then
+                local function stand()
+                    local h = getHRP()
+                    if h then
+                        h.CFrame = CFrame.new(anchor.Position + Vector3.new(0, 3, 0))
+                        h.AssemblyLinearVelocity = Vector3.zero
+                    end
+                end
+                stand()
+                local t0 = os.clock()
+                while prompt and not prompt.Enabled and os.clock() - t0 < V2.PromptWait do
+                    stand()
+                    if not still(0.1, run) then return false end
+                end
+                if prompt then
+                    promptWas = prompt.Enabled and "on, used" or "stayed off, used anyway"
+                    interact(anchor, prompt)
+                    local t1 = os.clock()
+                    while os.clock() - t1 < 2 do
+                        local g = C.v2gifts()
+                        if g0 and g and g < g0 then gave = true break end
+                        if not still(0.1, run) then return false end
+                    end
+                end
+            end
+            if gave then C.v2.given = C.v2.given + 1 end
+            v2log(string.format("%s: in %s | Give Gift %s | gifts %s -> %s", label, room:GetFullName(), promptWas, tostring(g0), tostring(C.v2gifts())))
+            local function out() return not inRoomNow() end
+            local exitZ = room:FindFirstChild(V2.ExitName, true)
+            local way = "nothing"
+            if exitZ and exitZ:IsA("BasePart") then
+                way = "ExitZone"
+                local h = getHRP()
+                if h then
+                    h.CFrame = CFrame.new(exitZ.Position + Vector3.new(0, 1, 0))
+                    h.AssemblyLinearVelocity = Vector3.zero
+                    if Cap.touch then
+                        pcall(firetouchinterest, h, exitZ, 0)
+                        pcall(firetouchinterest, h, exitZ, 1)
+                    end
+                end
+                local t2 = os.clock()
+                while not out() and os.clock() - t2 < V2.ExitWait do
+                    if not still(0.1, run) then return false end
+                end
+            end
+            if not out() then
+                local cannon = room:FindFirstChild(V2.CannonName, true)
+                if cannon and cannon:IsA("BasePart") then
+                    way = way .. ", then the cannon"
+                    local h = getHRP()
+                    if h then h.CFrame = CFrame.new(cannon.Position + Vector3.new(0, 2, 0)) end
+                    X.serverSeat(Config.SeaEvent.SeatSit, cannon)
+                    local t3 = os.clock()
+                    while not out() and os.clock() - t3 < V2.ExitWait do
+                        if not still(0.1, run) then return false end
+                    end
+                    if not out() then X.serverSeat(Config.SeaEvent.SeatStand, nil) end
+                end
+            end
+            local ok = out()
+            if ok then C.v2.left = C.v2.left + 1 end
+            local h = getHRP()
+            v2log(label .. ": " .. (ok and ("out of the room by " .. way .. ", at " .. X.v3s(h and h.Position)) or ("still in the room after " .. way)))
+            return true, gave, ok
+        end
+        -- one round. false: this map has no delivery chimneys (the older search runs instead)
+        function C.v2round(run, near, npCf)
+            local chims = C.v2chimneys()
+            if #chims == 0 then return false end
+            local now, open = os.clock(), {}
+            for _, ch in ipairs(chims) do
+                local f = C.v2.failed[ch.mouth]
+                if ch.open and not (f and now - f < V2.RetryFailed) then open[#open + 1] = ch end
+            end
+            v2log(string.format("%d delivery chimney(s), %d open%s | gifts %s | %s %s", #chims, #open,
+                #open < #chims and "" or "", tostring(C.v2gifts()), V2.AvailAttr, tostring(LocalPlayer:GetAttribute(V2.AvailAttr))))
+            if #open == 0 then
+                C.nextBatch, C.lastRound = os.clock() + 60, "no open chimney"
+                deliverStatus.Set("Chimneys: no delivery chimney is open now; looking again in 1 min")
+                return true
+            end
+            local santa = C.findSanta(near)
+            local gifts, how = v2getGifts(run, santa)
+            if gifts == nil then return true end
+            v2log(string.format("gifts: %s (%s)", tostring(gifts), how ~= "" and how or "nothing to ask"))
+            -- without a gift one chimney is still tried, so the log shows what the game does then
+            local tries = gifts > 0 and #open or 1
+            local entered, given = 0, 0
+            for i = 1, tries do
+                local me = getHRP()
+                if not me or #open == 0 then break end
+                table.sort(open, function(a, b) return (a.pos - me.Position).Magnitude < (b.pos - me.Position).Magnitude end)
+                local ch = table.remove(open, 1)
+                local label = string.format("chimney %d/%d (%s)", i, tries, ch.house)
+                P.take("chimney delivery", "delivering: " .. label)
+                local ok, how2, room = v2jump(ch, run, i, tries)
+                if ok == nil then return true end
+                if not ok then
+                    C.v2.failed[ch.mouth] = os.clock()
+                    v2log(label .. ": " .. tostring(how2))
+                else
+                    entered = entered + 1
+                    v2log(label .. ": in a chimney room after " .. how2)
+                    local r, gave, left = v2room(room, run, label)
+                    if r == false then return true end
+                    if gave then given = given + 1 end
+                    if not left and npCf then
+                        deliverStatus.Set("Chimneys: flying out of the chimney room")
+                        if not go(npCf + Vector3.new(0, 40, 0), run) then return true end
+                    end
+                end
+                if gifts > 0 and (C.v2gifts() or 0) == 0 then break end
+            end
+            if given > 0 then C.v2.noGive = 0 else C.v2.noGive = C.v2.noGive + 1 end
+            local more = (C.v2gifts() or 0) > 0
+            C.nextBatch = os.clock() + ((given > 0 and more) and 10 or given > 0 and 60
+                or (C.v2.noGive == 1 and 60 or C.v2.noGive == 2 and 300 or CE.BatchSeconds))
+            C.lastRound = string.format("%d chimney(s) entered, %d gift(s) given", entered, given)
+            v2log(string.format("round over: %s, gifts left %s; next round in %d s", C.lastRound, tostring(C.v2gifts()), math.floor(C.nextBatch - os.clock() + 0.5)))
+            if given == 0 and C.v2.noGive == 1 then
+                notify("Chimneys", "No gift was given yet: talk to Santa by hand (Learn Christmas calls on), then send the Console.", "warn")
+            end
+            return true
+        end
         local function deliverRound(run)
             -- 9.2h: a round stopped for want of gifts starts again as soon as you hold a gift or a call to Santa is learned
             if C.waitGifts and os.clock() < C.nextBatch and (giftTools() > 0 or C.learn.best.santa) then
@@ -17684,6 +18317,8 @@ local christmasTab = win.Tab("Christmas")
                 deliverStatus.Set("Chimneys: flying to the North Pole")
                 if not go(npCf + Vector3.new(0, 40, 0), run) then return end
             end
+            -- 9.2j: the event's own chimneys (C.v2round); the older search only on a map without them
+            if C.v2round(run, near, npCf) then return end
             local santa, santaWhy, santaN = C.findSanta(near)
             if santa then
                 Log.add("christmas", string.format("Santa: %s at %s (%s; %d object(s) named santa)", santa.inst:GetFullName(), v3s(santa.pos), santaWhy, santaN))
@@ -17813,7 +18448,46 @@ local christmasTab = win.Tab("Christmas")
                 P.give("chimney delivery")
                 deliverStatus.Set("Chimneys: stopped")
             end
-        end, "Goes to Santa, drops down every chimney and kills what spawns. New batch every 30 min. Has priority: farms and gifts pause during a round")
+        end, "Takes gifts (Santa, gift sacks), jumps into every open delivery chimney, gives the gift in the room and comes back out. Has priority: farms and gifts pause during a round")
+        -- 9.2j: Santa's dialogue (C.v2: v2clickDialog)
+        if State.xmasDialog == nil then State.xmasDialog = true end
+        christmasTab.Toggle("Answer Santa's dialogue", State.xmasDialog, function(v) State.xmasDialog = v end,
+            "Chimney delivery clicks a button of Santa's dialogue that says yes / deliver / help / start (never one about buying, trading or Candy) and logs what it clicked")
+        -- 9.2j: candy. The user's 9.2i report: the game's "Obtained <Candy>" notices while mobs died on the Christmas island
+        -- (Candy Pirate and Snow Demon there), and "the Christmas thing doesn't even go for all mobs". This farms every kind
+        -- of enemy within CE.FarmRadius of the North Pole, with Bring every kind of mob.
+        local candyOn = false
+        local function candyReg(key, v)
+            local e = X.regFind(key)
+            if e then pcall(e.obj.Set, v) end
+        end
+        local CANDY = "Christmas/Farm candy: every mob on the Christmas island"
+        christmasTab.Toggle("Farm candy: every mob on the Christmas island", false, function(v)
+            if v then
+                local np, npCf = XM.northPole(false)
+                if not (np and np.Parent) then np, npCf = XM.northPole(true) end -- the one seen before is gone (streamed out)
+                if not npCf then
+                    notify("Farm candy", "The North Pole (the Christmas island) was not found in this sea: switched off.", "warn")
+                    task.defer(candyReg, CANDY, false)
+                    return
+                end
+                -- a quest farm would keep the target picker on quest mobs: One Click and the other farms stop first
+                if X.oc and X.oc.on then pcall(X.oc.tapMax) end
+                candyReg("Farm/Auto farm by level", false)
+                candyReg("Farm/Auto farm selected mob", false)
+                State.farmArea = { center = npCf.Position, radius = CE.FarmRadius, name = "the Christmas island" }
+                candyOn = true
+                candyReg("Farm/Bring every kind of mob", true)
+                candyReg("Farm/Auto farm nearest (any mob)", true)
+                Log.add("christmas", string.format("farm candy: every enemy within %d studs of the North Pole %s", CE.FarmRadius, X.v3s(npCf.Position)))
+                notify("Farm candy", string.format("Farming every enemy within %d studs of the North Pole.", CE.FarmRadius), "ok")
+            else
+                State.farmArea = nil
+                if candyOn then candyReg("Farm/Auto farm nearest (any mob)", false) end
+                candyOn = false
+                clearGoal("farmarea")
+            end
+        end, "Auto farm nearest (any mob) for every kind of enemy on the North Pole's island, with Bring every kind of mob. Stops One Click and the other farms first")
 
         -- 9.2h: Learn Christmas calls. The user's log: "Santa: Workspace.NPCs.Santa Claus ... (an NPC, nothing to interact
         -- with)", gift tools 0 -> 0 and 17 chimneys with "no sign of a delivery"; no script the hub knows calls Santa or a
@@ -18415,6 +19089,39 @@ local christmasTab = win.Tab("Christmas")
             local santa, why, n = C.findSanta(near)
             if santa then report("pass", string.format("Santa: %s, %s, %s; %s", santa.inst:GetFullName(), dist(santa.pos), why, useInfo(santa.inst)))
             else report("warn", string.format("Santa: no NPC or prompt among %d object(s) named santa", n)) end
+            -- 9.2j: the event's own delivery chimneys, remotes and counters (C.v2, read from the user's 9.2i report)
+            do
+                local V2 = CE.V2
+                local v2 = C.v2chimneys()
+                local openN = 0
+                for _, c in ipairs(v2) do if c.open then openN = openN + 1 end end
+                report(#v2 > 0 and "pass" or "warn", string.format("delivery chimneys (%s.%s.Mouth): %d, %d open%s", V2.EventFolder, V2.ChimneyName, #v2, openN,
+                    #v2 == 0 and " (not on this map: the older chimney search is used)" or ""))
+                if me then table.sort(v2, function(a, b) return (a.pos - me).Magnitude < (b.pos - me).Magnitude end) end
+                for i = 1, math.min(#v2, 20) do
+                    local c = v2[i]
+                    report("info", string.format("  %s | House %s | Open %s | mouth at %s, %s", c.inst:GetFullName(), c.house, tostring(c.mouth:GetAttribute(V2.OpenAttr)), X.v3s(c.pos), dist(c.pos)))
+                end
+                for _, path in ipairs({ V2.Remote, V2.SantaRemote, V2.TalkRemote, Config.SeaEvent.SeatRemote }) do
+                    local f = ReplicatedStorage
+                    for _, nm in ipairs(path) do f = f and f:FindFirstChild(nm) end
+                    report(f and "pass" or "warn", "remote " .. table.concat(path, ".") .. ": " .. (f and (f.ClassName .. " found") or "not found"))
+                end
+                local attrs = {}
+                for _, a in ipairs({ "GiftCount", "NewGiftCount", V2.AvailAttr }) do attrs[#attrs + 1] = a .. " = " .. tostring(LocalPlayer:GetAttribute(a)) end
+                report("info", "your attributes: " .. table.concat(attrs, ", ") .. string.format(" | gifts carried: %s", tostring(C.v2gifts())))
+                local _, reply = C.v2status()
+                report(C.v2.santaReply and "pass" or "warn", "Santa's status (ChristmasSanta:InvokeServer(\"Status\"), the read-only call the game sends when you talk to him): " .. tostring(reply))
+                local sacks = C.v2sacks()
+                report("info", string.format("gift sacks (%s): %d", table.concat(V2.SackFolders, ", "), #sacks))
+                for i = 1, math.min(#sacks, 6) do
+                    local sk = sacks[i]
+                    report("info", string.format("  %s at %s, %s; %s", sk.inst:GetFullName(), X.v3s(sk.pos), dist(sk.pos), useInfo(sk.inst)))
+                end
+                report("info", string.format("deliveries this session: %d ChimneyJump call(s) sent, %d room(s) entered, %d gift(s) given, %d time(s) out again | last round: %s",
+                    C.v2.sent, C.v2.rooms, C.v2.given, C.v2.left, tostring(C.lastRound or "none")))
+                if #C.v2.dialog > 0 then report("info", "dialogue buttons seen: " .. table.concat(C.v2.dialog, " | ")) end
+            end
             local chims, skipped, raw = C.findChimneys(near, 4000)
             report(#chims > 0 and "pass" or "warn", string.format("chimneys: %d to visit, %d skipped, %d object(s) named chimney", #chims, skipped, raw))
             if me then table.sort(chims, function(a, b) return (a.pos - me).Magnitude < (b.pos - me).Magnitude end) end
@@ -18586,8 +19293,9 @@ end)()
         -- 9.2i: the storm sends the hits while it is on (fast attack waits), and the damage counts every enemy hurt
         if State.storm and X.storm.conn then way = State.hitSpeed == "God mode" and "God mode" or "hit storm" end
         if State.weaponType == "Best measured" then way = way .. ", " .. X.bwText() end
-        local n, dps = X.hitSummary(now)
-        local out = string.format("%s | %s | %.0f studs | hitting %d %s, %.0f damage/s", X.baseName(t.Name), way, d, n, n == 1 and "enemy" or "enemies", dps)
+        local n, dps, named = X.hitSummary(now)
+        local out = string.format("%s | %s | %.0f studs | hitting %d %s%s, %.0f damage/s", X.baseName(t.Name), way, d, n, n == 1 and "enemy" or "enemies",
+            named > n and string.format(" of %d named", named) or "", dps)
         local why
         if g.flee then why = "low HP: healing high up"
         elseif g.dodge then why = "losing HP: hitting from higher up"
@@ -18696,6 +19404,8 @@ end)()
         setReg("Farm/No hit cooldown", true)
         -- "multi everything" (the user, 9.2g): every mob around is pulled in and hit, not only the quest mob
         setReg("Farm/Multi-target hits", 20)
+        -- 9.2j: Bring is on by default now; the stop puts back what the user had before the start
+        if OC.prevBring == nil then OC.prevBring = { bring = State.bring, all = State.bringAll } end
         setReg("Farm/Bring every kind of mob", true)
         -- vihieufarm hits mobs within 60 studs ("Magnitude <= 60"); further ones may be out of the server's reach, so the
         -- pull (bring every kind) brings them in instead of a longer range (9.2g used 80)
@@ -18738,8 +19448,10 @@ end)()
         if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
         setReg("Farm/Auto farm by level", false)
         setReg("Farm/Auto farm nearest (any mob)", false)
-        setReg("Farm/Bring mobs", false)
-        setReg("Farm/Bring every kind of mob", false)
+        local pb = OC.prevBring or { bring = false, all = false }
+        OC.prevBring = nil
+        setReg("Farm/Bring mobs", pb.bring == true)
+        setReg("Farm/Bring every kind of mob", pb.all == true)
         setReg("Farm/Freeze mobs", false)
         setReg("Stats/Auto add points", false)
         clearGoal()
@@ -19551,7 +20263,7 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         KeepLines = 400,    -- Console lines kept for the report (the Console tab itself keeps 150)
         SendLines = 200,
         RespawnWait = 20,   -- full test: how long to wait for a live character after a probe
-        Order = { "teleport", "sea", "hitting", "christmas", "pvp", "raid" },
+        Order = { "teleport", "sea", "hitting", "mobs", "christmas", "pvp", "raid" },
     }
     X.testCfg = TC
     X.selfTest = X.selfTest or {}

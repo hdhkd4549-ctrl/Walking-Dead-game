@@ -554,7 +554,9 @@ addTest({ name = "enemies outside workspace.Enemies (9.2i)", fn = function(H, re
     local X = H.X
     SIM.rules.mobsAttack = false
     local folder = Instance.new("Folder")
-    folder.Name = "ChimneyElves"
+    -- 9.2j: an invented folder name. Workspace.ChimneyElves is no enemy folder any more (the user's 9.2i report: the
+    -- Elf there took no damage from 110 hit calls; Config.ChristmasEvent.NotEnemyFolders)
+    folder.Name = "GiftEnemies"
     folder.Parent = workspace
     local function logSince(n, text)
         for i = n + 1, #SIM.hubLog do if string.find(SIM.hubLog[i], text, 1, true) then return SIM.hubLog[i] end end
@@ -589,7 +591,7 @@ addTest({ name = "enemies outside workspace.Enemies (9.2i)", fn = function(H, re
     set("Christmas/Auto open gifts", true)
     t0 = SIM.now
     while SIM.now - t0 < 60 and not logSince(n0, "no damage for 3 s") do SIM.run(0.5) end
-    local why = logSince(n0, "no damage: Workspace.ChimneyElves")
+    local why = logSince(n0, "no damage: Workspace.GiftEnemies")
     check("no damage at all: the reason is logged (not in workspace.Enemies, hit calls named it)", why ~= nil and why:find("not in workspace.Enemies", 1, true) ~= nil
         and tonumber(why:match("(%d+) hit calls named it")) ~= nil and tonumber(why:match("(%d+) hit calls named it")) > 0, tostring(why))
     check("no damage at all: the first is left after 10 s, the next of its kind after 3 s", logSince(n0, "no damage for 10 s") ~= nil and logSince(n0, "no damage for 3 s") ~= nil,

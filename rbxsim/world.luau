@@ -603,6 +603,28 @@ function SIM.touchSit(h, seat)
     follow(ch)
     SIM.touchSits = (SIM.touchSits or 0) + 1
 end
+-- 9.2j: the game's own seat call (recorded by the hub's Learn Christmas calls in the user's game, 9.2i report):
+-- Modules.Net["RE/ServerSeat"]:FireServer("Sit", <seat Part>) and ("Stand", nil). The sim seats you on the named Part when
+-- your root is within 12 studs of it (SIM.rules.serverSeat = false turns that off), the same Sit + weld as a touch.
+SIM.rules.serverSeat = true
+do
+    local re = new("RemoteEvent", "RE/ServerSeat", netMod)
+    SIM.netRemotes.serverSeat = re
+    D(re).server = function(action, part)
+        SIM.stats.serverSeat = (SIM.stats.serverSeat or 0) + 1
+        local ch = SIM.char
+        local h = ch and ch:FindFirstChildOfClass("Humanoid")
+        local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not (h and hrp) then return end
+        if action == "Stand" then
+            SIM.standUp(h)
+            return
+        end
+        if action ~= "Sit" or not SIM.rules.serverSeat or not SIM.isInstance(part) or SIM.seatOf(h) then return end
+        if (D(hrp)._props.CFrame.Position - D(part)._props.CFrame.Position).Magnitude > 12 then return end
+        SIM.touchSit(h, part)
+    end
+end
 -- stand up from every kind of seat (tests)
 function SIM.stand()
     local h = SIM.char and SIM.char:FindFirstChildOfClass("Humanoid")

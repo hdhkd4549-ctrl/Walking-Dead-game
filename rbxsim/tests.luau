@@ -307,6 +307,7 @@ local m2 = #SIM.errors + 1
 local okTap = H.X.oc and type(H.X.oc.tapMax) == "function"
 check("One Click 'Auto farm to max' reachable", okTap)
 if okTap then
+    local bringBefore, allBefore = H.State.bring, H.State.bringAll
     SIM.spawnThread(H.X.oc.tapMax)
     SIM.run(3)
     check("One Click turned the hit storm on", H.State.storm == true)
@@ -317,7 +318,8 @@ if okTap then
     SIM.run(1)
     check("second tap: freeze off", H.State.freezeMobs == false)
     check("second tap: storm stays on like kill aura", H.State.storm == true)
-    check("second tap: bringing every kind is off again", H.State.bringAll == false)
+    check("second tap: Bring and Bring every kind are back to what they were before the start", H.State.bringAll == allBefore and H.State.bring == bringBefore,
+        string.format("before %s/%s, now %s/%s", tostring(bringBefore), tostring(allBefore), tostring(H.State.bring), tostring(H.State.bringAll)))
 end
 check("One Click raised no thread errors", #threadErrors(m2) == 0, threadErrors(m2)[1])
 allOff()
