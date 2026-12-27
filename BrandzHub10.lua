@@ -52,6 +52,17 @@
     trip went for "Observatory", 6000 studs under the village), the team's player spawn parts are landing points, and a
     jump by the game (chimney room, cannon) is no pull-back. The server's rules behind those calls are not known: rbxsim
     invents them, and again none of it ran in Roblox.
+    9.2k from the user's 9.2j feedback ("it doesn't fly, it doesn't move to the level 6 zone", the One Click rules, "improve
+    the hitting"). Sea: Start sails to danger zone Lv 6 by default (in Sea 3 the chosen zone comes before saved spots and
+    the Start card names it), boat fly reads the phone joystick (PlayerModule GetMoveVector), Sea > "Learn boat seat"
+    records the game's call when you sit in your own boat by hand and sends it when boarding, the sea log has a line for
+    every Start step, and sailing moves an anchored helper part with you on it (vihieufarm's way), with a log line when a
+    seated boat does not move. One Click: from level 10 the level 150 mobs (Sea 1: the Skylands) until level 40 (slider),
+    then quests for your level, far trips by Teleport and reset when that is on; One Click > "Get every fighting style (up
+    to Godhuman)" buys and trains the styles to a mastery target. Hitting: the storm slows to the rate that counted where
+    fast calls stop counting, God mode's one-call-per-mob parts pause while nothing lands, the farm hovers over a group
+    Bring cannot pull, and One Click turns on skills on bosses and crowds. Misc: the Remote logger can also list the calls
+    another script sends ([another script]). The server rules are rbxsim's inventions: none of it ran in Roblox.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -85,7 +96,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2j"
+local VERSION = "9.2k"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
@@ -404,6 +415,17 @@ local Config = {
         -- Dec 27 2026): Modules.Net["RE/ServerSeat"]:FireServer("Sit", <ChimneyRoom.CannonSeat>), later ("Stand", nil).
         -- Sending it for a boat's "VehicleSeat" Part (a plain Part too, no Seat object) is my inference, unverified.
         SeatRemote = { "Modules", "Net", "RE/ServerSeat" }, SeatSit = "Sit", SeatStand = "Stand",
+        -- 9.2k Learn boat seat (the hub's own numbers and words, not game data): the calls the game sent this long
+        -- before you sat in your own boat by hand are the candidates; one that names the seat or the boat scores
+        -- highest, then these words in the remote's name or a text argument. The best one per place is kept in the file.
+        SeatLearnFile = "BFHub_boatseat.json", SeatLearnBefore = 2,
+        SeatLearnWords = { "seat", "sit", "boat", "vehicle", "drive", "ship", "board" },
+        -- a call with one of these words is never learned (it would be sent at every boarding try): "BuyBoat" says boat
+        SeatLearnNever = { "buy", "purchase", "sell", "redeem", "trade" },
+        -- 9.2k sailing (vihieufarm's mover, read Dec 2026): a helper part goes toward the goal at the sail speed and your
+        -- root is put onto it every frame; more than SailHelperReach studs apart, the part goes back to you (their 200).
+        -- Every SailWatch s the sea log says how far the boat really went.
+        SailHelperReach = 200, SailWatch = 5,
         Zones = { -- Sea 3 only
             ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
             ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
@@ -515,9 +537,11 @@ local Config = {
     },
     MaxNormalLevel = 2800,
     -- One Click early boost, asked by the user (Dec 2026): from level 10, farm the mobs of the level 150 quest (without
-    -- taking that quest, it is above your level) until you are level 150. That those kills level faster is the user's
-    -- experience, not measured here. The mob is whatever QuestDB.pick(150) returns on this build.
-    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 150 },
+    -- taking that quest, it is above your level). 9.2j, the user's rule: "at level 10 ... go to the level 150 enemies, kill
+    -- them till it's level 40. After that, it will go to the place it needs to grind normally" (One Click > "until level"
+    -- slider, default UntilLevel). That those kills level faster is the user's experience, not measured here. The mob is
+    -- whatever QuestDB.pick(150) returns from the game's quest data (in Sea 1 the Skylands' sky bandits, recalled).
+    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 40 },
     -- Teleport and reset, as vihieufarm's BTP() does it (read Dec 2026; vihieufarm defines it but never calls it): set
     -- Humanoid.Health = 0 and put the root on the target every 0.5 s until the new character stands within 2000 studs.
     -- The user reports that you then respawn on the island you died over (islands only). Not measured here.
@@ -628,6 +652,41 @@ local Config = {
     XpCodeRedeemed = { "success", "redeemed", "claimed", "activated" },
     XpCodeTries = 2,
     XpCodesDroppedFile = "BFHub_codes_dropped_%s.json",
+    -- 9.2j One Click > Fighting styles (the user, Dec 2026: "get God Human ... all the styles"). calls: the arguments of
+    -- ReplicatedStorage.Remotes.CommF_:InvokeServer(...) exactly as vihieufarm's Shop buttons send them (read Dec 2026;
+    -- untrusted third-party code that never checks the answer, never takes you to the trainer and never checks a need).
+    -- Whether the server wants you near the trainer is not known. Tool names, seas, Beli, Fragments, mastery needs and
+    -- items: recalled, unverified. A style bought before is learned again with the same call (recalled, unverified), so
+    -- the same calls switch back to it for training. Items (keys, quests, materials) are never done for you, only named.
+    FightingStyles = {
+        Target = 400,        -- recalled, unverified: the mastery the later styles need (the slider's default)
+        Every = 5,           -- my choice: seconds between two looks
+        Timeout = 4,         -- my choice: seconds to wait for each answer
+        ToolWait = 3,        -- my choice: seconds to wait for the style's tool after its calls
+        RetryFirst = 60, RetryLater = 300, -- my choice: back-off after calls that gave no tool
+        InventoryCall = "getInventory", InventoryEvery = 30, -- vihieufarm reads e.Type, e.Name, e.Mastery of the entries
+        MasteryNames = { "Level", "Mastery" }, -- guessed: where a style's tool may keep its mastery (attribute or value child)
+        File = "BFHub_styles_%s.json",
+        Plan = {
+            { name = "Black Leg", calls = { { "BuyBlackLeg" } }, sea = 1, beli = 150000 },
+            { name = "Electro", calls = { { "BuyElectro" } }, sea = 1, beli = 550000 },
+            { name = "Fishman Karate", calls = { { "BuyFishmanKarate" } }, sea = 1, beli = 750000 },
+            { name = "Dragon Claw", calls = { { "BlackbeardReward", "DragonClaw", "1" }, { "BlackbeardReward", "DragonClaw", "2" } }, sea = 2, fragments = 1500 },
+            { name = "Superhuman", calls = { { "BuySuperhuman" } }, sea = 2, beli = 3000000,
+                needs = { { "Black Leg", 300 }, { "Electro", 300 }, { "Fishman Karate", 300 }, { "Dragon Claw", 300 } } },
+            { name = "Death Step", calls = { { "BuyDeathStep" } }, sea = 2, beli = 2500000, fragments = 5000,
+                needs = { { "Black Leg", 400 } }, items = { "the Library Key (Awakened Ice Admiral)" } },
+            { name = "Sharkman Karate", calls = { { "BuySharkmanKarate", true }, { "BuySharkmanKarate" } }, sea = 2, beli = 2500000, fragments = 5000,
+                needs = { { "Fishman Karate", 400 } }, items = { "the Water Key (Tide Keeper)" } },
+            { name = "Electric Claw", calls = { { "BuyElectricClaw" } }, sea = 3, beli = 3000000, fragments = 5000,
+                needs = { { "Electro", 400 } }, items = { "the Previous Hero's quest" } },
+            { name = "Dragon Talon", calls = { { "BuyDragonTalon" } }, sea = 3, beli = 3000000, fragments = 5000,
+                needs = { { "Dragon Claw", 400 } }, items = { "a Fire Essence" } },
+            { name = "Godhuman", calls = { { "BuyGodhuman" } }, sea = 3, beli = 5000000, fragments = 5000,
+                needs = { { "Superhuman", 400 }, { "Death Step", 400 }, { "Sharkman Karate", 400 }, { "Electric Claw", 400 }, { "Dragon Talon", 400 } },
+                items = { "20 Fish Tails", "20 Magma Ore", "10 Dragon Scales", "10 Mystic Droplets" } },
+        },
+    },
     -- Lighting.Sky.MoonTextureId asset id(s) shown on a full moon. Unverified; add ids if it never triggers.
     FullMoonTextures = { "9709149431" },
     TempleOfTimePatterns = { "temple of time", "templeoftime" },
@@ -857,7 +916,7 @@ local State = {
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
     storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, godRate = 20, ocBoost = true, tpReset = false, tpResetMethod = "Auto", bringAll = true,
-    boatFly = false, boatFlySpeed = 150, seaBuyBoat = true, seaBoatName = "PirateSloop", seaZone = "Lv 1",
+    boatFly = false, boatFlySpeed = 150, seaBuyBoat = true, seaBoatName = "PirateSloop", seaZone = "Lv 6",
     boatFlyAuto = false, driveMethod = "Sail", sailSpeed = 300, seaSkills = true, seaMobs = true, seaBoats = true, seaBeasts = true, seaBeastHover = 200, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
@@ -909,6 +968,9 @@ State.skillCrowd = Config.FarmSkills.Crowd
 
 -- [defaults: christmas]
 State.learnXmas = false -- Christmas > Learn Christmas calls (needs the namecall hook)
+-- [defaults: sea]
+-- 9.2k Sea > Learn boat seat: on wherever the namecall hook can run (it only keeps the game's calls of the last 3 s)
+State.learnSeat = Cap.hook
 
 -- [defaults: self test]
 State.testBuy = false
@@ -1060,6 +1122,7 @@ function X.serverSeat(action, part)
     local r = X.seatRemote()
     if not (r and X.fireOwn) then return false end
     X.seatCalls = (X.seatCalls or 0) + 1
+    X.seatCallT = os.clock() -- 9.2k: Learn boat seat leaves a seating right after the hub's own call alone
     return X.fireOwn(r, "FireServer", table.pack(action, part))
 end
 function X.seatTaken(seat, hum)
@@ -1901,10 +1964,14 @@ function X.tpr.run(dest, opts)
     return true
 end
 -- the trips it may shorten: island trips only (9.2g: the user was reset next to Santa and on chimneys, because every long
--- flight used it). 9.2h: not in raids or the boss farm either; with no mob named, their patrol flies the "spawn" goal too
+-- flight used it). 9.2h: not in raids or the boss farm either; with no mob named, their patrol flies the "spawn" goal too.
+-- 9.2k: also the level farm's flight straight at a mob it already sees far away (its quest's mob, or One Click's level 150
+-- mob from level 10 on): a loaded mob is never reached through the "spawn" patrol, so that 5000+ stud trip always flew.
+-- The caller still asks for MinDistance, and X.tpr.run for ground near an island point, so a near mob is flown to.
 function X.tpr.islandTrip(g)
     if g.island then return true end
-    return (g.key == "spawn" or string.sub(g.key, 1, 5) == "quest") and not (State.raidMode or State.farmBoss)
+    if State.raidMode or State.farmBoss then return false end
+    return g.key == "spawn" or string.sub(g.key, 1, 5) == "quest" or (State.levelFarm and string.sub(g.key, 1, 5) == "hover")
 end
 -- the nearest island point more than MinDistance away whose ground a reset can use
 function X.tpr.testTarget()
@@ -2813,8 +2880,8 @@ function Farm.patrol(mobName)
     setGoal("spawn", function() return Farm.dry(CFrame.new(best + Vector3.new(0, State.height + 5, 0))) end, State.speed, false)
 end
 
-local function hoverCF(mobHRP)
-    local p = mobHRP.Position
+local function hoverCF(mobHRP, over)
+    local p = over or mobHRP.Position
     local height, side = X.standoff()
     if X.guard.flee then return CFrame.new(p + Vector3.new(0, 160, 0)) end
     if side then
@@ -2827,6 +2894,61 @@ local function hoverCF(mobHRP)
         return CFrame.new(p - Vector3.new(0, height, 0)) * CFrame.Angles(math.pi / 2, 0, 0)
     end
     return CFrame.new(p + Vector3.new(0, height, 0)) * CFrame.Angles(-math.pi / 2, 0, 0)
+end
+
+-- 9.2k: where the farm hovers while it hits a group: above the target, as before, unless a point above the group puts
+-- more enemies inside the hit range (Farm > Storm range with the storm on, else fast attack's hitbox) while the target
+-- stays in it. Mobs that Bring cannot pull (the server simulates them, or Bring is off) are then hit together instead
+-- of one or two a call (sim, 9.2j: a ring of 6 server-held mobs 40 studs around, 1.95 hurt per call). Only from the
+-- first stand (your Height) and with Hover position "Above"; closer stands are for a server that wants you close.
+X.pack = { t = -1e9, target = nil, at = nil, n = 0 }
+function X.packCenter(target)
+    local P, now = X.pack, os.clock()
+    if P.target == target and now - P.t < 0.25 then return P.at end
+    P.t, P.target, P.at, P.n = now, target, nil, 0
+    if not State.hitAll or not (State.storm or State.fastAttack) or X.fast.stand ~= 1 or X.guard.flee then return nil end
+    if State.hoverMode == "Behind" or State.hoverMode == "Below" then return nil end
+    local root, folder = target and target:FindFirstChild("HumanoidRootPart"), Res.Enemies()
+    if not (root and folder) then return nil end
+    local range = (State.storm and State.stormRange or State.fastHitbox or 60) - 4
+    local height = (X.standoff())
+    local tp = root.Position
+    local pts, list = {}, folder:GetChildren()
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= folder then list[#list + 1] = m end end
+    for i, m in ipairs(list) do
+        if i > 300 or #pts >= 60 then break end
+        local r = enemyOk(m) and m.HumanoidRootPart
+        if r and (r.Position - tp).Magnitude <= range * 2 then pts[#pts + 1] = r.Position end
+    end
+    if #pts < 2 or height >= range then return nil end
+    local function inRange(at)
+        local n = 0
+        for _, q in ipairs(pts) do if (q - at).Magnitude <= range then n = n + 1 end end
+        return n
+    end
+    local up = Vector3.new(0, height, 0)
+    local best, bestN = nil, inRange(tp + up)
+    -- the target must stay inside the range from the hover point
+    local maxOff = math.sqrt(range * range - height * height) - 2
+    local function try(sum, k)
+        if k < 2 then return end
+        local c = sum / k
+        local off = Vector3.new(c.X - tp.X, 0, c.Z - tp.Z)
+        if off.Magnitude > maxOff then off = off.Unit * maxOff end
+        local at = tp + off
+        local n = inRange(at + up)
+        if n > bestN then best, bestN = at, n end
+    end
+    -- the centre of every mob around, and the centre of the ones within reach of the target
+    local s1, k1, s2, k2 = Vector3.zero, 0, Vector3.zero, 0
+    for _, q in ipairs(pts) do
+        s1, k1 = s1 + q, k1 + 1
+        if (q - tp).Magnitude <= range then s2, k2 = s2 + q, k2 + 1 end
+    end
+    try(s1, k1)
+    try(s2, k2)
+    P.at, P.n = best, bestN
+    return best
 end
 
 -- ============================================================================
@@ -3354,7 +3476,7 @@ local function farmTick()
             local cur = Farm.target
             if not enemyOk(cur) then return nil end
             -- a mob in or at the water (knocked into the sea, on a low deck) with a low stand, or "Below": not into the sea
-            return Farm.dry(hoverCF(cur.HumanoidRootPart))
+            return Farm.dry(hoverCF(cur.HumanoidRootPart, X.packCenter(cur)))
         end, State.speed, false)
     end
 
@@ -4087,7 +4209,7 @@ function Macro.play(name)
 end
 
 local function updateHookEnabled()
-    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas
+    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas or State.learnSeat
 end
 
 HookState.sink = function(remote, method, args)
@@ -4100,11 +4222,26 @@ HookState.sink = function(remote, method, args)
         if State.fastAttack then X.fastCapture(remote, method, args) end
         if X.giftCapture then X.giftCapture(remote, method, args) end
         if X.xmasCapture then X.xmasCapture(remote, method, args) end
+        if X.seatCapture then X.seatCapture(remote, method, args) end
         if State.remoteLog and remoteLimiter(name, os.clock()) then
             local parts = {}
             for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
             Log.add("remote", name .. ":" .. method .. "(" .. table.concat(parts, ", ") .. ")")
         end
+    end)
+end
+-- 9.2j: calls another script sends (the user ran another hub: "use this maybe it will help you"). Only logged, never
+-- learned from: the hit, quest, gift and Christmas learners above see the game's own calls only.
+HookState.execSink = function(remote, method, args)
+    pcall(function()
+        if not (State.remoteLog and State.remoteLogExec) then return end
+        local name = remote.Name
+        if not remoteLimiter("exec:" .. name, os.clock()) then return end
+        local path, p, n = name, remote.Parent, 0
+        while p and p ~= game and n < 4 do path, p, n = p.Name .. "." .. path, p.Parent, n + 1 end
+        local parts = {}
+        for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
+        Log.add("remote", "[another script] " .. path .. ":" .. method .. "(" .. table.concat(parts, ", ") .. ")")
     end)
 end
 
@@ -4154,6 +4291,9 @@ local function installRemoteHook()
                 if not (Cap.checkcaller and checkcaller()) and not X.own then
                     local sink = HookState.sink
                     if sink then task.defer(sink, self, method, table.pack(...)) end
+                elseif HookState.logExec and not X.own and HookState.execSink then
+                    -- 9.2j: a call of another executor script (Misc > "Remote logger: other scripts' calls too"), logged only
+                    task.defer(HookState.execSink, self, method, table.pack(...))
                 end
             end
             return old(self, ...)
@@ -4622,6 +4762,9 @@ function X.getBoat(force)
             local at = dealer + Vector3.new(0, 3, 0)
             local t0, sets = os.clock(), 0
             B.last = "flying to " .. tostring(dealerName)
+            local hrp0 = getHRP()
+            Log.add("sea", string.format("boats: flying to %s at %s%s", tostring(dealerName), tostring(dealer),
+                hrp0 and string.format(", %.0f studs", (hrp0.Position - dealer).Magnitude) or ""))
             local h0 = getHum()
             if h0 and X.seatedOn(h0) then -- off the seat first, or the flight drags that boat along
                 h0.Sit = false
@@ -4649,7 +4792,7 @@ function X.getBoat(force)
             -- 2. open him: his shop may have to be open before the server sells
             if dealerModel then
                 local used = X.interact(dealerModel)
-                Log.add("info", string.format("boats: at %s, %d interaction(s) used", tostring(dealerName), used))
+                Log.add("sea", string.format("boats: at %s, %d interaction(s) used", tostring(dealerName), used))
                 task.wait(0.5)
             end
             -- 3. buy: your team's version of the chosen boat first, then the name as chosen
@@ -4667,7 +4810,7 @@ function X.getBoat(force)
                 B.tries = B.tries + 1
                 local said = formatValue(res, 0)
                 answers[#answers + 1] = name .. ": " .. tostring(okI) .. " " .. said
-                Log.add("info", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
+                Log.add("sea", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
                 local t1, newBoat = os.clock(), nil
                 while os.clock() - t1 < 6 and not X.ownBoat() do
                     task.wait(0.25)
@@ -4716,6 +4859,323 @@ function X.getBoat(force)
         end
     end)
 end
+-- ============================================================================
+-- 9.2k Learn boat seat, and the boarding log. The user's 9.2i report: on the seat Part the hub's touch left
+-- "Humanoid.Sit false, SeatPart none"; 9.2j sends RE/ServerSeat Sit (the game's call at the chimney room's cannon),
+-- unverified on a boat. This learns the game's real call: while the namecall hook runs (Cap.hook), HookState.sink hands
+-- every call of the game's own scripts to X.seatCapture, which keeps the last 3 s. When you sit in your own boat by hand
+-- (X.seatedOn, your root within SitReach of its seat Part, and the hub did not put you on the seat or send a seat call
+-- in the 3 s before), the calls of the SeatLearnBefore s before are scored: naming the seat or the boat counts most, then
+-- a word of SeatLearnWords; a call the game sends over and over counts nothing. The best one is kept per place in
+-- Config.SeaEvent.SeatLearnFile, and X.sitOnBoat sends it before RE/ServerSeat, with the boat, seat and character of
+-- that moment in place of the ones you sat on.
+-- ============================================================================
+X.seatLearn = { recent = {}, shapes = {}, nShapes = 0, loaded = false, places = {}, replays = 0, wasOn = nil, last = "nothing learned yet" }
+function X.seatCapture(remote, method, args)
+    local SL = X.seatLearn
+    if not State.learnSeat or State.unloaded or typeof(remote) ~= "Instance" or type(args) ~= "table" then return end
+    local now = os.clock()
+    local a1 = args[1]
+    local shape = remote.Name .. ":" .. tostring(method) .. "/" .. tostring(args.n) .. "/" .. (type(a1) == "string" and a1 or typeof(a1))
+    local sh = SL.shapes[shape]
+    if not sh or now - sh.t0 > 30 then
+        if not sh then SL.nShapes = SL.nShapes + 1 end
+        if SL.nShapes > 300 then SL.shapes, SL.nShapes = {}, 1 end
+        sh = { n = 0, t0 = now }
+        SL.shapes[shape] = sh
+    end
+    sh.n = sh.n + 1
+    local r = SL.recent
+    while r[1] and now - r[1].t > 3 do table.remove(r, 1) end
+    if #r >= 40 then table.remove(r, 1) end
+    r[#r + 1] = { t = now, remote = remote, method = method, args = args, shape = shape }
+end
+-- a word of the list (SeatLearnWords by default) at the start of a word in s ("RE/ServerSeat" has "seat",
+-- "SetPosition" has no "sit")
+function X.seatWordy(s, list)
+    s = string.lower((string.gsub(tostring(s), "(%l)(%u)", "%1 %2")))
+    for tok in string.gmatch(s, "%a+") do
+        for _, w in ipairs(list or Config.SeaEvent.SeatLearnWords) do
+            if string.sub(tok, 1, #w) == w then return w end
+        end
+    end
+    return nil
+end
+-- a value of the learned call: the seat, the boat, your character and you become slots (filled with the ones of the
+-- moment when it is sent again), other objects their path, other values as the macro recorder keeps them (encodeArg)
+function X.seatEnc(v, ctx, depth)
+    if typeof(v) == "Instance" then
+        if ctx.seat and v == ctx.seat then return { t = "slot", s = "seat" } end
+        if ctx.boat and v == ctx.boat then return { t = "slot", s = "boat" } end
+        if ctx.char and v == ctx.char then return { t = "slot", s = "char" } end
+        if ctx.boat and v:IsDescendantOf(ctx.boat) then return { t = "slot", s = "boat", c = v.Name } end
+        if ctx.char and v:IsDescendantOf(ctx.char) then return { t = "slot", s = "char", c = v.Name } end
+        if v == LocalPlayer then return { t = "slot", s = "player" } end
+        return encodeArg(v)
+    end
+    if type(v) == "table" then
+        if depth >= 3 then return nil end
+        local e = {}
+        for k, x in pairs(v) do
+            if #e >= 20 or not (type(k) == "string" or type(k) == "number") then return nil end
+            local ek, ex = encodeArg(k), X.seatEnc(x, ctx, depth + 1)
+            if not (ek and ex) then return nil end
+            e[#e + 1] = { k = ek, v = ex }
+        end
+        return { t = "tbl", e = e }
+    end
+    return encodeArg(v)
+end
+function X.seatDec(d, ctx, depth)
+    if type(d) ~= "table" then return nil, false end
+    if d.t == "slot" then
+        local base = (d.s == "player" and LocalPlayer) or ctx[d.s]
+        if typeof(base) ~= "Instance" then return nil, false end
+        if d.c == nil then return base, true end
+        if type(d.c) ~= "string" then return nil, false end
+        if d.s == "boat" and ctx.seat and ctx.seat.Name == d.c then return ctx.seat, true end
+        local x = base:FindFirstChild(d.c, true)
+        return x, x ~= nil
+    end
+    if d.t == "tbl" then
+        if depth >= 3 or type(d.e) ~= "table" then return nil, false end
+        local out = {}
+        for _, kv in ipairs(d.e) do
+            if type(kv) ~= "table" then return nil, false end
+            local k, okK = decodeArg(kv.k, resolvePath)
+            local v, okV = X.seatDec(kv.v, ctx, depth + 1)
+            if not (okK and okV) or k == nil then return nil, false end
+            out[k] = v
+        end
+        return out, true
+    end
+    return decodeArg(d, resolvePath)
+end
+-- score and reason of one captured call for the boat you sat in
+function X.seatScore(c, ctx)
+    local never = Config.SeaEvent.SeatLearnNever
+    local seatHit, boatHit, word, deny = false, false, X.seatWordy(c.remote.Name), X.seatWordy(c.remote.Name, never)
+    local function visit(v, depth)
+        if typeof(v) == "Instance" then
+            if v == ctx.seat then
+                seatHit = true
+            elseif ctx.boat and (v == ctx.boat or v:IsDescendantOf(ctx.boat)) then
+                boatHit = true
+            end
+        elseif type(v) == "string" then
+            word = word or X.seatWordy(v)
+            deny = deny or X.seatWordy(v, never)
+        elseif type(v) == "table" and depth < 3 then
+            for k, x in pairs(v) do
+                visit(k, depth + 1)
+                visit(x, depth + 1)
+            end
+        end
+    end
+    for i = 1, c.args.n do visit(c.args[i], 0) end
+    local score = (seatHit and 12 or 0) + (boatHit and 8 or 0) + (word and 5 or 0)
+    local why = {}
+    if seatHit then why[#why + 1] = "names the seat" end
+    if boatHit then why[#why + 1] = "names your boat" end
+    if word then why[#why + 1] = "says \"" .. word .. "\"" end
+    local sh = X.seatLearn.shapes[c.shape]
+    if sh and sh.n > 3 then score, why = 0, { "the game sends it over and over" } end
+    local key = X.keyRemotes and X.keyRemotes()
+    if (key and c.remote == key) or Config.HitKey.NotHitCalls[c.remote.Name] then score, why = 0, { "a hit call" } end
+    if deny then score, why = 0, { "says \"" .. deny .. "\": a purchase or trade is never sent again" } end
+    return score, (#why > 0 and table.concat(why, ", ") or "nothing about seats")
+end
+function X.seatRecOk(r)
+    return type(r) == "table" and type(r.path) == "string" and (r.method == "FireServer" or r.method == "InvokeServer")
+        and type(r.n) == "number" and r.n >= 0 and r.n <= 20 and type(r.args) == "table" and #r.args == r.n
+        and type(r.short) == "string" and type(r.score) == "number"
+end
+function X.seatLearnLoad()
+    local SL = X.seatLearn
+    if SL.loaded then return end
+    SL.loaded = true
+    if not Cap.files then return end
+    local ok, data = pcall(function()
+        local f = Config.SeaEvent.SeatLearnFile
+        if not isfile(f) then return nil end
+        return HttpService:JSONDecode(readfile(f))
+    end)
+    if ok and type(data) == "table" and type(data.places) == "table" then
+        for pid, r in pairs(data.places) do
+            if type(pid) == "string" and X.seatRecOk(r) then SL.places[pid] = r end
+        end
+    end
+end
+function X.seatLearnSave()
+    if not Cap.files then return false end
+    return (pcall(function()
+        writefile(Config.SeaEvent.SeatLearnFile, HttpService:JSONEncode({ hub = VERSION, places = X.seatLearn.places }))
+    end))
+end
+-- the call learned for this server's place, or nil
+function X.seatLearned()
+    X.seatLearnLoad()
+    return X.seatLearn.places[tostring(game.PlaceId)]
+end
+-- you sat in your boat by hand at tSeat: pick the game's seat call from the calls just before
+function X.seatLearnPick(tSeat, ctx, how, dist)
+    local SL, cfg = X.seatLearn, Config.SeaEvent
+    local cands = {}
+    for _, c in ipairs(SL.recent) do
+        if c.t >= tSeat - cfg.SeatLearnBefore and c.t <= tSeat + 0.6 then cands[#cands + 1] = c end
+    end
+    local where = string.format("%s (by %s, root %.1f studs from it)", ctx.seat:GetFullName(), tostring(how), dist or -1)
+    if #cands == 0 then
+        SL.last = Cap.hook and string.format("seated by hand, but the game sent no call in the %d s before (it may seat you by touch on the server)", cfg.SeatLearnBefore)
+            or "seated by hand, but this executor has no hookmetamethod: the game's calls cannot be seen"
+        Log.add("sea", "learn boat seat: on " .. where .. ": " .. SL.last)
+        return nil
+    end
+    Log.add("sea", string.format("learn boat seat: seated by hand on %s; the game's %d call(s) around it:", where, #cands))
+    local best
+    for _, c in ipairs(cands) do
+        local score, why = X.seatScore(c, ctx)
+        local parts = {}
+        for i = 1, c.args.n do parts[i] = formatValue(c.args[i], 0) end
+        local short = c.remote:GetFullName() .. ":" .. c.method .. "(" .. table.concat(parts, ", ") .. ")"
+        local enc, okE = {}, true
+        for i = 1, c.args.n do
+            local e = X.seatEnc(c.args[i], ctx, 0)
+            if e == nil then okE = false break end
+            enc[i] = e
+        end
+        Log.add("sea", string.format("  %+.1f s: %s | score %d (%s)%s", c.t - tSeat, short, score, why, okE and "" or " | holds a value the hub cannot copy"))
+        if score >= 5 and okE and (not best or score > best.score or (score == best.score and c.t > best.t)) then
+            best = { t = c.t, path = c.remote:GetFullName(), method = c.method, n = c.args.n, args = enc, short = short, score = score, why = why }
+        end
+    end
+    if not best then
+        SL.last = "seated by hand, but none of the game's calls around it looked like a seat call"
+        Log.add("sea", "learn boat seat: " .. SL.last)
+        return nil
+    end
+    local cur = X.seatLearned()
+    if cur and cur.score > best.score then
+        SL.last = "kept the call learned before (it scored higher): " .. cur.short
+        Log.add("sea", "learn boat seat: " .. SL.last)
+        return cur
+    end
+    best.t, best.at, best.place = nil, os.time(), game.PlaceId
+    local sr = X.seatRemote()
+    local a1 = best.args[1]
+    best.serverSeat = (sr ~= nil and best.path == sr:GetFullName() and type(a1) == "table" and a1.v == cfg.SeatSit) or nil
+    SL.places[tostring(game.PlaceId)] = best
+    local saved = X.seatLearnSave()
+    SL.last = "learned " .. best.short .. " (" .. best.why .. ")" .. (saved and (", kept in " .. cfg.SeatLearnFile) or ", not kept in a file (no file API)")
+    Log.add("sea", "learn boat seat: " .. SL.last)
+    notify("Learn boat seat", "Learned the game's seat call: " .. best.short .. ". Start and Boat fly send it when they board you.", "ok")
+    return best
+end
+-- watches for you sitting down in your own boat by hand (Learn boat seat on)
+function X.seatLearnTick()
+    local SL = X.seatLearn
+    local hum, hrp = getHum(), getHRP()
+    -- standing (Sit false, no SeatPart): nothing to look at, so the boats are not scanned while you walk around
+    local sitting = hum and hrp and (hum.Sit or hum.SeatPart ~= nil)
+    local own = sitting and X.myBoat() or nil
+    local seat = own and X.boatSeatOf(own)
+    local on, how, dist = false, nil, nil
+    if seat then
+        local sp, sb, h = X.seatedOn(hum)
+        dist = (hrp.Position - seat.Position).Magnitude
+        on = sp ~= nil and (sp == seat or sb == own) and dist <= Config.SeaEvent.SitReach
+        how = h
+    end
+    if on and SL.wasOn == false then
+        local now = os.clock()
+        local hubT = math.max(X.sit.placedT or -1e9, X.seatCallT or -1e9)
+        if now - hubT < 3 then
+            SL.last = "seated by the hub's boarding (" .. tostring(X.sit.state) .. "), nothing to learn"
+        else
+            local ctx = { seat = seat, boat = own, char = hum.Parent }
+            -- the hook hands calls over a moment late (task.defer): look a little after
+            task.delay(0.6, function()
+                if State.unloaded then return end
+                local ok, err = pcall(X.seatLearnPick, now, ctx, how, dist)
+                if not ok then Log.add("sea", "learn boat seat: " .. tostring(err)) end
+            end)
+        end
+    end
+    SL.wasOn = on
+end
+function X.seatLearnSet(on)
+    State.learnSeat = on and true or false
+    if State.learnSeat and Cap.hook then installRemoteHook() end
+    updateHookEnabled()
+    X.seatLearn.wasOn = nil
+    if State.learnSeat then
+        startLoop("seatLearn", 0.2, X.seatLearnTick)
+        if not Cap.hook then
+            notifyOnce("seatlearnhook", "Learn boat seat", "This executor has no hookmetamethod: the game's calls cannot be seen here, so no seat call can be learned (Sea diagnose says so too).", "warn")
+        end
+    else
+        stopLoop("seatLearn")
+        X.seatLearn.recent = {}
+    end
+end
+-- sends the learned call for this boat: true and what was sent; false and why not (nil: nothing learned here)
+function X.seatReplay(seat, boat)
+    local SL = X.seatLearn
+    local rec = X.seatLearned()
+    if not rec then return false, nil end
+    local remote = resolvePath(rec.path)
+    local cls = remote and remote.ClassName
+    local okClass = (rec.method == "FireServer" and (cls == "RemoteEvent" or cls == "UnreliableRemoteEvent"))
+        or (rec.method == "InvokeServer" and cls == "RemoteFunction")
+    if not okClass then
+        SL.last = "the learned call's remote " .. rec.path .. " is not in this server"
+        return false, SL.last
+    end
+    local ctx = { seat = seat, boat = boat, char = LocalPlayer.Character }
+    local args = { n = rec.n }
+    for i = 1, rec.n do
+        local v, ok = X.seatDec(rec.args[i], ctx, 0)
+        if not ok then
+            SL.last = "argument " .. i .. " of the learned call could not be rebuilt for this boat"
+            return false, SL.last
+        end
+        args[i] = v
+    end
+    SL.replays = SL.replays + 1
+    X.seatCallT = os.clock()
+    X.fireOwn(remote, rec.method, args)
+    return true, "the learned call " .. rec.path .. ":" .. rec.method
+end
+-- what the seat shows now: Humanoid.Sit, SeatPart, a weld between you and the seat, seated or not
+function X.seatState(seat)
+    local hum, hrp = getHum(), getHRP()
+    if not hum then return "no character" end
+    local char = hum.Parent
+    local weld = "no weld to you"
+    for _, j in ipairs((seat and seat.Parent) and seat:GetChildren() or {}) do
+        local a, b = X.jointEnds(j)
+        if a and b and char and (a:IsDescendantOf(char) or b:IsDescendantOf(char)) then
+            weld = j.ClassName .. " " .. j.Name .. " to you"
+            break
+        end
+    end
+    local sp, _, how = X.seatedOn(hum)
+    return string.format("Humanoid.Sit %s, SeatPart %s, %s, %s%s", tostring(hum.Sit), hum.SeatPart and hum.SeatPart.Name or "none", weld,
+        sp and ("seated (by " .. tostring(how) .. ")") or "not seated",
+        (seat and hrp) and string.format(", root %.1f studs from the seat", (hrp.Position - seat.Position).Magnitude) or "")
+end
+-- one sea log line per boarding try (what was sent) and one 0.5 s later (what it left); the first 6 tries of a boarding
+-- in full, then every 10th
+function X.seatLogSent(sent, seat)
+    local S = X.sit
+    S.calls = (S.calls or 0) + 1
+    local n = S.calls
+    if n > 6 and n % 10 ~= 0 then return end
+    Log.add("sea", string.format("boarding try %d: sent %s", n, #sent > 0 and table.concat(sent, "; ") or "nothing (no seat call or touch in this executor)"))
+    task.delay(0.5, function()
+        if not State.unloaded then Log.add("sea", string.format("boarding try %d, 0.5 s later: %s", n, X.seatState(seat))) end
+    end)
+end
 -- Auto sea event, Auto drive and Start get a boat when you have none
 function X.boatWanted() return State.seaAuto or State.autoDrive or State.seaStart end
 -- onto your boat's seat, vihieufarm's way (root onto the seat part, then wait for Humanoid.Sit); true when seated.
@@ -4729,6 +5189,10 @@ function X.sitOnBoat(boat)
     local cur, curBoat = X.seatedOn(hum)
     if cur and (cur == seat or curBoat == boat or cur:IsDescendantOf(boat)) then
         if S.waitUntil > 0 then clearGoal("boatseat") end
+        if (S.calls or 0) > 0 then
+            Log.add("sea", string.format("boarding: seated after %d try(s): %s", S.calls, X.seatState(seat)))
+            S.calls = 0
+        end
         S.waitUntil, S.state = 0, "seated"
         return true
     end
@@ -4736,6 +5200,7 @@ function X.sitOnBoat(boat)
     local function onSeat() return seat.CFrame * CFrame.new(cfg.BoardOffset) end
     -- standing on the seat part: hold you there until the game seats you (it seats on touch)
     if S.seat == seat and os.clock() < S.waitUntil and not cur then
+        S.placedT = os.clock()
         pcall(function()
             hrp.CFrame = onSeat()
             hrp.AssemblyLinearVelocity = Vector3.zero
@@ -4772,42 +5237,91 @@ function X.sitOnBoat(boat)
     end
     S.state = "on the seat, waiting for the game to seat you"
     S.seat, S.waitUntil = seat, os.clock() + cfg.SitWait
+    S.placedT = os.clock()
     pcall(function()
         hrp.CFrame = onSeat()
         hrp.AssemblyLinearVelocity = Vector3.zero
     end)
+    local sent = {}
+    -- 9.2k: first the call the game sent when you sat in your boat by hand (Sea > Learn boat seat), for this boat
+    local learned, what = X.seatReplay(seat, boat)
+    if learned then
+        S.state = "on the seat, sent the learned seat call"
+        sent[#sent + 1] = what
+    elseif what then
+        sent[#sent + 1] = "not the learned call (" .. what .. ")"
+    end
+    local rec = learned and X.seatLearned()
     -- 9.2j: ask the server to seat you, the way the game itself does it (Config.SeaEvent.SeatRemote). The user's 9.2i
-    -- report: standing on the seat Part and touching it left "Humanoid.Sit false, SeatPart none"
-    if X.serverSeat(cfg.SeatSit, seat) then S.state = "on the seat, asked the server to seat you (RE/ServerSeat Sit)" end
+    -- report: standing on the seat Part and touching it left "Humanoid.Sit false, SeatPart none". Not twice when the
+    -- learned call is this one.
+    if not (rec and rec.serverSeat) and X.serverSeat(cfg.SeatSit, seat) then
+        S.state = learned and "on the seat, sent the learned seat call and RE/ServerSeat Sit" or "on the seat, asked the server to seat you (RE/ServerSeat Sit)"
+        sent[#sent + 1] = "RE/ServerSeat Sit"
+    end
     -- the seat part's touch, for executors that can send one (a script-made seat may sit you on Touched)
     if Cap.touch and type(firetouchinterest) == "function" then
         pcall(firetouchinterest, hrp, seat, 0)
         task.delay(0.1, function() pcall(firetouchinterest, hrp, seat, 1) end)
+        sent[#sent + 1] = "touch (firetouchinterest)"
     end
     -- a prompt or click detector on the seat part itself, only when it has one (none is known; Sea diagnose lists them)
-    if seat:FindFirstChildWhichIsA("ProximityPrompt", true) or seat:FindFirstChildWhichIsA("ClickDetector", true) then X.interact(seat) end
+    if seat:FindFirstChildWhichIsA("ProximityPrompt", true) or seat:FindFirstChildWhichIsA("ClickDetector", true) then
+        X.interact(seat)
+        sent[#sent + 1] = "the seat's prompt / click detector"
+    end
     if X.isSeat(seat) then
         task.delay(0.2, function()
             local h = getHum()
             if h and not X.seatedOn(h) and seat.Parent then pcall(function() seat:Sit(h) end) end
         end)
+        sent[#sent + 1] = "Seat:Sit"
     end
+    X.seatLogSent(sent, seat)
     return false
 end
--- sailing (vihieufarm): seated, the root goes toward the goal at speed; the boat follows on the seat weld
-X.sail = { moved = 0, noclip = {} }
+-- sailing (vihieufarm): seated, the root goes toward the goal at speed; the boat follows on the seat weld.
+-- 9.2k, their mover exactly: an anchored invisible helper part (their "Rip_Indra") goes toward the goal at the sail
+-- speed and your root is put onto it every frame. The part keeps its own place, so when the game puts the boat back a
+-- little the next frame goes on from the part, not from where the boat was put (9.2j stepped on from your root, and a
+-- boat held back each frame never got anywhere). Over SailHelperReach studs apart (a respawn, a teleport) the part
+-- comes back to you, as theirs does. Moved by hand each frame (a linear tween), so a new goal counts at once. The
+-- height stays yours (on the water).
+X.sail = { moved = 0, noclip = {}, helper = nil, win = nil, stuck = 0, lastWin = nil }
+function X.sailHelperPart(hrp)
+    local S = X.sail
+    local p = S.helper
+    if p and p.Parent then return p, false end
+    p = Instance.new("Part")
+    p.Name = "BrandzSailHelper"
+    p.Size = Vector3.new(1, 1, 1)
+    p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery = true, false, false, false
+    p.Transparency = 1
+    p.CFrame = hrp.CFrame
+    p.Parent = Workspace
+    S.helper = p
+    return p, true
+end
 function X.sailMove(target, speed, dt)
     local hum, hrp = getHum(), getHRP()
     local seat = X.seatedOn(hum)
     if not (seat and hrp) then return false end
     dt = math.min(dt, 1 / 30)
+    local S = X.sail
     local pos = hrp.Position
-    local flat = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
+    local helper, fresh = X.sailHelperPart(hrp)
+    local at = helper.Position
+    if fresh or S.helperSeat ~= seat or (at - pos).Magnitude > Config.SeaEvent.SailHelperReach then at = pos end
+    S.helperSeat = seat
+    at = Vector3.new(at.X, pos.Y, at.Z)
+    local flat = Vector3.new(target.X - at.X, 0, target.Z - at.Z)
     if flat.Magnitude < 1 then return true end
     local step = math.min(flat.Magnitude, speed * dt)
-    local newPos = pos + flat.Unit * step
+    local newPos = at + flat.Unit * step
     if not isFiniteVec(newPos) then return false end
-    hrp.CFrame = CFrame.lookAt(newPos, newPos + flat.Unit)
+    local cf = CFrame.lookAt(newPos, newPos + flat.Unit)
+    helper.CFrame = cf
+    hrp.CFrame = cf
     hrp.AssemblyLinearVelocity = Vector3.zero
     X.sail.moved = X.sail.moved + step
     -- through rocks and other boats (vihieufarm turns the boat's collisions off while sailing)
@@ -4827,6 +5341,50 @@ function X.sailRestore()
     for p in pairs(X.sail.noclip) do if p.Parent then pcall(function() p.CanCollide = true end) end end
     X.sail.noclip = {}
     X.sail.ncBoat = nil -- the next sailMove takes the collisions off again at once
+    local h = X.sail.helper
+    X.sail.helper, X.sail.helperSeat, X.sail.win = nil, nil, nil
+    if h then pcall(function() h:Destroy() end) end
+end
+-- 9.2k: every SailWatch s while sailing, one sea log line: how far the boat really went (its seat), how far the hub moved
+-- it, how far it is to the goal. A seated boat that stays put (the user: "it doesn't move to the level 6 zone") gets a line
+-- of its own with who owns the boat on the network (isnetworkowner, when the executor has it). seat nil: not sailing.
+function X.sailWatch(seat, to, what)
+    local S = X.sail
+    if not (seat and seat.Parent and to) then
+        S.win = nil
+        return
+    end
+    local now, pos = os.clock(), seat.Position
+    local w = S.win
+    if not w or w.seat ~= seat or w.to ~= to then
+        S.win = { seat = seat, to = to, t = now, pos = pos, moved = S.moved }
+        return
+    end
+    local span = now - w.t
+    if span < Config.SeaEvent.SailWatch then return end
+    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+    local real = (flat(pos) - flat(w.pos)).Magnitude
+    local asked = S.moved - w.moved
+    local left = (flat(to) - flat(pos)).Magnitude
+    S.win = { seat = seat, to = to, t = now, pos = pos, moved = S.moved }
+    S.lastWin = { real = real, asked = asked, span = span, left = left }
+    Log.add("sea", string.format("sailing to %s: the boat moved %.0f studs in %.0f s (the hub moved it %.0f), %.0f studs to go",
+        tostring(what), real, span, asked, left))
+    if real < math.max(20, asked * 0.2) then
+        S.stuck = S.stuck + 1
+        local owner = "isnetworkowner: not in this executor"
+        if type(isnetworkowner) == "function" then
+            local okO, mine = pcall(isnetworkowner, seat)
+            owner = not okO and ("isnetworkowner failed: " .. tostring(mine))
+                or (mine and "isnetworkowner(seat) true: you own the boat" or "isnetworkowner(seat) false: the server owns the boat, so what the hub moves is put back")
+        end
+        local why = asked < 1 and "the hub's sail mover did not run (Auto sea event or Start must be on, with no target in sight)"
+            or "the hub moved it on the helper part every frame, but it stayed"
+        local _, _, how = X.seatedOn(getHum())
+        Log.add("sea", string.format("sailing: seated, but the boat does not move (%.0f studs in %.0f s): %s; %s; seated by %s",
+            real, span, why, owner, tostring(how)))
+        notifyOnce("sailstuck", "Sea", "You sit in your boat but it does not move. The Console (sea) says why; send it with Sea diagnose.", "warn")
+    end
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -5283,6 +5841,12 @@ end
 function X.seaSailGoal(hrp)
     local sea = X.seaName()
     local n = #Spots.list
+    -- 9.2k: Start sails to the danger zone its card names (Sea 3), also when you have saved spots (those were sailed
+    -- to first, so Start could sail to a saved island spot instead of the zone)
+    if State.seaStart and sea == "Sea 3" then
+        local z = Config.SeaEvent.Zones[State.seaZone]
+        if z then return z, "danger zone " .. State.seaZone end
+    end
     if n > 0 then
         Sea.patrolIdx = ((Sea.patrolIdx - 1) % n) + 1
         local sp = Spots.list[Sea.patrolIdx]
@@ -5321,6 +5885,7 @@ local function seaTick()
     end
     local best = X.seaPick(hrp)
     if best then
+        X.sailWatch(nil)
         local kind = X.seaKind(best.inst)
         local seatNow = X.seatedOn(hum)
         if seatNow then
@@ -5367,6 +5932,7 @@ local function seaTick()
     local own = X.myBoat()
     if not own then
         Sea.sailTo = nil
+        X.sailWatch(nil)
         if State.seaBuyBoat or State.seaStart then -- Start buys when you have none, whatever the buy toggle says
             Sea.phase = "getting a boat: " .. tostring(X.boatBuy.last)
             X.getBoat()
@@ -5378,6 +5944,7 @@ local function seaTick()
     end
     if not X.sitOnBoat(own) then
         Sea.sailTo = nil
+        X.sailWatch(nil)
         Sea.phase = "boarding your " .. own.Name .. ": " .. tostring(X.sit.state)
         return
     end
@@ -5386,6 +5953,8 @@ local function seaTick()
     Sea.sailTo = to
     local d = (Vector3.new(to.X, 0, to.Z) - Vector3.new(hrp.Position.X, 0, hrp.Position.Z)).Magnitude
     Sea.phase = d < State.driveArrive and ("waiting at " .. what) or string.format("sailing to %s, %.0f studs", what, d)
+    -- 9.2k: the sea log says every SailWatch s how far the boat really went (and when it does not move at all)
+    X.sailWatch(d >= State.driveArrive and (X.seatedOn(hum)) or nil, to, what)
 end
 maid:Give(RunService.Heartbeat:Connect(function(dt)
     if not (State.seaAuto and Sea.sailTo) or Sea.target then return end
@@ -5424,10 +5993,22 @@ end
 --   and its fight toggles). It runs on Auto sea event's engine (State.seaAuto); off stops the purchase flight, the
 --   boarding, the sailing and the aim, and puts boat collisions, the camera and the goals back (refreshSeaLoop).
 -- ============================================================================
-X.seaFlow = { step = 0, lastStep = 0, text = "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails to the sea events." }
+X.seaFlow = { step = 0, lastStep = 0, text = "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails." }
+-- 9.2k: where Start sails, for its card (X.seaSailGoal's order under Start)
+function X.seaDestText()
+    local sea = X.seaName()
+    local zone = "danger zone " .. tostring(State.seaZone)
+    if sea == "Sea 3" then return zone .. " (Sea 3)" end
+    if #Spots.list > 0 then return string.format("your %d saved spot(s) in turn", #Spots.list) end
+    if sea == "Sea 2" then return string.format("%.0f studs straight out to sea (the Second Sea has no danger zones)", Config.SeaEvent.SailOut) end
+    return zone .. " in the Third Sea"
+end
 function X.seaFlowStatus()
     local F = X.seaFlow
-    if not State.seaStart then return F.text end
+    if not State.seaStart then
+        local dest = X.seaDestText()
+        return F.text .. " Sails to: " .. dest .. (dest:find("^danger zone") and " (Advanced: sea events > Danger zone)." or ".")
+    end
     local hum, hrp = getHum(), getHRP()
     if X.seaName() == "Sea 1" then
         F.step = 1
@@ -5467,7 +6048,24 @@ function X.seaFlowTick()
         F.lastStep = F.step
         notify("Start", text, "ok")
     end
+    X.seaFlowLog(text)
     if UI.seaStartLbl then UI.seaStartLbl.Set(text) end
+end
+-- 9.2k Start's step log (the user: "it doesn't fly, it doesn't move to the level 6 zone"): one sea log line each time
+-- what Start does changes (its text with the numbers left out), with the numbers of that moment; while the same thing
+-- goes on, one line every SailWatch s when the numbers moved (the flights to the dealer and to your boat). Sailing has
+-- lines of its own (X.sailWatch), the boarding tries too (X.seatLogSent).
+function X.seaFlowLog(text)
+    local F = X.seaFlow
+    local key = F.step .. "|" .. (string.gsub(text, "%-?%d[%d%.]*", "#"))
+    local now = os.clock()
+    if key ~= F.logKey then
+        F.logKey, F.logT, F.logText = key, now, text
+        Log.add("sea", "Start: " .. text)
+    elseif text ~= F.logText and now - F.logT >= Config.SeaEvent.SailWatch and not (F.step == 4 and Sea.sailTo) then
+        F.logT, F.logText = now, text
+        Log.add("sea", "Start: " .. text)
+    end
 end
 function X.seaStartSet(on)
     local F = X.seaFlow
@@ -5482,11 +6080,12 @@ function X.seaStartSet(on)
         B.t, B.pauseUntil, B.fails = -1e9, 0, 0 -- a tap on Start tries at once, also after earlier failures
         State.seaStart, State.seaAuto = true, true
         Sea.patrolIdx, Sea.sailStart = 1, nil
-        F.step, F.lastStep = 0, 0
+        F.step, F.lastStep, F.logKey = 0, 0, nil
+        X.sit.state, X.sit.calls = "not tried yet", 0 -- the log shows this run's boarding, not an earlier one
+        Log.add("sea", "Start: on, sails to " .. X.seaDestText()) -- before the loops: their first lines come at once
         if UI.autoSeaToggle then UI.autoSeaToggle.Set(true, true) end
         refreshSeaLoop()
         startLoop("seaflow", 0.25, X.seaFlowTick)
-        Log.add("sea", "Start: on")
     else
         State.seaStart = false
         stopLoop("seaflow")
@@ -7812,7 +8411,7 @@ end
 end)()
 -- HP lost since the last call by everything that was hit
 function X.watchDamage(now)
-    local f, lost = X.fast, 0
+    local f, lost, nHurt = X.fast, 0, 0
     local hrp = getHRP()
     for m, hp in pairs(f.seenHP) do
         local hum = m.Parent and m:FindFirstChildOfClass("Humanoid")
@@ -7824,7 +8423,7 @@ function X.watchDamage(now)
         else
             if hum.Health < hp then
                 lost = lost + hp - math.max(hum.Health, 0)
-                f.hurtBy[m] = now
+                f.hurtBy[m], nHurt = now, nHurt + 1
                 local root = m:FindFirstChild("HumanoidRootPart")
                 if hrp and root then
                     local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
@@ -7845,6 +8444,7 @@ function X.watchDamage(now)
         f.hits = f.hits + 1
         f.hurtT = now
     end
+    f.frameHurt = nHurt -- 9.2k: enemies that lost HP in this frame (X.stormFrame)
     -- 9.2i: damage per second over all enemies, whichever sender runs (fast attack or the storm; the state line shows it)
     f.dpsAcc = (f.dpsAcc or 0) + lost
     if now - (f.dpsT or 0) >= 1 then
@@ -8341,6 +8941,40 @@ function X.bflyRestoreMovers()
     end
     B.movers, B.seen, B.boat = {}, {}, nil
 end
+-- 9.2k phones: the touch joystick as the game's standard control script reads it, Roblox's PlayerModule
+-- (LocalPlayer.PlayerScripts.PlayerModule, require(...):GetControls():GetMoveVector(): camera-relative, forward is -Z,
+-- right is +X). Blox Fruits boats have a seat Part (no Throttle / Steer) and Humanoid.MoveDirection may stay zero in a
+-- seat, so a phone had no input that reached Boat fly (the user: "it doesn't fly"). The controls object is kept;
+-- a failed require is tried again after 10 s. Whether the executor's require hands back the game's own controls is
+-- unverified here: Sea diagnose says what it read.
+X.pm = { controls = nil, t = -1e9, why = "not read yet" }
+function X.moveVector()
+    local P = X.pm
+    if not P.controls then
+        if os.clock() - P.t < 10 then return nil end
+        P.t = os.clock()
+        local ok, res = pcall(function()
+            local ps = LocalPlayer:FindFirstChildOfClass("PlayerScripts") or LocalPlayer:FindFirstChild("PlayerScripts")
+            local pm = ps and ps:FindFirstChild("PlayerModule")
+            if not (pm and pm:IsA("ModuleScript")) then error("LocalPlayer.PlayerScripts.PlayerModule not found") end
+            local mod = require(pm)
+            if type(mod) ~= "table" or type(mod.GetControls) ~= "function" then error("PlayerModule has no GetControls") end
+            local c = mod:GetControls()
+            if type(c) ~= "table" or type(c.GetMoveVector) ~= "function" then error("GetControls() gave no GetMoveVector") end
+            return c
+        end)
+        if not ok then
+            P.why = tostring(res)
+            return nil
+        end
+        P.controls, P.why = res, "read"
+    end
+    local ok, v = pcall(function() return P.controls:GetMoveVector() end)
+    if ok and typeof(v) == "Vector3" and isFiniteVec(v) then return v end
+    P.why = ok and ("GetMoveVector gave " .. typeof(v)) or ("GetMoveVector failed: " .. tostring(v))
+    P.controls, P.t = nil, os.clock()
+    return nil
+end
 -- your input while seated: keys on PC; on phones the joystick drives the VehicleSeat (Throttle / Steer), while
 -- Humanoid.MoveDirection stays zero in a seat (9.2f read only MoveDirection, so on a phone the boat only hovered)
 function X.bflyInput(hum, seat, look, right)
@@ -8355,6 +8989,9 @@ function X.bflyInput(hum, seat, look, right)
     if key(Enum.KeyCode.E) or key(Enum.KeyCode.PageUp) then move = move + Vector3.yAxis end
     if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) or key(Enum.KeyCode.PageDown) then move = move - Vector3.yAxis end
     if move.Magnitude > 0.01 then return move, "keys" end
+    -- 9.2k: the joystick through the PlayerModule (forward follows the camera, also up and down: look up to climb)
+    local mv = X.moveVector()
+    if mv and Vector3.new(mv.X, 0, mv.Z).Magnitude > 0.05 then return look * -mv.Z + right * mv.X, "PlayerModule joystick" end
     if seat:IsA("VehicleSeat") then
         local okT, thr = pcall(function() return seat.ThrottleFloat end)
         local okS, steer = pcall(function() return seat.SteerFloat end)
@@ -8378,6 +9015,25 @@ function X.bflyInput(hum, seat, look, right)
     -- phones whose joystick reaches neither the seat nor the Humanoid: fly on where the camera looks
     if State.boatFlyAuto then return look, "forward on its own" end
     return Vector3.zero, nil
+end
+-- 9.2k Sea diagnose: which input Boat fly would use right now, and what each source reads
+function X.bflyInputNow()
+    local hum = getHum()
+    local seat = hum and X.seatedOn(hum)
+    local live = "not seated (sit in your boat first)"
+    if hum and seat then
+        local cam = Workspace.CurrentCamera
+        local look = cam and cam.CFrame.LookVector or seat.CFrame.LookVector
+        local right = cam and cam.CFrame.RightVector or seat.CFrame.RightVector
+        local _, from = X.bflyInput(hum, seat, look, right)
+        live = from or "none (no input this moment)"
+    end
+    local mv = X.moveVector()
+    local md = hum and hum.MoveDirection
+    return string.format("live now: %s | last used while flying: %s | PlayerModule controls: %s%s | Humanoid.MoveDirection %s | keep flying forward %s",
+        live, tostring(X.bfly.from or "none yet"), X.pm.controls and "read" or tostring(X.pm.why),
+        mv and string.format(", move vector (%.2f, %.2f, %.2f)", mv.X, mv.Y, mv.Z) or "",
+        md and string.format("(%.2f, %.2f, %.2f)", md.X, md.Y, md.Z) or "?", State.boatFlyAuto and "on" or "off")
 end
 function X.boatFlyFrame(dt)
     local B = X.bfly
@@ -8403,6 +9059,7 @@ function X.boatFlyFrame(dt)
     local look = cam and cam.CFrame.LookVector or seat.CFrame.LookVector
     local right = cam and cam.CFrame.RightVector or seat.CFrame.RightVector
     local move, from = X.bflyInput(hum, seat, look, right)
+    if from then B.from = from end
     local pivot = boat:GetPivot()
     local pos = pivot.Position
     if move.Magnitude > 0.01 then pos = pos + move.Unit * math.min(move.Magnitude, 1) * State.boatFlySpeed * dt end
@@ -8479,6 +9136,8 @@ function X.stormLevel(now)
     local S = X.storm
     local cap = math.clamp(math.floor(State.stormCalls), 1, 6)
     if not State.stormAuto then S.level = cap return cap end
+    -- 9.2k: while the calls are paced (X.stormPace) one call goes out a beat; the steps are measured again after it
+    if S.pace then S.level, S.winDmg, S.winT = 1, 0, 0 return 1 end
     if S.level > cap then S.level = cap end
     -- 9.2i: while weapons are measured (X.bw) the damage changes with the weapon, not with the calls: the level stays
     if X.bw.phase == "measure" then
@@ -8512,16 +9171,89 @@ function X.stormLevel(now)
     end
     return S.level
 end
+-- 9.2k: the paced storm. 9.2j's slowest step was one call a frame (about 60 a second, twice that with the keyed twin,
+-- which is a call as well). A server that stops counting hits that come too fast (the user's 9.2i report: 8 hits a
+-- second counted, 12 a second did not, then no damage for a second) counted none of them: the storm, and One Click
+-- with it, hurt nothing there. Now, as God mode's beat (X.godGate): one call a frame landing nothing for 1.5 s from the
+-- closest stand (or where you stand yourself) = paced calls, at most 8 a second, halved with the keyed twin. No damage
+-- for 0.8 s slows the pace (never below 2 a second, at most once in 3 s) and holds it 4 s; the pace that stopped counting
+-- is not reached again for 60 s (85 % of it at most). While hits land it rises 20 % every 2 s, up to the rate fast attack's tuner found
+-- counting (X.fast, when it found one), else 8 a second; at that ceiling with hits landing for 20 s, one call a frame is
+-- tried again. Only with "Storm: auto calls" on: a fixed number of calls a frame is sent as set.
+function X.paceCap()
+    local f = X.fast
+    local sp = f.phase == "use" and f.best and X.speeds[f.best.speed or 0]
+    if sp and sp.pace and sp.pace > 0 then return math.max(2, 1 / sp.pace) end
+    return 1 / X.speeds[X.startSpeed].pace
+end
+function X.stormPace(now, lost, quiet, perBeat, blind)
+    local S = X.storm
+    local P = S.pace
+    if not State.stormAuto then S.pace = nil return true end
+    if P and X.bw.phase ~= "measure" and not blind then
+        local cap = X.paceCap()
+        -- landed: hits counted at this pace (not the last hits of the pace before it, one round trip late)
+        if lost > 0 then
+            P.hurtT = now
+            if now - P.changeT > 0.3 then P.landed = true end
+        end
+        if now - P.seenT > 1.5 then P.hurtT = math.max(P.hurtT, now) end -- targets just came: give the hits time to land
+        P.seenT = now
+        local top = cap
+        if P.bad and now - P.badT < 60 then top = math.min(top, math.max(2, P.bad * 0.85)) end
+        P.rate = math.min(P.rate, cap)
+        if now - P.hurtT > (quiet or 0.8) then
+            -- 3 s between slow-downs: a server that blocks for a while after a flood keeps blocking a bit after the pace
+            -- that caused it is gone. A pace that landed, or that a rise just reached, is the one too fast: remembered
+            -- and cut to 70 %. One that never landed after a slow-down or the start (still blocked from before) is halved.
+            if quiet and now - P.cutT > 3 then
+                local guilty = P.landed or P.raised
+                if guilty then P.bad, P.badT = P.rate, now end
+                P.rate = math.max(2, P.rate * (guilty and 0.7 or 0.5))
+                P.cutT, P.holdUntil, P.hurtT, P.cuts, P.landed, P.raised, P.changeT = now, now + 4, now, P.cuts + 1, false, false, now
+            end
+            P.topT = nil
+        else
+            if now > P.holdUntil and now - P.upT > 2 and now - P.hurtT < 0.5 and P.rate < top then
+                P.rate, P.upT, P.landed, P.raised, P.changeT = math.min(top, P.rate * 1.2), now, false, true, now
+            end
+            if P.rate >= cap - 0.01 and now - P.hurtT < 0.5 then
+                P.topT = P.topT or now
+                if now - P.topT > 20 then
+                    S.pace, S.hurtT = nil, now
+                    Log.add("info", "hit storm: paced calls count at the most fast attack found, trying one call a frame again")
+                    return true
+                end
+            else
+                P.topT = nil
+            end
+        end
+    elseif not P then
+        -- weapons being measured (X.bw) keep the pace as it is and do not start one; a stand move starts the wait again
+        if X.bw.phase == "measure" or not (S.level == 1 and quiet and now - math.max(S.callHurtT or now, S.standT or -1e9) > math.max(quiet, 1.2)) then return true end
+        P = { rate = math.max(2, math.min(X.paceCap(), 8) / perBeat), nextT = now, hurtT = now, seenT = now, cutT = now, holdUntil = now, upT = now,
+            cuts = 0, landed = false, changeT = now }
+        S.pace = P
+        Log.add("warn", string.format("hit storm: one call a frame lands nothing, pacing the calls (%.1f a second)", P.rate))
+    end
+    if now < P.nextT then return false end
+    P.nextT = math.max(P.nextT + 1 / P.rate, now - 0.05)
+    return true
+end
 -- 9.2c: where to stand while the storm hits. With the storm on, the Auto engine's tests (which picked the height) do not
 -- run, so 9.2 hovered at your Height setting even when the server counts no hit from there ("no damage from above").
 -- Now: mobs in range, the hub is moving you (farm, aura, gifts) and no damage for 1.2 s = one stand closer
 -- (X.stands: your height, 16, 8, 5, then 4 beside). While hits land, after 60 s it tries one stand higher again.
-function X.stormStand(now, lost)
+function X.stormStand(now, lost, landedHere)
     local S, f = X.storm, X.fast
     if lost > 0 then S.hurtT, S.goodStand = now, f.stand end
     if S.state ~= "hitting" then S.hurtT = now return end
     if State.goal == nil then return end -- you stand where you want: nothing to move
-    if now - S.hurtT > 1.2 and now - (S.standT or -1e9) > 1.2 and f.stand < #X.stands then
+    -- 9.2k: not within 3 s of a change of the pace (X.stormPace, God mode's beat): a server that blocked hits that came
+    -- too fast counts again only a moment after they slow down; moving closer then was no help (sim, flood rule)
+    local G, P = X.god, S.pace
+    if (P and now - P.changeT < 3) or (State.hitSpeed == "God mode" and now - (G.changeT or -1e9) < 3) then return end
+    if now - S.hurtT > (landedHere and 2 or 1.2) and now - (S.standT or -1e9) > 1.2 and f.stand < #X.stands then
         f.stand, S.standT, S.hurtT = f.stand + 1, now, now
         Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff())))
     elseif lost > 0 and f.stand > 1 and now - (S.standT or -1e9) > 60 and S.goodStand == f.stand then
@@ -8618,7 +9350,14 @@ function X.stormFrame()
     S.lastT = now
     local char, hrp, hum = LocalPlayer.Character, getHRP(), getHum()
     if not (char and hrp and hum and hum.Health > 0) then S.state = "no character" return end
+    -- 9.2k: the pace (X.stormPace, X.godGate) and the call steps must see whether the CALLS count. The game's own swing
+    -- (below, S.swingFor) hurts one enemy a swing: a frame in which one enemy lost HP within 0.6 s of a swing is the
+    -- swing's; two or more at once, or one with no swing around, is the calls'. 9.2j's beat and steps counted the swing's
+    -- damage as the calls': where the calls stopped counting and only swings landed, nothing slowed down (sim, flood rule).
+    local swingMob = S.swingFor
     local lost = X.watchDamage(now)
+    local callLost = lost
+    if lost > 0 and (X.fast.frameHurt or 0) <= 1 and now - (S.swingT or -1e9) < 0.6 then callLost = 0 end
     S.dmgAcc = S.dmgAcc + lost
     if S.state == "hitting" then
         -- 9.2d: a window in which the mobs changed (one died, new ones came, you moved to the next group) measures the
@@ -8628,7 +9367,7 @@ function X.stormFrame()
         if S.mobs ~= S.winMobs or S.level ~= S.winLevel then S.winDmg, S.winT, S.winMobs, S.winLevel, S.settleUntil = 0, 0, S.mobs, S.level, now + 0.4 end
         if now >= (S.settleUntil or 0) then
             S.winT = S.winT + dt
-            S.winDmg = S.winDmg + lost / math.max(S.mobs, 1)
+            S.winDmg = S.winDmg + callLost / math.max(S.mobs, 1) -- 9.2k: the calls' damage, not the swing's
         end
     else
         S.winDmg, S.winT, S.winMobs, S.winLevel = 0, 0, nil, nil
@@ -8650,17 +9389,29 @@ function X.stormFrame()
         return
     end
     if State.noCooldown then X.clearCooldown(now) end
+    if S.state ~= "hitting" then S.callLandT = nil end
+    if callLost > 0 or S.state ~= "hitting" then S.callHurtT = now end
+    if callLost > 0 then S.callLandT = now end
+    -- the calls landed from this stand and then stopped: the stand is not the problem, the pace is (a server that stops
+    -- counting hits that come too fast blocks after a first burst). The pace may slow down from here, after 1.2 s
+    -- without damage instead of 0.8 s: a server with a hit budget a second leaves gaps shorter than that (sim).
+    local landedHere = S.callLandT ~= nil and S.callLandT > (S.standT or -1e9)
+    -- one enemy, and it is the one being swung at: whether the calls count cannot be told apart from the swing
+    local blind = swingMob ~= nil and mobs == 1 and recs[1].model == swingMob
     local head = recs[1].part
     local keyed = State.stormKeyed and type(bit32) == "table"
     if keyed then
         local kr, ks = X.keyRemotes()
         keyed = kr ~= nil and ks ~= nil
     end
-    X.stormStand(now, lost)
+    X.stormStand(now, callLost, landedHere) -- 9.2k: the calls' damage; a landing swing says nothing about the stand
     local god = State.hitSpeed == "God mode"
     local driven = State.goal ~= nil
-    if god and not X.godGate(now, lost, true, not driven or X.fast.stand >= #X.stands) then S.state = "hitting" return end
+    -- 9.2k: seconds without damage before the pace may slow down (nil: not yet, the stand moves first)
+    local quiet = (not driven or X.fast.stand >= #X.stands) and 0.8 or (landedHere and 1.2) or nil
+    if god and not X.godGate(now, blind and lost or callLost, true, quiet) then S.state = "hitting" return end
     local calls = god and 1 or X.stormLevel(now)
+    if not god and not X.stormPace(now, callLost, quiet, keyed and 2 or 1, blind) then S.state = "hitting" return end
     X.fast.nHit, X.fast.sendT = mobs, now
     for _, r in ipairs(recs) do X.named[r.model] = (X.named[r.model] or 0) + calls end
     for _ = 1, calls do
@@ -8682,7 +9433,7 @@ function X.stormFrame()
         S.swingT, S.swings = now, (S.swings or 0) + 1
         attackOnce()
     end
-    if State.hitSpeed == "God mode" then
+    if god and now >= (X.god.liteUntil or 0) then
         X.godPart1(char, tool)
         X.godPart3(char, hrp, tool)
     end
@@ -8701,21 +9452,36 @@ X.god = { p1 = 0, p3 = 0, cu = nil, cuT = -1e9, rate = nil, nextT = 0, hurtT = 0
 -- 9.2b: God mode is paced. All three loops share one beat of "God mode hits per second" (the slider is the most it
 -- uses). A server that stops counting hits when they come too fast is noticed (mobs in range, no damage for 0.8 s):
 -- the beat is halved (never below 4 a second) and held for 10 s; while hits land it rises 20 % every 2 s back to the slider.
-function X.godGate(now, lost, hasTargets, mayCut)
+function X.godGate(now, lost, hasTargets, quiet)
     local G = X.god
     local cap = math.max(4, State.godRate)
     G.rate = math.min(G.rate or math.min(10, cap), cap)
-    if lost > 0 then G.hurtT = now end
+    if lost > 0 then
+        G.hurtT = now
+        if now - (G.changeT or -1e9) > 0.3 then G.landed = true end -- 9.2k: hits counted at this beat
+    end
     if not hasTargets then G.seenT = now return false end
     if now - G.seenT > 1.5 then G.hurtT = math.max(G.hurtT, now) end -- targets just came: give the hits time to land
     G.seenT = now
-    if now - G.hurtT > 0.8 then
-        -- no damage: first the storm moves you closer (X.stormStand); only from the closest spot is it the pace
-        if mayCut and now - (G.cutT or -1e9) > 1 then
+    if now - G.hurtT > (quiet or 0.8) then
+        -- no damage: first the storm moves you closer (X.stormStand); only from the closest spot is it the pace.
+        -- 9.2k: quiet = seconds without damage before a slow-down, nil = not here (X.stormFrame)
+        if quiet and now - (G.cutT or -1e9) > 1 then
+            if G.rate <= 4.01 then
+                -- 9.2k: the slowest beat still lands nothing. Parts 1 and 3 send a call per enemy each beat (9 calls a beat
+                -- for 6 mobs, 36 a second at the slowest beat): they pause, so a beat is the storm's call and its keyed
+                -- twin. 20 s, doubled when it happens again soon after (at most 160 s); then they are tried again.
+                G.liteHold = (G.liteT and now - G.liteT < (G.liteHold or 0) + 60) and math.min((G.liteHold or 20) * 2, 160) or 20
+                G.liteT, G.liteUntil = now, now + G.liteHold
+            end
+            if G.landed or G.raised then G.bad, G.badT = G.rate, now end
             G.rate, G.cutT, G.holdUntil, G.hurtT, G.cuts = math.max(4, G.rate * 0.5), now, now + 10, now, G.cuts + 1
+            G.landed, G.raised, G.changeT = false, false, now
         end
     elseif now > G.holdUntil and now - G.upT > 2 and now - G.hurtT < 0.5 then
-        G.rate, G.upT = math.min(cap, G.rate * 1.2), now
+        -- 9.2k: the beat that stopped counting is not reached again for 60 s (85 % of it at most)
+        local top = (G.bad and now - G.badT < 60) and math.max(4, math.min(cap, G.bad * 0.85)) or cap
+        if G.rate < top then G.rate, G.upT, G.landed, G.raised, G.changeT = math.min(top, G.rate * 1.2), now, false, true, now end
     end
     if now < G.nextT then return false end
     G.nextT = math.max(G.nextT + 1 / G.rate, now - 0.05)
@@ -8823,11 +9589,11 @@ function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
     return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit (hurt now: %d) | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, (X.standoff()), S.mobs, S.parts, (X.hitSummary(os.clock())), State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+        S.state, (X.standoff()), S.mobs, S.parts, (X.hitSummary(os.clock())), State.hitSpeed == "God mode" and "1 call per God mode beat" or (State.stormAuto and S.pace) and string.format("paced: %.1f calls a second (one a frame landed nothing; %d slow-downs)", S.pace.rate, S.pace.cuts) or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
         .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",
-            X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) or "")
+            X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) .. (os.clock() < (X.god.liteUntil or 0) and " (paused: the slowest beat landed nothing)" or "") or "")
 end
 
 -- 9.2h self-test of hitting and farm. report(kind, text), kind = "pass" | "fail" | "warn" | "info". Without opts.live
@@ -14745,8 +15511,12 @@ local seaTab = win.Tab("Sea")
 -- else is in the Advanced sections, each with a line on what it does
 seaTab.Section("Start here")
 UI.seaStartToggle = seaTab.Toggle("Start: get a boat, board it and sail (one tap)", false, function(v) X.seaStartSet(v) end,
-    "Buys a boat only if you have none (flies to the boat dealer), goes to your boat, boards it, sails to the sea-event area and fights there with the fight toggles in Advanced: sea events. Tap again to stop")
-UI.seaStartLbl = seaTab.Label(X.seaFlow.text)
+    "Buys a boat only if you have none (flies to the boat dealer), goes to your boat, boards it, sails to the danger zone below (Lv 6 unless you pick another in Advanced: sea events) and fights there with the fight toggles in Advanced: sea events. Tap again to stop")
+UI.seaStartLbl = seaTab.Label(X.seaFlowStatus())
+-- 9.2k: the game's seat call, learned from you (see X.seatLearn)
+UI.learnSeatToggle = seaTab.Toggle("Learn boat seat (sit in your boat by hand once)", State.learnSeat, function(v) X.seatLearnSet(v) end,
+    "Records the call the game sends when you sit in your own boat yourself, keeps it for this server place and sends it when Start or Boat fly boards you. Needs hookmetamethod (Delta has it)")
+if State.learnSeat then X.seatLearnSet(true) end
 seaTab.Section("Advanced: sea events")
 local beastToggle, autoSeaToggle
 -- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
@@ -14828,7 +15598,10 @@ seaTab.Dropdown("Drive method", { "Sail", "Steer" }, State.driveMethod, function
     if v ~= "Sail" then X.sailRestore() end
 end)
 seaTab.Label("Sail: you and the boat are moved straight at the target (vihieufarm). Steer: the old velocity steering")
-seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v) State.seaZone = v end)
+seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v)
+    State.seaZone = v
+    if UI.seaStartLbl then UI.seaStartLbl.Set(X.seaFlowStatus()) end -- the Start card names the zone
+end)
 seaTab.Label("The Sea 3 danger zone (vihieufarm's spots) that Start, Auto sea event and Danger zone mode sail to")
 UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
 seaTab.Label("The saved spot for Spot mode (the Teleport tab saves spots)")
@@ -14920,6 +15693,23 @@ seaTab.Label("The boat speed the velocity push starts from")
         local sr = X.seatRemote()
         add(sr and "pass" or "warn", "seat call (game's own, seen at the chimney room's cannon): " .. (sr and sr:GetFullName() or "Modules.Net RE/ServerSeat not found")
             .. string.format(" | sent %d time(s) this session", X.seatCalls or 0))
+        -- 9.2k: the seat call learned from you sitting in your boat by hand, the joystick Boat fly reads, the sailing
+        local SL, rec = X.seatLearn, X.seatLearned()
+        local recText = rec and string.format("%s | %s | score %d | learned %s | sent %d time(s) this session", rec.short, tostring(rec.why), rec.score,
+            type(rec.at) == "number" and os.date("!%Y-%m-%d %H:%M UTC", rec.at) or "?", SL.replays) or nil
+        if not Cap.hook then
+            add("warn", "learned boat seat call: Learn boat seat needs hookmetamethod and this executor has none, so the game's calls cannot be seen"
+                .. (recText and (" | kept from before: " .. recText) or ""))
+        else
+            add(rec and "pass" or "info", string.format("learned boat seat call (place %d): %s | Learn boat seat %s | last: %s", game.PlaceId,
+                recText or "none yet: with Learn boat seat on, sit in your own boat by hand once", State.learnSeat and "on" or "off", tostring(SL.last)))
+        end
+        add(X.pm.controls and "pass" or "warn", "boat fly input: " .. X.bflyInputNow())
+        local S, W = X.sail, X.sail.lastWin
+        add((S.stuck or 0) > 0 and "warn" or "info", string.format("sailing: helper part %s | last %s | seated-but-not-moving %d time(s) | moved %.0f studs in all",
+            (S.helper and S.helper.Parent) and "in use" or "not in use",
+            W and string.format("%.0f s: the boat moved %.0f studs (the hub moved it %.0f), %.0f to go", W.span, W.real, W.asked, W.left) or "window: none yet",
+            S.stuck or 0, S.moved))
         local boat = seat and X.boatModel(seat) or mb
         if boat then
             local kinds = {}
@@ -19335,16 +20125,19 @@ end)()
     function X.ocBoostLevel(level)
         local B = Config.OneClickBoost
         if not (OC.on and State.ocBoost and level) then return nil end
-        if level >= B.FromLevel and level < B.UntilLevel then return B.MobLevel end
+        if level >= B.FromLevel and level < (State.ocBoostUntil or B.UntilLevel) then return B.MobLevel end
         return nil
     end
     function X.ocBoostQuest(level)
         local lv = X.ocBoostLevel(level)
         if not lv then return nil end
-        local q = QuestDB.pick(lv)
+        -- 9.2k: the user's rule names level 150, so Farm > quest level offset is taken back out; and the message names the
+        -- level of the quest picked (a lower one when the level 150 quest's mob is not in this server)
+        local q = QuestDB.pick(lv - (tonumber(State.questOffset) or 0))
         if q and q.mob and q ~= OC.boostTold then
             OC.boostTold = q
-            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d.", level, q.mob, lv, Config.OneClickBoost.UntilLevel), "ok")
+            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d, then quests for your level.", level, q.mob,
+                math.floor(tonumber(q.minLevel) or lv), State.ocBoostUntil or Config.OneClickBoost.UntilLevel), "ok")
         end
         return q
     end
@@ -19357,7 +20150,10 @@ end)()
     tab.Section("Level farm")
     tab.BigButton("Auto farm to max", "Quests • right sea • no hit cooldown", function() OC.tapMax() end, "trend")
     tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v) State.ocBoost = v end,
-        "Until level " .. Config.OneClickBoost.UntilLevel .. ", without their quest; then quests for your level as usual")
+        "The level " .. Config.OneClickBoost.MobLevel .. " quest's mobs (Sea 1: the Skylands), without their quest, until the level below; then quests for your level as usual")
+    State.ocBoostUntil = State.ocBoostUntil or Config.OneClickBoost.UntilLevel
+    tab.Slider("Farm the level " .. Config.OneClickBoost.MobLevel .. " mobs until level", Config.OneClickBoost.FromLevel + 5, Config.OneClickBoost.MobLevel,
+        State.ocBoostUntil, function(v) State.ocBoostUntil = math.floor(v) end, 1, "")
     local status = tab.Label("Auto farm to max: OFF")
     local stats = tab.Label("Level: ? | Points: ?")
     -- the real state of the farm decides, never a remembered flag: other features can stop the farm too
@@ -19407,6 +20203,9 @@ end)()
         -- 9.2j: Bring is on by default now; the stop puts back what the user had before the start
         if OC.prevBring == nil then OC.prevBring = { bring = State.bring, all = State.bringAll } end
         setReg("Farm/Bring every kind of mob", true)
+        -- 9.2k: skills on bosses and crowds (X.fsk) while One Click runs; the stop puts back what the user had
+        if OC.prevSkills == nil then OC.prevSkills = State.farmSkills == true end
+        if X.vim then setReg("Farm/Skills on bosses and crowds", true) end
         -- vihieufarm hits mobs within 60 studs ("Magnitude <= 60"); further ones may be out of the server's reach, so the
         -- pull (bring every kind) brings them in instead of a longer range (9.2g used 80)
         if State.stormRange < 60 then setReg("Farm/Storm range", 60) end
@@ -19452,6 +20251,8 @@ end)()
         OC.prevBring = nil
         setReg("Farm/Bring mobs", pb.bring == true)
         setReg("Farm/Bring every kind of mob", pb.all == true)
+        if OC.prevSkills ~= nil then setReg("Farm/Skills on bosses and crowds", OC.prevSkills) end
+        OC.prevSkills = nil
         setReg("Farm/Freeze mobs", false)
         setReg("Stats/Auto add points", false)
         clearGoal()
@@ -19563,6 +20364,345 @@ end)()
         end
         notifyOnce("seahint", "Auto farm", string.format("%s lives in another sea. Level %.0f fits %s%s. Until then I farm the best quest that exists here.",
             mob, level, want, here and "" or (" (place " .. tostring(game.PlaceId) .. " is not in my list, so I cannot tell which sea this is)")), "err")
+    end
+    -- 9.2j fighting styles, asked by the user (Dec 2026): "do all the quests it needs to, like get God Human ... an option
+    -- ... to get all the styles". Config.FightingStyles holds the plan, vihieufarm's buy calls and the recalled needs. The
+    -- farm trains the style you hold (weapon Melee); mastery is read where the client sees it (the tool, getInventory).
+    -- A need that cannot be read here (keys, quests, materials, an unreadable mastery) is named, never faked: the server's
+    -- answer to the call decides, and is kept for the Test tab.
+    tab.Section("Fighting styles")
+    do
+        local FSC = Config.FightingStyles
+        local FS = { on = false, run = nil, target = FSC.Target, styles = {}, inv = nil, invTypes = {}, invN = 0, invT = -1e9,
+            invWhy = "not asked yet", held = nil, step = "off", prevWeapon = nil, prevRotate = nil, training = false,
+            file = string.format(FSC.File, tostring(LocalPlayer.UserId)) }
+        X.fs = FS
+        for _, st in ipairs(FSC.Plan) do
+            FS.styles[st.name] = { tries = 0, fails = 0, nextT = 0, answer = nil, owned = false, mastery = nil, from = nil }
+        end
+        local function planOf(name)
+            for _, st in ipairs(FSC.Plan) do if st.name == name then return st end end
+            return nil
+        end
+        -- what an earlier session learned (owned, last mastery seen), per account
+        local function save()
+            if not Cap.files then return end
+            local out = {}
+            for name, k in pairs(FS.styles) do
+                if k.owned or k.mastery then out[name] = { owned = k.owned, mastery = k.mastery, from = k.from } end
+            end
+            pcall(function() writefile(FS.file, HttpService:JSONEncode(out)) end)
+        end
+        if Cap.files then
+            local ok, d = pcall(function() return isfile(FS.file) and HttpService:JSONDecode(readfile(FS.file)) or nil end)
+            if ok and type(d) == "table" then
+                for name, v in pairs(d) do
+                    local k = FS.styles[name]
+                    if k and type(v) == "table" then
+                        k.owned = v.owned == true
+                        k.mastery = isFiniteNum(v.mastery) and v.mastery or nil
+                        k.from = type(v.from) == "string" and v.from or nil
+                    end
+                end
+            end
+        end
+        local function fmt(v, depth)
+            depth = depth or 0
+            if type(v) ~= "table" then return formatValue(v, 1) end
+            if depth >= 2 then return "{...}" end
+            local parts, n = {}, 0
+            for key, val in pairs(v) do
+                n = n + 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = tostring(key) .. "=" .. fmt(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        local function callText(call)
+            local parts = {}
+            for _, a in ipairs(call) do parts[#parts + 1] = type(a) == "string" and ("\"" .. a .. "\"") or tostring(a) end
+            return "CommF_(" .. table.concat(parts, ", ") .. ")"
+        end
+        local function num(n)
+            local s = tostring(math.floor(n))
+            local out = string.reverse((string.gsub(string.reverse(s), "(%d%d%d)", "%1,")))
+            return (string.gsub(out, "^(%-?),", "%1"))
+        end
+        -- one CommF_ call of the hub's own (X.own: the remote logger and the learners skip it), at most `timeout` s
+        local function invoke(call, timeout)
+            local rf = Res.CommF()
+            if not rf then return false, "ReplicatedStorage.Remotes.CommF_ not found" end
+            local box = { done = false }
+            X.own = true
+            task.spawn(function()
+                local ok, r = pcall(function() return rf:InvokeServer(table.unpack(call)) end)
+                box.ok, box.r, box.done = ok, r, true
+            end)
+            X.own = false
+            local t0 = os.clock()
+            while not box.done and os.clock() - t0 < timeout do task.wait(0.1) end
+            if not box.done then return false, string.format("no answer in %d s", timeout) end
+            if not box.ok then return false, "error: " .. tostring(box.r) end
+            return true, box.r
+        end
+        -- CommF_("getInventory"), at most every InventoryEvery s; its entries by Name, and how many of each Type it had
+        function X.fsInventory(force)
+            if not force and os.clock() - FS.invT < FSC.InventoryEvery then return FS.inv end
+            FS.invT = os.clock()
+            local ok, r = invoke({ FSC.InventoryCall }, FSC.Timeout)
+            if not ok then FS.invWhy = r return FS.inv end
+            if type(r) ~= "table" then FS.invWhy = "answered " .. fmt(r) return FS.inv end
+            local byName, types, n = {}, {}, 0
+            for _, e in pairs(r) do
+                n = n + 1
+                if n > 3000 then break end
+                if type(e) == "table" then
+                    local ty = tostring(e.Type or "?")
+                    types[ty] = (types[ty] or 0) + 1
+                    if type(e.Name) == "string" then byName[e.Name] = e end
+                end
+            end
+            FS.inv, FS.invTypes, FS.invN, FS.invWhy = byName, types, n, nil
+            return byName
+        end
+        -- a style tool's mastery and where it was read, or nil
+        function X.fsMasteryOf(tool)
+            for _, key in ipairs(FSC.MasteryNames) do
+                local a = tool:GetAttribute(key)
+                if isFiniteNum(a) then return a, "tool attribute " .. key end
+                local v = tool:FindFirstChild(key)
+                if v and v:IsA("ValueBase") then
+                    local okV, val = pcall(function() return tonumber(v.Value) end)
+                    if okV and isFiniteNum(val) then return val, "tool child " .. key end
+                end
+            end
+            local e = FS.inv and FS.inv[tool.Name]
+            local m = e and tonumber(e.Mastery)
+            if isFiniteNum(m) then return m, "getInventory" end
+            return nil, nil
+        end
+        -- the melee tools in your Backpack and Character
+        function X.fsHeld()
+            local out = {}
+            local function scan(c)
+                for _, t in ipairs(c and c:GetChildren() or {}) do
+                    if t:IsA("Tool") and (t.ToolTip == TipOf["Melee"] or t:GetAttribute("WeaponType") == "Melee") then
+                        local m, from = X.fsMasteryOf(t)
+                        out[#out + 1] = { tool = t, name = t.Name, mastery = m, from = from, plan = planOf(t.Name) ~= nil }
+                    end
+                end
+            end
+            scan(LocalPlayer.Character)
+            scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+            return out
+        end
+        local function haveTool(name)
+            for _, h in ipairs(X.fsHeld()) do if h.name == name then return true end end
+            return false
+        end
+        -- what you hold and what getInventory lists go into the memory; returns the plan style you hold
+        local function learn()
+            local changed, cur = false, nil
+            for _, h in ipairs(X.fsHeld()) do
+                if h.plan then
+                    cur = cur or h
+                    local k = FS.styles[h.name]
+                    if not k.owned then k.owned, changed = true, true end
+                    if h.mastery and k.mastery ~= h.mastery then k.mastery, k.from, changed = h.mastery, h.from, true end
+                end
+            end
+            for name, e in pairs(FS.inv or {}) do
+                local k = FS.styles[name]
+                if k then
+                    local m = tonumber(e.Mastery)
+                    if not k.owned then k.owned, changed = true, true end
+                    if isFiniteNum(m) and k.mastery ~= m and not (cur and cur.name == name and cur.mastery) then
+                        k.mastery, k.from, changed = m, "getInventory", true
+                    end
+                end
+            end
+            FS.held = cur
+            if changed then save() end
+            return cur
+        end
+        local function seaNum()
+            local s = X.seaName()
+            return s and tonumber(string.match(s, "%d+")) or nil
+        end
+        -- what a plan style waits for: block (read and not met) and unknown (not readable here)
+        function X.fsMissing(st)
+            local block, unknown = {}, {}
+            local sea = seaNum()
+            if st.sea then
+                if not sea then unknown[#unknown + 1] = "which sea this is"
+                elseif sea < st.sea then block[#block + 1] = "Sea " .. st.sea end
+            end
+            local beli = X.beli()
+            if st.beli then
+                if not beli then unknown[#unknown + 1] = "your Beli"
+                elseif beli < st.beli then block[#block + 1] = string.format("%s Beli (you have %s)", num(st.beli), num(beli)) end
+            end
+            local frags = numberValue(LocalPlayer:FindFirstChild("Data"), "Fragments")
+            if st.fragments then
+                if not frags then unknown[#unknown + 1] = "your Fragments"
+                elseif frags < st.fragments then block[#block + 1] = string.format("%s Fragments (you have %s)", num(st.fragments), num(frags)) end
+            end
+            for _, need in ipairs(st.needs or {}) do
+                local k = FS.styles[need[1]]
+                if not (k and k.owned) then block[#block + 1] = need[1]
+                elseif not k.mastery then unknown[#unknown + 1] = need[1] .. " mastery"
+                elseif k.mastery < need[2] then block[#block + 1] = string.format("%s mastery %d (now %d)", need[1], need[2], k.mastery) end
+            end
+            return block, unknown
+        end
+        local function itemsText(st)
+            return (st.items and #st.items > 0) and ("; also needs " .. table.concat(st.items, ", ") .. " (not done for you)") or ""
+        end
+        -- the style's calls, then up to ToolWait s for its tool; a miss waits RetryFirst, then RetryLater s
+        local function buy(st, why, run)
+            local k = FS.styles[st.name]
+            k.tries = k.tries + 1
+            FS.step = why .. " " .. st.name
+            local answers = {}
+            for _, call in ipairs(st.calls) do
+                if FS.run ~= run then return false end
+                local ok, r = invoke(call, FSC.Timeout)
+                answers[#answers + 1] = callText(call) .. " -> " .. (ok and fmt(r) or tostring(r))
+            end
+            k.answer = table.concat(answers, " | ")
+            local t0, got = os.clock(), false
+            while os.clock() - t0 < FSC.ToolWait do
+                if haveTool(st.name) then got = true break end
+                task.wait(0.2)
+            end
+            if got then
+                k.owned, k.fails, k.nextT = true, 0, 0
+                save()
+                Log.add("info", string.format("fighting styles: %s %s: done (%s)", why, st.name, k.answer))
+                notify("Fighting styles", (why == "buying" and "Got " or "Holding ") .. st.name .. ".", "ok")
+                return true
+            end
+            k.fails = k.fails + 1
+            local wait = k.fails == 1 and FSC.RetryFirst or FSC.RetryLater
+            k.nextT = os.clock() + wait
+            Log.add("info", string.format("fighting styles: %s %s: no %s tool after %d s; the server answered: %s; again in %d s",
+                why, st.name, st.name, FSC.ToolWait, k.answer, wait))
+            return false
+        end
+        -- while a style is trained the farm hits with Melee (rotation off); the user's choice comes back afterwards
+        local function setWeapon(train)
+            if train then
+                if FS.prevWeapon == nil then FS.prevWeapon, FS.prevRotate = State.weaponType, State.weaponRotate end
+                if State.weaponType ~= "Melee" then setReg("Farm/Weapon", "Melee") end
+                if State.weaponRotate then setReg("Farm/Rotate weapon types", false) end
+                FS.training = true
+            elseif FS.prevWeapon ~= nil then
+                local w, r = FS.prevWeapon, FS.prevRotate
+                FS.prevWeapon, FS.prevRotate, FS.training = nil, nil, false
+                if State.weaponType ~= w then setReg("Farm/Weapon", w) end
+                if r and not State.weaponRotate then setReg("Farm/Rotate weapon types", true) end
+            end
+        end
+        local function tick(run)
+            X.fsInventory(false)
+            local cur = learn()
+            local target, last = FS.target, FSC.Plan[#FSC.Plan].name
+            -- 1. an owned style below the target (plan order; the last one is the goal and is not trained)
+            local trainee
+            for _, st in ipairs(FSC.Plan) do
+                local k = FS.styles[st.name]
+                if st.name ~= last and k.owned and k.mastery and k.mastery < target then trainee = st break end
+            end
+            if trainee then
+                local k = FS.styles[trainee.name]
+                if cur and cur.name == trainee.name then
+                    setWeapon(true)
+                    FS.step = string.format("training %s: mastery %d of %d (%s)%s", trainee.name, k.mastery, target, tostring(k.from),
+                        farmActive() and "" or "; no farm is running: start Auto farm to max")
+                    return
+                end
+                if os.clock() >= k.nextT then
+                    buy(trainee, "switching to", run)
+                    return
+                end
+            end
+            setWeapon(false)
+            -- 2. the first style you do not own
+            for _, st in ipairs(FSC.Plan) do
+                local k = FS.styles[st.name]
+                if not k.owned then
+                    local block, unknown = X.fsMissing(st)
+                    if #block > 0 then
+                        FS.step = "next " .. st.name .. ": waiting for " .. table.concat(block, ", ") .. itemsText(st)
+                        return
+                    end
+                    if os.clock() < k.nextT then
+                        FS.step = string.format("next %s: no tool after the calls (answer %s); asking again in %d s%s", st.name, tostring(k.answer),
+                            math.ceil(k.nextT - os.clock()), itemsText(st))
+                        return
+                    end
+                    buy(st, "buying", run)
+                    if not k.owned then
+                        FS.step = string.format("next %s: no tool after the calls (answer %s)%s%s", st.name, tostring(k.answer),
+                            #unknown > 0 and ("; not readable here: " .. table.concat(unknown, ", ")) or "", itemsText(st))
+                    end
+                    return
+                end
+            end
+            local unread = cur and not cur.mastery
+            FS.step = string.format("all %d styles owned%s", #FSC.Plan, unread and ("; the mastery of " .. cur.name .. " is not readable here") or "")
+        end
+        tab.Toggle("Get every fighting style (up to Godhuman)", false, function(v)
+            FS.on = v
+            if v then
+                local run = {}
+                FS.run = run
+                task.spawn(function()
+                    while FS.on and FS.run == run and not State.unloaded do
+                        local ok, err = pcall(tick, run)
+                        if not ok then
+                            FS.step = "stopped by an error: " .. tostring(err)
+                            Log.add("warn", "fighting styles: " .. tostring(err))
+                        end
+                        if FS.run == run then UI.fsLbl.Set("Fighting styles: " .. FS.step) end
+                        local t0 = os.clock()
+                        while FS.on and FS.run == run and os.clock() - t0 < FSC.Every do task.wait(0.25) end
+                    end
+                end)
+            else
+                FS.run = nil
+                setWeapon(false)
+                FS.step = "off"
+                UI.fsLbl.Set("Fighting styles: OFF")
+            end
+        end, "Buys Black Leg, Electro, Fishman Karate, Dragon Claw, Superhuman, Death Step, Sharkman Karate, Electric Claw, Dragon Talon and Godhuman in that order and trains each with the farm (weapon Melee) to the mastery below. Keys, quests and materials are not done for you: the status names them")
+        tab.Slider("Train each style to mastery", 1, 600, FSC.Target, function(v) FS.target = v end, 1)
+        UI.fsLbl = tab.Label("Fighting styles: OFF")
+        -- the Test tab: what is held, where its mastery comes from, what getInventory has, the plan's state. Read-only:
+        -- one getInventory call, no buying.
+        X.selfTest["styles"] = function(report, opts)
+            local held = X.fsHeld()
+            if #held == 0 then report("warn", "melee tools: none in Backpack or Character (ToolTip Melee or WeaponType Melee)") end
+            for _, h in ipairs(held) do
+                report(h.mastery and "pass" or "warn", string.format("melee tool: %s | %s | %s", h.name, h.plan and "in the plan" or "not in the plan",
+                    h.mastery and string.format("mastery %d from %s", h.mastery, h.from) or "mastery not readable (no Level or Mastery attribute or child, no getInventory entry)"))
+            end
+            X.fsInventory(true)
+            local types = {}
+            for ty, n in pairs(FS.invTypes) do types[#types + 1] = ty .. " " .. n end
+            table.sort(types)
+            report(FS.invWhy and "warn" or "pass", "CommF_(\"getInventory\"): " .. (FS.invWhy or string.format("%d entries; Types: %s", FS.invN,
+                #types > 0 and table.concat(types, ", ") or "none")))
+            for _, st in ipairs(FSC.Plan) do
+                local k = FS.styles[st.name]
+                local block, unknown = X.fsMissing(st)
+                report("info", string.format("%s: %s, mastery %s%s, tries %d%s | missing: %s%s%s", st.name, k.owned and "owned" or "not known as owned",
+                    k.mastery and tostring(k.mastery) or "?", k.from and (" (" .. k.from .. ")") or "", k.tries,
+                    k.answer and (", last answer: " .. k.answer) or "", #block > 0 and table.concat(block, ", ") or "nothing readable",
+                    #unknown > 0 and ("; not readable: " .. table.concat(unknown, ", ")) or "", itemsText(st)))
+            end
+            report("info", string.format("driver: %s | %s | target mastery %d | Farm > Weapon: %s", FS.on and "on" or "off", FS.step, FS.target, tostring(State.weaponType)))
+        end
     end
     -- From level 2800 quests and mobs give no more levels (told by the user). Said once per start, then the choice below.
     tab.Section("At max level")
@@ -19965,6 +21105,10 @@ remoteToggle = miscTab.Toggle("Remote logger", false, function(v)
     State.remoteLog = v
     updateHookEnabled()
 end, "Logs FireServer/InvokeServer from game scripts to Console")
+miscTab.Toggle("Remote logger: other scripts' calls too", false, function(v)
+    State.remoteLogExec = v
+    HookState.logExec = v
+end, "With the Remote logger on: also the calls another script you run sends (another hub), marked [another script]. Rejoin first if an older Brandz Hub ran in this server")
 miscTab.Button("Resolver status", function()
     local function line(name, v, extra)
         Log.add("probe", string.format("%-14s %s%s", name, v ~= nil and "OK" or "MISSING", extra and (" " .. extra) or ""))
@@ -20263,7 +21407,7 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         KeepLines = 400,    -- Console lines kept for the report (the Console tab itself keeps 150)
         SendLines = 200,
         RespawnWait = 20,   -- full test: how long to wait for a live character after a probe
-        Order = { "teleport", "sea", "hitting", "mobs", "christmas", "pvp", "raid" },
+        Order = { "teleport", "sea", "hitting", "mobs", "styles", "christmas", "pvp", "raid" },
     }
     X.testCfg = TC
     X.selfTest = X.selfTest or {}
