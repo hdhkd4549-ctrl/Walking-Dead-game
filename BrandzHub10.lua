@@ -289,7 +289,7 @@ local function pickFromDB(entries, level, available, prefer)
     local best
     for _, q in ipairs(entries) do
         if best and q.minLevel < best.minLevel then break end
-        if q.minLevel <= level and available(q.mob, q.count) then
+        if q.minLevel <= level and available(q.mob, q.count, q) then
             if not prefer or prefer(q) then return q end
             best = best or q
         end
@@ -493,6 +493,39 @@ local Config = {
     --   3. Stand next to the NPC and press Misc > Copy position, then paste it as giver.
     --   Entry: { minLevel = 1, maxLevel = 9, mob = "<exact name>", quest = "<arg1>", index = <arg2>, giver = Vector3.new(x, y, z) }
     Quests = {},
+    -- 9.2n: where the First Sea's quest givers and their mobs are, for an account that has learned no giver yet. Only the
+    -- islands near you are loaded (the user's log: workspace.Map holds those alone), so the next quest's NPC and mobs cannot
+    -- be seen from where you stand; 9.2m then took a lower quest or none at all. A fallback only (QuestDB.fallback): a learned
+    -- giver, the game's guide and a loaded quest NPC go first, and a row counts only in the First Sea and only while the
+    -- game's own Quests module lists that quest with that mob.
+    -- Every value: recalled from the public script github.com/hoang-VN1/Source- (TestStatusMaru_fixed.lua, its quest table,
+    -- read Dec 2026), unverified on this build; rounded to 0.1. A second public script (github.com/MUXHUB169/BloxFruits-Auto-farm)
+    -- has the same givers within 7 studs; the marines' starter quest is in the first one only. Key = quest name:index.
+    FirstSeaQuests = {
+        ["BanditQuest1:1"] = { mob = "Bandit", team = "Pirates", giver = Vector3.new(1059.4, 15.4, 1550.4), camp = Vector3.new(1046, 27, 1560.8) }, -- from level 1
+        ["MarineQuest:1"] = { mob = "Trainee", team = "Marines", giver = Vector3.new(-2709.7, 24.5, 2104.2), camp = Vector3.new(-2709.7, 24.5, 2104.2) }, -- 1
+        ["JungleQuest:1"] = { mob = "Monkey", giver = Vector3.new(-1598.1, 35.6, 153.4), camp = Vector3.new(-1448.5, 67.9, 11.5) }, -- 10
+        ["JungleQuest:2"] = { mob = "Gorilla", giver = Vector3.new(-1598.1, 35.6, 153.4), camp = Vector3.new(-1129.9, 40.5, -525.4) }, -- 15
+        ["BuggyQuest1:1"] = { mob = "Pirate", giver = Vector3.new(-1141.1, 4.1, 3831.5), camp = Vector3.new(-1103.5, 13.8, 3896.1) }, -- 30
+        ["BuggyQuest1:2"] = { mob = "Brute", giver = Vector3.new(-1141.1, 4.1, 3831.5), camp = Vector3.new(-1140.1, 14.8, 4322.9) }, -- 40
+        ["DesertQuest:1"] = { mob = "Desert Bandit", giver = Vector3.new(894.5, 5.1, 4392.4), camp = Vector3.new(924.8, 6.4, 4481.6) }, -- 60
+        ["DesertQuest:2"] = { mob = "Desert Officer", giver = Vector3.new(894.5, 5.1, 4392.4), camp = Vector3.new(1608.3, 8.6, 4371) }, -- 75
+        ["SnowQuest:1"] = { mob = "Snow Bandit", giver = Vector3.new(1389.7, 88.2, -1298.9), camp = Vector3.new(1354.3, 87.3, -1393.9) }, -- 90
+        ["SnowQuest:2"] = { mob = "Snowman", giver = Vector3.new(1389.7, 88.2, -1298.9), camp = Vector3.new(1201.6, 144.6, -1550.1) }, -- 100
+        ["MarineQuest2:1"] = { mob = "Chief Petty Officer", giver = Vector3.new(-5039.6, 27.4, 4324.7), camp = Vector3.new(-4881.2, 22.7, 4273.8) }, -- 120
+        ["SkyQuest:1"] = { mob = "Sky Bandit", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-4953.2, 295.7, -2899.2) }, -- 150
+    },
+    -- 9.2n the level farm, all my choice, nothing measured
+    LevelFarm = {
+        LoadWait = 8,     -- s at a place you flew to that shows no NPC and no enemy yet: the island may still be loading
+        NpcNear = 60,     -- studs: an NPC this close to the table's giver position is taken for that giver
+        RefusedFor = 600, -- s a quest that was refused twice waits while a lower one is done (as before)
+        RetryIn = 60,     -- s until the next try when there is nothing else to do (as before)
+        MissingFor = 300, -- s until a First Sea mob that was found nowhere is looked for again (9.2m: never in that session)
+        WhyEvery = 300,   -- s until the same reason is written to the Console again
+        TeamWait = 5,     -- s without a team and a character before the farm joins one (World > Team), at most TeamTries times
+        TeamTries = 3,
+    },
 
     RemoteLogRatePerSecond = 3,
     -- Where "Re-execute after teleport" gets the hub from: the first address that answers with a script is run, then
@@ -589,7 +622,11 @@ local Config = {
     -- them till it's level 40. After that, it will go to the place it needs to grind normally" (One Click > "until level"
     -- slider, default UntilLevel). That those kills level faster is the user's experience, not measured here. The mob is
     -- whatever QuestDB.pick(150) returns from the game's quest data (in Sea 1 the Skylands' sky bandits, recalled).
-    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 40 },
+    -- 9.2n: an account that cannot kill those mobs, or keeps dying to them, saw no quest and no level at all (the friend's
+    -- words: "for a level 12 account it doesn't even do a quest"). Then the quests for its level, and another try later. All
+    -- four are my choice: NoKillFor = s beside those mobs without a kill or a level, TripFor = the same with the flight there,
+    -- MaxDeaths = more deaths than this without a level gained, RetryLevels = levels until the next try.
+    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 40, NoKillFor = 90, TripFor = 240, MaxDeaths = 2, RetryLevels = 5 },
     -- Teleport and reset, as vihieufarm's BTP() does it (read Dec 2026; vihieufarm defines it but never calls it): set
     -- Humanoid.Health = 0 and put the root on the target every 0.5 s until the new character stands within 2000 studs.
     -- The user reports that you then respawn on the island you died over (islands only). Not measured here.
@@ -3274,7 +3311,7 @@ local function ensureHaki()
     if Farm.hakiTries >= 3 then
         if not Farm.toldHaki then
             Farm.toldHaki = true
-            notify("Auto Haki", "Haki did not turn on. You probably have not bought it yet, so I leave it off.", "err")
+            notify("Auto Haki", "Haki did not turn on. You probably have not bought it yet, so I leave it off.", "warn") -- 9.2n: not an error
         end
         return
     end
@@ -3290,14 +3327,71 @@ end
 
 -- ============================================================================
 -- Quest database. Priority: Config.Quests (manual) > the game's own Quests module (recalled path, probed).
--- Giver positions: Config.Quests.giver > learned from your own quest accepts (file) > unknown.
+-- Giver positions: Config.Quests.giver > learned from your own quest accepts (file) > the game's guide > a quest NPC that is
+-- loaded > Config.FirstSeaQuests (9.2n) > unknown. See QuestDB.giverSource and QuestDB.take.
 -- ============================================================================
 local QuestDB = { entries = {}, givers = {}, source = "none", avail = {}, missing = {} }
 X.questDB = QuestDB -- for the self-test and rbxsim
+-- 9.2n: names of all quest mobs, the quest of each mob, failed attempts per quest, the farm's last pick per level
+QuestDB.mobs, QuestDB.byMob, QuestDB.fails, QuestDB.picked = {}, {}, {}, {}
+function QuestDB.keyOf(q) return q.key or (q.quest .. ":" .. tostring(q.index)) end
+-- 9.2n: the First Sea; a place id that is not in Config.Places counts while the level is below 700 (Sea 2 opens there)
+function QuestDB.firstSea()
+    local sea = Config.Places[game.PlaceId]
+    if sea then return sea == "Sea 1" end
+    return (Res.Level() or 0) < 700
+end
+-- 9.2n: this quest's row in Config.FirstSeaQuests. nil in the other seas, without a row, or when the game names another mob
+function QuestDB.fallback(q)
+    local f = q and q.quest and Config.FirstSeaQuests[QuestDB.keyOf(q)]
+    if not f or f.mob ~= q.mob or not QuestDB.firstSea() then return nil end
+    return f
+end
+-- 9.2n: the mob's spawn points: those named exactly like it (a tag like " [Lv. 5]" aside). Only when there are none, names
+-- that contain it, without the ones that name another quest's mob. 9.2m took every name that contains it, and "Bandit" is
+-- also inside Desert, Snow and Sky Bandit: an empty first camp sent you to their islands ("it just starts flying you to no where").
+function QuestDB.spawnsOf(mob)
+    mob = X.baseName(mob)
+    local exact, like = {}, {}
+    local spawns = Res.EnemySpawns()
+    for _, sp in ipairs(spawns and spawns:GetChildren() or {}) do
+        local name = X.baseName(sp.Name)
+        if name == mob then exact[#exact + 1] = sp
+        elseif not QuestDB.mobs[name] and string.find(name, mob, 1, true) then like[#like + 1] = sp end
+    end
+    if #exact > 0 then return exact, true end
+    return like, false
+end
+-- alive here, a spawn point here, or seen here before (dead or unloaded mobs must not make the farm jump to another quest)
+function QuestDB.inSight(mob)
+    local enemies, spawns = Res.Enemies(), Res.EnemySpawns()
+    if not enemies and not spawns then return true end
+    if Farm.spots[mob] ~= nil then return true end
+    for _, m in ipairs(enemies and enemies:GetChildren() or {}) do
+        if m.Name == mob or X.baseName(m.Name) == mob then
+            Farm.seen[mob] = true
+            return true
+        end
+    end
+    return #(QuestDB.spawnsOf(mob)) > 0
+end
+-- 9.2n: a First Sea quest whose place is known without seeing it: the table, or a giver that was learned or that the guide
+-- names. Blox Fruits loads only the islands near you, so "nothing of that mob in sight" says nothing about its island.
+-- The other seas stay as they were (their quests are all in one list, and a mob that is not in sight is mostly another sea's).
+function QuestDB.expected(q)
+    if QuestDB.fallback(q) then return true end
+    if (q.minLevel or 0) >= 700 or not QuestDB.firstSea() then return false end
+    return QuestDB.giverFor(q) ~= nil or QuestDB.guideFor(q) ~= nil
+end
 
-local function mobAvailable(mob, count)
+local function mobAvailable(mob, count, q)
     -- looked everywhere this server knows and never saw one: another sea's quest (seen: Sweet Thief taken in Sea 2)
-    if QuestDB.missing[mob] then return false end
+    -- 9.2n: in the First Sea the mark is a time and runs out (X.questMobMissing): there an island may only have loaded late
+    local gone = QuestDB.missing[mob]
+    if gone then
+        if gone == true or os.clock() < gone then return false end
+        QuestDB.missing[mob] = nil
+    end
     if count == 1 then
         -- a boss quest: only while the boss is alive, otherwise the farm would wait for him for half an hour
         local folder = Res.Enemies()
@@ -3306,74 +3400,114 @@ local function mobAvailable(mob, count)
         end
         return false
     end
-    local cached = QuestDB.avail[mob]
-    local now = os.clock()
-    if cached and now - cached.t < 5 then return cached.v end
-    local enemies, spawns = Res.Enemies(), Res.EnemySpawns()
-    local v = true
-    if enemies or spawns then
-        -- a spot where it was seen before counts too: dead or unloaded mobs must not make the farm jump to another quest
-        v = Farm.spots[mob] ~= nil
-        if not v and enemies then
-            for _, m in ipairs(enemies:GetChildren()) do
-                if m.Name == mob or X.baseName(m.Name) == mob then
-                    v = true
-                    Farm.seen[mob] = true
-                    break
-                end
-            end
-        end
-        if not v and spawns then
-            for _, sp in ipairs(spawns:GetChildren()) do
-                if string.find(sp.Name, mob, 1, true) then v = true break end
-            end
-        end
+    local c, now = QuestDB.avail[mob], os.clock()
+    if not c or now - c.t >= 5 then
+        c = { t = now, v = QuestDB.inSight(mob) }
+        QuestDB.avail[mob] = c
     end
-    QuestDB.avail[mob] = { t = now, v = v }
-    return v
+    if c.v or not q then return c.v end
+    -- 9.2n: an island that is not loaded is no missing mob
+    if c.known == nil then c.known = QuestDB.expected(q) end
+    return c.known
 end
 
 function QuestDB.rebuild()
-    local list, seen = {}, {}
+    local list, seen, mobs, byMob = {}, {}, {}, {}
     for _, q in ipairs(parseQuestModule(Res.QuestModule())) do
         local key = q.quest .. ":" .. tostring(q.index)
         if not seen[key] then
             seen[key] = true
+            q.key = key
             list[#list + 1] = q
+            mobs[q.mob] = true
+            if not byMob[q.mob] then byMob[q.mob] = q end
         end
     end
-    table.sort(list, function(a, b) return a.minLevel > b.minLevel end)
-    QuestDB.entries = list
-    QuestDB.avail = {}
+    table.sort(list, function(a, b)
+        if a.minLevel ~= b.minLevel then return a.minLevel > b.minLevel end
+        return a.key < b.key
+    end)
+    QuestDB.entries, QuestDB.mobs, QuestDB.byMob = list, mobs, byMob
+    QuestDB.avail, QuestDB.picked = {}, {}
     QuestDB.source = (#list > 0) and "game Quests module" or "none"
+end
+-- 9.2n: why there is no quest data, for the message that says so
+function QuestDB.whyEmpty()
+    local m = ReplicatedStorage:FindFirstChild("Quests")
+    if not m then return "ReplicatedStorage.Quests is not there (yet)" end
+    if not m:IsA("ModuleScript") then return "ReplicatedStorage.Quests is a " .. m.ClassName .. ", not a ModuleScript" end
+    local ok, data = pcall(require, m)
+    if not ok then return "the game's Quests module did not open (" .. string.sub(tostring(data), 1, 80) .. ")" end
+    if type(data) ~= "table" then return "the game's Quests module holds a " .. type(data) .. ", not a table" end
+    local n = 0
+    for _ in pairs(data) do n = n + 1 end
+    return "the game's Quests module has " .. n .. " entries, but none in the layout I know (LevelReq, Task)"
 end
 function QuestDB.count() return #Farm.valid + #QuestDB.entries end
 QuestDB.pauseUntil = {}
-function QuestDB.usable()
-    local out, now = {}, os.clock()
+-- 9.2n: your team as "Pirates" or "Marines", nil before one is picked
+function QuestDB.side()
+    local team = LocalPlayer.Team
+    if not team then return nil end
+    return string.find(string.lower(team.Name), "marine", 1, true) and "Marines" or "Pirates"
+end
+-- 9.2n: a starter quest is for its own team. 9.2m sent a marine who was refused twice to the pirates' giver, 3800 studs away
+function QuestDB.mine(q, side)
+    local f = side and QuestDB.fallback(q)
+    return not (f and f.team and f.team ~= side)
+end
+-- the quests that may be picked; any = also the ones paused after a refusal
+function QuestDB.usable(any)
+    local out, now, side = {}, os.clock(), QuestDB.side()
     for _, q in ipairs(QuestDB.entries) do
-        local key = q.quest .. ":" .. tostring(q.index)
-        if not Farm.skip[key] and now > (QuestDB.pauseUntil[key] or 0) then out[#out + 1] = q end
+        local key = QuestDB.keyOf(q)
+        if not Farm.skip[key] and (any or now > (QuestDB.pauseUntil[key] or 0)) and QuestDB.mine(q, side) then out[#out + 1] = q end
     end
     return out
 end
-function QuestDB.pick(level)
+-- 9.2n: no team yet: the team whose starter quest is nearer
+function QuestDB.nearSide()
+    local hrp = getHRP()
+    local best, bestD
+    for _, f in pairs(hrp and Config.FirstSeaQuests or {}) do
+        local d = f.team and (f.camp - hrp.Position).Magnitude
+        if d and (not bestD or d < bestD) then best, bestD = f.team, d end
+    end
+    return best
+end
+function QuestDB.pick(level, any)
     level = level + State.questOffset
     local manual = pickQuest(Farm.valid, level)
     if manual then return manual end
     -- the starter quests exist twice with the same level: one line per team
-    local team = LocalPlayer.Team
-    local marine = team ~= nil and string.find(string.lower(team.Name), "marine", 1, true) ~= nil
-    return pickFromDB(QuestDB.usable(), level, mobAvailable, function(q)
-        return team == nil or (string.find(string.lower(q.quest), "marine", 1, true) ~= nil) == marine
+    local side = QuestDB.side()
+    local near = not side and QuestDB.nearSide() or nil
+    return pickFromDB(QuestDB.usable(any), level, mobAvailable, function(q)
+        if not side then
+            local f = near and QuestDB.fallback(q)
+            return not (f and f.team) or f.team == near
+        end
+        return (string.find(string.lower(q.quest), "marine", 1, true) ~= nil) == (side == "Marines")
     end)
+end
+-- 9.2n: the pick for the farm's tick: the same answer for a quarter second (it copied the whole quest list on every one of
+-- 50 ticks a second). Emptied when a quest is paused or a mob is marked as not here.
+function QuestDB.current(level)
+    local c, now = QuestDB.picked[level], os.clock()
+    if not c then
+        c = { t = -1e9 }
+        QuestDB.picked[level] = c
+    end
+    if now - c.t >= 0.25 then c.t, c.q = now, QuestDB.pick(level) end
+    return c.q
 end
 function QuestDB.describe(level)
     if not level then return "level unknown (Data.Level missing)" end
     local q = QuestDB.pick(level)
     if not q then return string.format("Lv %.0f: no quest data", level) end
+    local _, src = QuestDB.giverSource(q)
     return string.format("Lv %.0f: %s #%s -> %s%s", level, q.quest, tostring(q.index), q.mob,
-        QuestDB.giverFor(q) and "" or " (giver unknown)")
+        src == "learned" and "" or (src and " (giver: " .. src .. ")" or " (giver unknown)"))
 end
 
 function QuestDB.saveGivers()
@@ -3655,6 +3789,41 @@ function Farm.loadSpots()
         end
     end
 end
+-- 9.2n: the one place that says why the farm is not doing its job. The status (state line, Farm tab, One Click) gets the
+-- text at once, the Console one warning per reason (key), again only after Config.LevelFarm.WhyEvery; toast = a pop-up too
+Farm.whyTold = {}
+function Farm.why(key, text, toast)
+    local now = os.clock()
+    Farm.status, Farm.reason = text, text
+    if now - (Farm.whyTold[key] or -1e9) < Config.LevelFarm.WhyEvery then return end
+    Farm.whyTold[key] = now
+    if toast then notify("Auto farm", text .. ".", "warn") else Log.add("warn", "farm: " .. text) end
+end
+-- 9.2n: behind the status: why no quest is running while the farm fights
+function Farm.tail()
+    if not State.levelFarm or State.raidMode then return "" end
+    local b = Farm.boost
+    if b then return string.format(" | level %.0f boost, no quest on purpose", b.minLevel or 0) end
+    return QuestDB.reason and (" | no quest: " .. (QuestDB.short or "see Console")) or ""
+end
+-- 9.2n: is anything of the island at pos loaded yet: an NPC or an enemy within 700 studs (looked at twice a second)
+function Farm.loadedAt(pos)
+    local c, now = Farm.loadLook, os.clock()
+    if c and c.pos == pos and now - c.t < 0.5 then return c.v end
+    c = { pos = pos, t = now, v = false }
+    Farm.loadLook = c
+    for _, folder in ipairs({ Res.NPCs() or false, Res.Enemies() or false }) do
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do
+            local ok, cf = pcall(function() return m:GetPivot() end)
+            if ok and (cf.Position - pos).Magnitude < 700 then
+                c.v = true
+                return true
+            end
+        end
+    end
+    return false
+end
+-- where a mob can be: positions, true when nothing is known and these are all islands, where they come from, names of islands
 function Farm.placesFor(mobName)
     local out = {}
     local function add(p)
@@ -3662,26 +3831,35 @@ function Farm.placesFor(mobName)
         out[#out + 1] = p
     end
     local spawns = Res.EnemySpawns()
-    for _, sp in ipairs(spawns and spawns:GetChildren() or {}) do
-        if sp:IsA("PVInstance") and (mobName == nil or string.find(sp.Name, mobName, 1, true)) then
+    -- 9.2n: a mob's own spawn points (QuestDB.spawnsOf), not every name that contains it
+    for _, sp in ipairs(mobName and QuestDB.spawnsOf(mobName) or (spawns and spawns:GetChildren() or {})) do
+        if sp:IsA("PVInstance") then
             local ok, cf = pcall(function() return sp:GetPivot() end)
             if ok and isFiniteVec(cf.Position) then add(cf.Position) end
         end
     end
+    local n = #out
     for name, list in pairs(Farm.spots) do
-        if mobName == nil or name == mobName then for _, p in ipairs(list) do add(p) end end
+        if mobName == nil or name == mobName or X.baseName(name) == mobName then for _, p in ipairs(list) do add(p) end end
     end
-    if #out > 0 then return out, false end
+    if #out > 0 then return out, false, n > 0 and "spawn points" or "seen here before" end
+    -- 9.2n: never seen and not loaded from here: the camp in the First Sea table
+    local f = mobName and QuestDB.fallback(QuestDB.byMob[X.baseName(mobName)])
+    if f then return { f.camp }, false, "First Sea table" end
     -- nothing known yet: look on every island of this sea
+    local names = {}
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     local loc = wo and wo:FindFirstChild("Locations")
     for _, c in ipairs(loc and loc:GetChildren() or {}) do
         if c:IsA("PVInstance") and not string.find(string.lower(c.Name), "^sea") and not string.find(c.Name, "^Island %d") then
             local ok, cf = pcall(function() return c:GetPivot() end)
-            if ok and isFiniteVec(cf.Position) then add(cf.Position + Vector3.new(0, 30, 0)) end
+            if ok and isFiniteVec(cf.Position) then
+                add(cf.Position + Vector3.new(0, 30, 0))
+                names[#out] = names[#out] or c.Name
+            end
         end
     end
-    return out, true
+    return out, true, "every island of this sea", names
 end
 -- 9.2h: no farm point in the sea. A point near or under the water level is checked from above: land or a deck under
 -- it keeps it (also under a mob on purpose, "Below"); sea or nothing under it puts it Config.FarmWater.Above studs over
@@ -3744,45 +3922,61 @@ function Farm.patrol(mobName)
     local hrp, now = getHRP(), os.clock()
     local pt = Farm.pt
     if not pt or pt.mob ~= mobName then
-        pt = { mob = mobName, seen = {} }
+        pt = { mob = mobName, seen = {}, rounds = 0 }
         Farm.pt = pt
     end
     if pt.pos then
         if (hrp.Position - pt.pos).Magnitude > 40 + State.height then return end -- still flying there
         pt.arrived = pt.arrived or now
         if now - pt.arrived < 3 then return end
+        -- 9.2n: an island you flew to from far away may still be loading while it shows no NPC and no enemy
+        if pt.far and now - pt.arrived < Config.LevelFarm.LoadWait and not Farm.loadedAt(pt.pos) then
+            Farm.status = "Waiting for this island to load (" .. (mobName or "enemies") .. ")" .. Farm.tail()
+            return
+        end
         pt.seen[#pt.seen + 1] = pt.pos
         pt.pos = nil
     end
-    local places, exploring = Farm.placesFor(mobName)
+    local places, exploring, src, names = Farm.placesFor(mobName)
     if #places == 0 then
-        Farm.status = "No known place for " .. (mobName or "any enemy") .. ". Go near one once and I will remember it"
-        if now - (Farm.noSpotT or -1e9) > 60 then
-            Farm.noSpotT = now
-            notify("Auto farm", Farm.status .. ".", "err")
-        end
+        Farm.why("place:" .. tostring(mobName), "No known place for " .. (mobName or "any enemy") .. ". Go near one once and I will remember it", true)
         if not State.goal then
             local stay = Farm.dry(hrp.CFrame) -- standing still in the sea is no wait
             setGoal("spawnwait", function() return stay end, State.speed, false)
         end
         return
     end
-    local best, bestD
+    local best, bestD, bestName
     for round = 1, 2 do
-        for _, p in ipairs(places) do
+        for i, p in ipairs(places) do
             local visited = false
             for _, v in ipairs(pt.seen) do if (v - p).Magnitude < 1 then visited = true break end end
             local d = (p - hrp.Position).Magnitude
-            if not visited and (not bestD or d < bestD) then best, bestD = p, d end
+            if not visited and (not bestD or d < bestD) then best, bestD, bestName = p, d, names and names[i] end
         end
         if best then break end
         -- every known place visited once and not one seen: the quest is for another sea, or the mob is gone here
-        if round == 1 and mobName and not Farm.seen[mobName] and X.questMobMissing and X.questMobMissing(mobName) then return end
+        if round == 1 and mobName and not Farm.seen[mobName] and X.questMobMissing then
+            -- 9.2n: in the First Sea its own spawn points show that it lives here (others may be killing it): two more rounds
+            pt.rounds = pt.rounds + 1
+            if (pt.rounds >= 3 or src ~= "spawn points" or not QuestDB.firstSea()) and X.questMobMissing(mobName, places, src) then return end
+        end
         pt.seen = {}
     end
-    pt.pos, pt.arrived = best, nil
-    Farm.status = exploring and ("Searching the islands for " .. (mobName or "enemies"))
-        or ("No " .. (mobName or "enemy") .. " alive here, checking the next spawn")
+    pt.pos, pt.arrived, pt.far = best, nil, bestD > 800
+    -- 9.2n: where it flies and why, also in the Console when it is far
+    if exploring then
+        Farm.status = "Searching the islands for " .. (mobName or "enemies") .. (bestName and (": flying to " .. bestName) or "")
+    elseif src == "First Sea table" then
+        Farm.status = string.format("No %s loaded here: flying to their camp (First Sea table), %.0f studs", mobName, bestD)
+    else
+        Farm.status = "No " .. (mobName or "enemy") .. " alive here, checking the next spawn" .. (pt.far and string.format(", %.0f studs away", bestD) or "")
+    end
+    Farm.status = Farm.status .. Farm.tail()
+    if pt.far and now - (Farm.farToldT or -1e9) > 10 then
+        Farm.farToldT = now
+        Log.add("farm", Farm.status)
+    end
     setGoal("spawn", function() return Farm.dry(CFrame.new(best + Vector3.new(0, State.height + 5, 0))) end, State.speed, false)
 end
 
@@ -3861,7 +4055,8 @@ end
 -- ============================================================================
 -- Taking quests. One background worker per attempt: go to the giver, stand still, ask, and CHECK that the quest really
 -- opened. Whatever works is remembered (file), so every giver has to be found only once.
--- Where a giver can be, in this order: accepted before > the game's GuideModule (recalled, probed) > quest NPCs near the mob.
+-- Where a giver can be, in this order: accepted before > the game's GuideModule (recalled, probed) > a loaded quest NPC beside
+-- the First Sea table's place > that place itself, after waiting there for its NPCs (9.2n) > quest NPCs near the mob.
 -- ============================================================================
 QuestDB.asked, QuestDB.accepted, QuestDB.last = 0, 0, "nothing asked yet"
 function X.baseName(n) return (string.gsub(n, "%s*%[.-%]", "")) end
@@ -3877,8 +4072,9 @@ end
 -- GuideModule.Data.NPCList: recalled layout (key or .Position = place, .Levels = required levels). Only used when it matches.
 function QuestDB.guideFor(q)
     if QuestDB.guide == nil then
-        QuestDB.guide = false
         local m = ReplicatedStorage:FindFirstChild("GuideModule")
+        if not m then return nil end -- 9.2n: it may come later (9.2m looked once per session)
+        QuestDB.guide = false
         local ok, data = pcall(function() return m and m:IsA("ModuleScript") and require(m) or nil end)
         local list = ok and type(data) == "table" and type(data.Data) == "table" and data.Data.NPCList
         if type(list) == "table" then
@@ -3901,13 +4097,24 @@ function QuestDB.guideFor(q)
     end
     if not QuestDB.guide then return nil end
     for _, g in ipairs(QuestDB.guide) do if g.quest == q.quest then return g.pos end end
+    -- 9.2n: a match by level alone is a guess (both teams' starter quests have the same level): where the First Sea table knows
+    -- the giver, the nearest match within 600 studs of it, or none
+    local f = QuestDB.fallback(q)
+    local best, bestD
     for _, g in ipairs(QuestDB.guide) do
-        for _, lv in pairs(g.levels) do if lv == q.minLevel then return g.pos end end
+        for _, lv in pairs(g.levels) do
+            if lv == q.minLevel then
+                if not f then return g.pos end
+                local d = (g.pos - f.giver).Magnitude
+                if d < 600 and (not bestD or d < bestD) then best, bestD = g.pos, d end
+            end
+        end
     end
-    return nil
+    return best
 end
 -- NPCs near the mob's camp that could give the quest: names with "quest" first
-function QuestDB.npcsNear(pos)
+-- 9.2n: with r, every NPC within r studs, the nearest first (the real giver beside a place that is known)
+function QuestDB.npcsNear(pos, r)
     local out = {}
     for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
         for _, n in ipairs(folder and folder:GetChildren() or {}) do
@@ -3915,13 +4122,31 @@ function QuestDB.npcsNear(pos)
                 local ok, cf = pcall(function() return n:GetPivot() end)
                 local d = ok and isFiniteVec(cf.Position) and (cf.Position - pos).Magnitude
                 local isQuest = string.find(string.lower(n.Name), "quest", 1, true) ~= nil
-                if d and d < (isQuest and 1800 or 350) then out[#out + 1] = { pos = cf.Position, name = n.Name, score = d + (isQuest and 0 or 5000) } end
+                if d and d < (r or (isQuest and 1800 or 350)) then out[#out + 1] = { pos = cf.Position, name = n.Name, score = d + ((isQuest or r) and 0 or 5000) } end
             end
         end
     end
     table.sort(out, function(a, b) return a.score < b.score end)
     while #out > 6 do out[#out] = nil end
     return out
+end
+-- 9.2n: where this quest's giver is as far as it is known from here, and how: "learned", "guide", "NPC", "First Sea table",
+-- "NPC near the mobs", or nil; the third value is the NPC's name. Only looks, never moves (QuestDB.take does the search)
+function QuestDB.giverSource(q)
+    local p = QuestDB.giverFor(q)
+    if p then return p, "learned" end
+    p = QuestDB.guideFor(q)
+    if p then return p, "guide" end
+    local f = QuestDB.fallback(q)
+    if f then
+        local npc = QuestDB.npcsNear(f.giver, Config.LevelFarm.NpcNear)[1]
+        if npc then return npc.pos, "NPC", npc.name end
+        return f.giver, "First Sea table"
+    end
+    local camp, exploring = Farm.placesFor(q.mob)
+    local npc = not exploring and camp[1] and QuestDB.npcsNear(camp[1])[1]
+    if npc then return npc.pos, "NPC near the mobs", npc.name end
+    return nil
 end
 -- The quest window. PlayerGui.Main.Quest is missing on some builds, so it is also searched by content: a visible text
 -- that names the quest's mob, next to a progress count like 0/5. The labels are kept, the game reuses them.
@@ -4036,7 +4261,13 @@ function QuestDB.holdOpen(q)
     return other
 end
 -- Runs inside its own thread. Returns true once the quest is open.
+-- 9.2n: run.note keeps what was tried and what the server answered, for the reason line (QuestDB.failText); run.untilT is how
+-- long QuestDB.keep waits for this attempt (a far island takes longer than the 120 s one attempt had)
 function QuestDB.take(q, run)
+    local LF, key = Config.LevelFarm, QuestDB.keyOf(q)
+    local name = q.quest .. " #" .. tostring(q.index)
+    local note = { asked = 0, tried = {} }
+    run.note = note
     local function alive()
         local hum = getHum()
         return Farm.qRun == run and State.levelFarm and not State.raidMode and not State.unloaded and hum and hum.Health > 0
@@ -4053,7 +4284,9 @@ function QuestDB.take(q, run)
     -- returns true, false, or nil when nothing on screen can tell (the answer itself proves nothing: seen "3" both ways)
     local function ask()
         QuestDB.asked = QuestDB.asked + 1
+        note.asked = note.asked + 1
         local ok, res = invokeCommF(Config.Commands.StartQuest, q.quest, q.index)
+        note.answer = ok and tostring(res) or "error " .. tostring(res)
         local open
         if QuestDB.open() ~= nil then
             open = waitFor(1.2, function() return QuestDB.check(q) == "yes" end)
@@ -4064,7 +4297,7 @@ function QuestDB.take(q, run)
                 if QuestDB.findWindow(q.mob) then open = true break end
             end
         end
-        QuestDB.last = string.format("%s #%s -> %s (answer %s)", q.quest, tostring(q.index), open and "accepted" or (open == nil and "no window seen" or "refused"), ok and tostring(res) or "error " .. tostring(res))
+        QuestDB.last = string.format("%s -> %s (answer %s)", name, open and "accepted" or (open == nil and "no window seen" or "refused"), note.answer)
         Log.add("quest", QuestDB.last)
         return open
     end
@@ -4076,85 +4309,213 @@ function QuestDB.take(q, run)
         local at = Farm.dry(CFrame.new(pos + Vector3.new(0, 2, 3))).Position -- a giver spot in the sea is asked from over the water
         setGoal("quest" .. q.quest, function() return CFrame.new(at) end, State.speed, false)
         run.goal = State.goal
-        return waitFor((hrp.Position - at).Magnitude / math.max(State.speed, 50) * 1.5 + 6, function()
-            local r = getHRP()
-            return r and (r.Position - at).Magnitude < near
-        end)
+        -- 9.2n: it goes on as long as it gets closer (10 s without that, or 4 minutes, end it): 9.2m allowed 1.5 times the
+        -- time at full speed, and a flight the server slows down to an island 3000 studs away was given up half way
+        local t0, best, bestT = os.clock(), math.huge, os.clock()
+        while alive() do
+            local r, now = getHRP(), os.clock()
+            local d = r and (r.Position - at).Magnitude or math.huge
+            if d < near then return true end
+            if d < best - 10 then best, bestT = d, now end
+            if now - bestT > 10 or now - t0 > 240 then return false end
+            run.untilT = math.max(run.untilT or 0, now + 60)
+            task.wait()
+        end
+        return false
     end
-    local function askAt(pos)
-        if not flyTo(pos, 4) then return false end
+    local function flying(what, pos)
+        local r = getHRP()
+        local d = r and (r.Position - pos).Magnitude or 0
+        Farm.status = string.format("Quest %s (%s): flying to its giver, %s, %.0f studs", name, q.mob, what, d)
+        if d > 800 then Log.add("quest", Farm.status) end -- a long flight is never without a word
+    end
+    -- another quest may still be open where no window tells: it is dropped once per attempt
+    local mayHaveOther, dropped = QuestDB.gotKey ~= key, false
+    local function drop(why)
+        dropped = true
+        local ok, res = invokeCommF(Config.Commands.AbandonQuest)
+        Log.add("cmd", "AbandonQuest (" .. why .. ") -> " .. tostring(ok) .. " / " .. tostring(res))
+    end
+    local function askAt(pos, what)
+        if not flyTo(pos, 4) then
+            if alive() then note.tried[#note.tried + 1] = what .. " " .. X.v3s(pos) .. ": not reached" end
+            return false
+        end
+        Farm.status = "Asking for quest " .. name .. " (" .. q.mob .. ")"
         waitFor(0.5) -- the server sees your position a moment later than you do
-        for _ = 1, 2 do
+        for i = 1, 2 do
             if not alive() then return false end
             local open = ask()
             if open == nil then QuestDB.blind = true end
             if open then
                 QuestDB.blind = false
                 local hrp = getHRP()
-                local key = q.quest .. ":" .. tostring(q.index)
                 if hrp and not (QuestDB.givers[key] and (QuestDB.givers[key] - hrp.Position).Magnitude < 10) then
                     QuestDB.givers[key] = pos
                     QuestDB.saveGivers()
                 end
                 return true
             end
+            if i == 1 and open == nil and mayHaveOther and not dropped and alive() then drop("no quest window: an old quest may be open") end
             waitFor(0.4)
         end
+        note.tried[#note.tried + 1] = what .. " " .. X.v3s(pos)
         return false
     end
 
+    -- 9.2n: it may be running already (taken by hand, kept through a death): look for its window before flying anywhere
+    if QuestDB.open() == nil and QuestDB.findWindow(q.mob) and QuestDB.check(q) == "yes" then return true end
     -- a different quest is open: drop it first
     if QuestDB.check(q) == "wrong" then
         Farm.status = "Dropping the wrong quest"
         invokeCommF(Config.Commands.AbandonQuest)
         waitFor(1.5, function() return QuestDB.check(q) ~= "wrong" end)
+    elseif QuestDB.open() == nil and QuestDB.gotKey and mayHaveOther then
+        -- 9.2n: no window tells, but the last quest taken was another one (a level-up): the server may hold on to it
+        drop("before " .. name .. ", last taken " .. QuestDB.gotKey)
+        QuestDB.gotKey = nil
     end
     if not alive() then return false end
     -- some builds accept the quest from anywhere: test that at most twice per session
-    if QuestDB.open() ~= nil and ((QuestDB.remoteTries or 0) < 2 or QuestDB.remoteOk) then
-        Farm.status = "Asking for the quest"
+    -- 9.2n: also while no quest window is known yet (PlayerGui.Main.Quest is not on every build; 9.2m skipped the test there)
+    if (QuestDB.remoteTries or 0) < 2 or QuestDB.remoteOk then
+        Farm.status = "Asking for quest " .. name .. " from here"
         QuestDB.remoteTries = (QuestDB.remoteTries or 0) + 1
         if ask() then
             QuestDB.remoteOk = true
             return true
         end
         QuestDB.remoteOk = false
+        note.asked, note.answer = 0, nil -- an answer from far away explains nothing
     end
     local tried = {}
     local function try(pos, what)
         if not (pos and alive()) then return false end
         for _, p in ipairs(tried) do if (p - pos).Magnitude < 12 then return false end end
         tried[#tried + 1] = pos
-        Farm.status = "Getting the quest: " .. what
-        return askAt(pos)
+        flying(what, pos)
+        return askAt(pos, what)
     end
-    if try(QuestDB.giverFor(q), "known giver") then return true end
-    if try(QuestDB.guideFor(q), "giver from the game's guide") then return true end
+    if try(QuestDB.giverFor(q), "learned giver") then return true end
+    if try(QuestDB.guideFor(q), "the game's guide") then return true end
+    -- 9.2n: the First Sea table. Its island may not be loaded from here: fly there, give its NPCs time to show up and ask the
+    -- real one beside that place; without one ask at the place itself (the server has the NPC, seen here or not)
+    local f = QuestDB.fallback(q)
+    if f and alive() then
+        local npcs = QuestDB.npcsNear(f.giver, LF.NpcNear)
+        if #npcs == 0 then
+            flying("First Sea table (not loaded from here)", f.giver)
+            if flyTo(f.giver + Vector3.new(0, 10, 0), 30) then
+                local t0 = os.clock()
+                Farm.status = "Quest " .. name .. ": waiting for the giver's island to load"
+                while #npcs == 0 and alive() and os.clock() - t0 < LF.LoadWait do
+                    waitFor(0.25)
+                    npcs = QuestDB.npcsNear(f.giver, LF.NpcNear)
+                end
+            end
+        end
+        for i = 1, math.min(#npcs, 3) do if try(npcs[i].pos, npcs[i].name) then return true end end
+        note.noNpc = #npcs == 0
+        if try(f.giver, note.noNpc and "First Sea table (no NPC there)" or "First Sea table") then return true end
+    end
     -- asked at a known giver, but no window can confirm it: assume it worked and ask again after the kills
-    if QuestDB.blind and #tried > 0 then return true end
-    -- unknown giver: go to the camp so the NPCs load, then try the ones around it
-    local camp = Farm.placesFor(q.mob)
-    local hrp = getHRP()
-    if not hrp or #camp == 0 then return false end
-    table.sort(camp, function(a, b) return (a - hrp.Position).Magnitude < (b - hrp.Position).Magnitude end)
-    if (camp[1] - hrp.Position).Magnitude > 300 then
-        Farm.status = "Looking for the quest giver"
-        flyTo(camp[1] + Vector3.new(0, 20, 0), 30)
-        waitFor(1)
+    local function assumed()
+        if not (QuestDB.blind and note.asked > 0 and alive()) then return false end
+        -- 9.2n: and say so once, with the answer: on such a build a refusal looks the same
+        Farm.why("blind:" .. key, string.format("quest %s asked at %s, the server answered \"%s\", but no quest window shows it. Farming %s as if it were taken, asking again after %s kills",
+            name, tostring(note.tried[#note.tried]), string.sub(tostring(note.answer), 1, 80), q.mob, tostring(q.count or 8)))
+        return true
     end
-    for _, n in ipairs(QuestDB.npcsNear(camp[1])) do
+    if assumed() then return true end
+    -- the right place refused for the first time: say so and try it once more before looking further (9.2n)
+    if f and (QuestDB.fails[key] or 0) == 0 then return false end
+    -- unknown giver: go to the camp so the NPCs load, then try the ones around it
+    local camp, exploring, src = Farm.placesFor(q.mob)
+    local hrp = getHRP()
+    if not hrp or not alive() then return false end
+    if exploring or #camp == 0 then -- 9.2n: no flight to just any island: the patrol looks for the mob and says so
+        note.tried[#note.tried + 1] = "no place known where " .. q.mob .. " lives"
+        return false
+    end
+    table.sort(camp, function(a, b) return (a - hrp.Position).Magnitude < (b - hrp.Position).Magnitude end)
+    local far = (camp[1] - hrp.Position).Magnitude
+    if far > 300 then
+        Farm.status = string.format("Quest %s: looking for its giver at the %s camp (%s), %.0f studs", name, q.mob, src, far)
+        if far > 800 then Log.add("quest", Farm.status) end
+        flyTo(camp[1] + Vector3.new(0, 20, 0), 30)
+        local t0 = os.clock()
+        repeat waitFor(0.25) until not alive() or #QuestDB.npcsNear(camp[1]) > 0 or os.clock() - t0 > LF.LoadWait
+        waitFor(0.75)
+    end
+    local around = QuestDB.npcsNear(camp[1])
+    for _, n in ipairs(f and QuestDB.npcsNear(f.giver) or {}) do around[#around + 1] = n end
+    for _, n in ipairs(around) do
+        note.noNpc = nil
         if try(n.pos, n.name) then return true end
     end
-    return false
+    if #around == 0 then note.tried[#note.tried + 1] = "the " .. q.mob .. " camp " .. X.v3s(camp[1]) .. " (" .. src .. "): no NPC around it" end
+    return assumed() -- 9.2n: asked at every NPC there and nothing on screen can tell
+end
+-- 9.2n: why an attempt got no quest, in plain words; QuestDB.short is the same for the state line
+function QuestDB.failText(q, note)
+    local name = string.format("quest %s #%s (%s, from level %.0f)", q.quest, tostring(q.index), q.mob, q.minLevel or 0)
+    local tried = note and #note.tried > 0 and table.concat(note.tried, "; ") or "nothing yet"
+    local answer = "\"" .. string.sub(tostring(note and note.answer), 1, 80) .. "\""
+    if note and note.died then
+        QuestDB.short = "you died on the way to its giver"
+        return string.format("you died %d times on the way to the giver of %s", note.died, name)
+    end
+    if note and note.asked > 0 and not note.noNpc then
+        QuestDB.short = "the server refused it, answer " .. answer
+        return string.format("%s was refused, the server answered %s. Asked at: %s", name, answer, tried)
+    elseif note and note.asked > 0 then
+        QuestDB.short = "no quest NPC found"
+        return string.format("no quest NPC found for %s. Tried: %s. The server answered %s", name, tried, answer)
+    end
+    QuestDB.short = "giver not found"
+    return string.format("the giver of %s was not found. Tried: %s", name, tried)
+end
+-- 9.2n: an attempt got no quest: what is done next, and the reason. After two: a lower quest for 10 minutes, as before; but
+-- while no quest was ever accepted only one lower quest is tried, because a server that refuses them all must not send you
+-- round every giver. With nothing else to do: this mob without its quest, and another try every minute.
+function QuestDB.failed(q, key, note)
+    local LF, now = Config.LevelFarm, os.clock()
+    local n = (QuestDB.fails[key] or 0) + 1
+    QuestDB.fails[key] = n
+    local why = QuestDB.failText(q, note)
+    QuestDB.reason = why
+    Farm.qRetry, Farm.qRetryKey = now + math.max(State.questRefire, 5), key
+    if n < 2 then return end
+    local level = Res.Level()
+    QuestDB.pauseUntil[key], QuestDB.picked = now + LF.RefusedFor, {}
+    local fell = QuestDB.fell or 0
+    local alt = level and fell < (QuestDB.accepted > 0 and 5 or 1) and QuestDB.pick(level) or nil
+    if alt and alt ~= q then
+        QuestDB.fell, QuestDB.fails[key], Farm.qRetry = fell + 1, nil, 0
+        Farm.why("quest:" .. key, string.format("%s. Doing %s #%s (%s) for %.0f minutes, then this one again", why, alt.quest, tostring(alt.index), alt.mob, LF.RefusedFor / 60), true)
+        return
+    end
+    QuestDB.pauseUntil, QuestDB.picked = {}, {}
+    local top = level and QuestDB.pick(level) or q
+    Farm.qRetry, Farm.qRetryKey = now + LF.RetryIn, QuestDB.keyOf(top)
+    Farm.why("quest:" .. key, string.format("%s. Farming %s without the quest, next try in %d s. Take it once by hand and I remember where", why, top.mob, LF.RetryIn), true)
 end
 -- The picked quest's mob is nowhere in this server: pause the quest for this server, drop it when it is open, and say
 -- which sea the level fits. The farm then takes the best quest whose mob exists here.
-function X.questMobMissing(mob)
+-- 9.2n: in the First Sea only for Config.LevelFarm.MissingFor (there it lives, but its island may have loaded too late), and the
+-- reason says where it looked
+function X.questMobMissing(mob, places, src)
     if not State.levelFarm or QuestDB.missing[mob] then return false end
-    QuestDB.missing[mob] = true
-    QuestDB.avail[mob] = nil
+    local first = QuestDB.firstSea()
+    QuestDB.missing[mob] = first and os.clock() + Config.LevelFarm.MissingFor or true
+    QuestDB.avail[mob], QuestDB.picked = nil, {}
     Farm.pt, Farm.target = nil, nil
-    Log.add("quest", mob .. ": not found at any known place in this server, its quest is paused for this server")
+    local where = places and string.format(", looked at %d place(s) (%s), first %s", #places, tostring(src), X.v3s(places[1])) or ""
+    if first then
+        Farm.why("mob:" .. mob, string.format("%s not found%s. Its quest waits %d minutes, I do another one until then", mob, where, Config.LevelFarm.MissingFor / 60), true)
+    else
+        Log.add("quest", mob .. ": not found at any known place in this server" .. where .. "; its quest is paused for this server")
+    end
     if QuestDB.open() then
         local text = string.lower(QuestDB.text())
         if text == "" or string.find(text, string.lower(mob), 1, true) then
@@ -4171,13 +4532,14 @@ end
 -- Called every farm tick. true = the worker is moving you right now, so the farm has to wait.
 function QuestDB.keep(q)
     if Farm.qRun then
-        if os.clock() - Farm.qRunT < 120 then return true end
+        if os.clock() < math.max(Farm.qRunT + 120, Farm.qRun.untilT or 0) then return true end
         Farm.qRun = nil -- never let a stuck attempt hold the farm
         clearGoal("quest")
     end
     local now = os.clock()
     local st, other = QuestDB.check(q)
-    local key = q.quest .. ":" .. tostring(q.index)
+    local key = QuestDB.keyOf(q)
+    if st == "yes" then QuestDB.reason = nil end -- 9.2n: it is open, however it was taken
     local due
     if st == nil then
         if QuestDB.gotKey == key and now - (QuestDB.lookT or -1e9) > 8 and not QuestDB.looking then
@@ -4192,8 +4554,9 @@ function QuestDB.keep(q)
     else
         due = st ~= "yes" or (State.questForce > 0 and now - (QuestDB.gotT or now) > State.questForce * 60)
     end
-    if not due or now < (Farm.qRetry or 0) then return false, other end
-    local run = {}
+    -- 9.2n: the wait after a refusal is for that quest only: a level-up to another one asks at once
+    if not due or (now < (Farm.qRetry or 0) and (Farm.qRetryKey == nil or Farm.qRetryKey == key)) then return false, other end
+    local run = { untilT = now + 120 }
     Farm.qRun, Farm.qRunT = run, now
     Farm.target = nil
     task.spawn(function()
@@ -4207,25 +4570,55 @@ function QuestDB.keep(q)
         if ok and got then
             QuestDB.accepted = QuestDB.accepted + 1
             QuestDB.gotKey, QuestDB.gotKills, QuestDB.gotT = key, Farm.killsBy[X.baseName(q.mob)] or 0, os.clock()
-            Farm.qRetry, Farm.qFails = 0, 0
+            Farm.qRetry, Farm.qRetryKey = 0, nil
+            QuestDB.fails[key], QuestDB.fell, QuestDB.reason, QuestDB.diedOnWay = nil, 0, nil, 0
             X.questHistory[#X.questHistory + 1] = os.date("%H:%M:%S") .. " " .. key .. " accepted"
-        else
-            Farm.qRetry = os.clock() + math.max(State.questRefire, 5)
-            Farm.qFails = (Farm.qFails or 0) + 1
-            -- this quest line refuses: use the next lower one for 10 minutes, but never fall through the whole list
-            local twin = false
-            for _, o in ipairs(QuestDB.usable()) do if o.minLevel == q.minLevel and o.quest ~= q.quest then twin = true break end end
-            if Farm.qFails >= 2 and (QuestDB.accepted > 0 or twin) then
-                QuestDB.pauseUntil[key] = os.clock() + 600
-                Farm.qFails, Farm.qRetry = 0, 0
-                Log.add("quest", key .. " refused twice, trying another quest for 10 minutes")
-            elseif Farm.qFails >= 2 then
-                Farm.qRetry = os.clock() + 60
-                notify("Quest", "Could not get the quest for " .. q.mob .. ". Farming without it and trying again in a minute. Accept it once by hand and I remember where.", "err")
-            end
+            return
         end
+        -- 9.2n: he died on the way to the giver: that is no refusal (9.2m paused the quest for 10 minutes after two such deaths)
+        local hum = getHum()
+        if ok and not (hum and hum.Health > 0) then
+            QuestDB.diedOnWay = (QuestDB.diedOnWay or 0) + 1
+            if QuestDB.diedOnWay < 3 then
+                Log.add("quest", key .. ": you died on the way to its giver, going again after the respawn")
+                Farm.qRetry = 0
+                return
+            end
+            -- a way that kills every time: the same as two refusals
+            run.note, QuestDB.diedOnWay, QuestDB.fails[key] = { asked = 0, tried = {}, died = QuestDB.diedOnWay }, 0, 1
+        end
+        if ok and (State.raidMode or not State.levelFarm) then return end -- another mode took over
+        QuestDB.failed(q, key, run.note)
     end)
     return true
+end
+
+-- 9.2n: no character. Mostly the respawn; but a new account sits in the team menu, has no team and gets no character until
+-- one is picked (9.2m: "Waiting for respawn" for ever). After Config.LevelFarm.TeamWait it joins the team of World > Team
+-- ("Pirates" unless you changed it), with the call of its "Join selected team" button (SetTeam, as One Click's sea move)
+function Farm.noBody()
+    local LF, now = Config.LevelFarm, os.clock()
+    Farm.status = "Waiting for respawn"
+    if LocalPlayer.Character or LocalPlayer.Team then
+        Farm.menuT = nil
+        return
+    end
+    Farm.menuT = Farm.menuT or now
+    Farm.status = "No team and no character yet: waiting for the game"
+    if now - Farm.menuT < LF.TeamWait or now - (Farm.teamT or -1e9) < LF.TeamWait then return end
+    if (Farm.teamTries or 0) >= LF.TeamTries then
+        Farm.why("noteam", "No team, so there is no character to farm with, and the server did not take SetTeam (answer: " .. tostring(Farm.teamAnswer) .. "). Pick a team in the game's own menu", true)
+        return
+    end
+    local e = X.regFind and X.regFind("World/Team")
+    local team = e and e.obj.Get() or "Pirates"
+    Farm.teamT, Farm.teamTries = now, (Farm.teamTries or 0) + 1
+    Farm.why("team", "No team picked yet, so there is no character to farm with: joining " .. team .. " (World > Team has the other one)", true)
+    task.spawn(function()
+        local ok, res = invokeCommF(Config.Commands.SetTeam, team)
+        Farm.teamAnswer = ok and tostring(res) or "error " .. tostring(res)
+        Log.add("cmd", "SetTeam " .. team .. " -> " .. tostring(ok) .. " / " .. tostring(res))
+    end)
 end
 
 local function farmTick()
@@ -4235,7 +4628,7 @@ local function farmTick()
     if not (hum and hrp and hum.Health > 0) then
         clearGoal()
         Farm.target = nil
-        Farm.status = "Waiting for respawn"
+        Farm.noBody()
         return
     end
 
@@ -4295,20 +4688,31 @@ local function farmTick()
     if State.levelFarm and not State.raidMode then
         local level = Res.Level()
         if not level then
-            notifyOnce("level", "Auto farm by level", "Data.Level not found, paused.", "err")
+            Farm.why("level", "Your level cannot be read (LocalPlayer.Data.Level is not there yet): waiting for it", true)
             clearGoal()
             return
         end
         local boostQ = X.ocBoostQuest and X.ocBoostQuest(level)
-        local quest = not boostQ and QuestDB.pick(level) or nil
+        local quest = not boostQ and QuestDB.current(level) or nil
         if not quest and not boostQ then
             if os.clock() - (Farm.noQuestT or -1e9) > 120 then
                 Farm.noQuestT = os.clock()
-                notify("Auto farm by level", "No quest fits level " .. string.format("%.0f", level) .. " here, so I farm the nearest enemies until one does.", "err")
+                -- 9.2n: with what is in the way
+                local wait, gone = 0, {}
+                for _, t in pairs(QuestDB.pauseUntil) do if t > os.clock() then wait = wait + 1 end end
+                for m in pairs(QuestDB.missing) do gone[#gone + 1] = m end
+                Farm.why("nofit", string.format("No quest fits level %.0f here (%d known, %d paused after a refusal, not found here: %s), so I farm the nearest enemies until one does", level,
+                    QuestDB.count(), wait, #gone > 0 and table.concat(gone, ", ", 1, math.min(#gone, 5)) or "none"), true)
             end
         end
         mobName = boostQ and boostQ.mob or nil
         Farm.boost = boostQ
+        -- 9.2n: a quest attempt that was under way when the boost began (level 10, or the next try) would keep flying you back
+        -- to its giver while the farm wants to go to the Skylands: it ends here
+        if boostQ and Farm.qRun then
+            Farm.qRun = nil
+            clearGoal("quest")
+        end
         if quest then
             quest = QuestDB.holdOpen(quest) or quest
             mobName = quest.mob
@@ -4375,7 +4779,7 @@ local function farmTick()
         return
     end
     Farm.pt = nil
-    Farm.status = "Fighting " .. t.Name
+    Farm.status = "Fighting " .. t.Name .. Farm.tail()
 
     local key = "hover" .. Farm.serial
     if not State.goal or State.goal.key ~= key then
@@ -4482,7 +4886,63 @@ maid:Give(LocalPlayer.CharacterAdded:Connect(function()
     Farm.hakiTries = 0
     Farm.target = nil
     Farm.qRun = nil
+    -- 9.2n: a death may cost the quest. A known window shows that by itself; without one it is looked for and asked again
+    if QuestDB.open() == nil then QuestDB.gotKey = nil end
+    if State.levelFarm and not X.tpr.recent() then Farm.deaths = (Farm.deaths or 0) + 1 end
 end))
+
+-- 9.2n: the level farm step by step, for the Test tab and One Click's report: the next report from a new account has to show
+-- at once which step fails. Only looks and measures: no flight, no call to the server.
+function Farm.levelLines()
+    local out = {}
+    local function add(kind, text) out[#out + 1] = { kind, text } end
+    local hrp, hum, level, now = getHRP(), getHum(), Res.Level(), os.clock()
+    local function far(p) return p and hrp and string.format("%.0f studs away", (p - hrp.Position).Magnitude) or "distance unknown" end
+    local team, tool = LocalPlayer.Team, LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+    add((level and hum and team) and "pass" or "warn", string.format("you: level %s | team %s | %s | holding %s | %s | deaths while farming by level: %d",
+        level and string.format("%.0f", level) or "not readable (Data.Level)", team and team.Name or "none picked", hum and string.format("health %.0f/%.0f", hum.Health, hum.MaxHealth) or "no character",
+        tool and (tool.Name .. " (ToolTip " .. tostring(tool.ToolTip) .. ")") or "nothing", Config.Places[game.PlaceId] or ("unknown place " .. tostring(game.PlaceId)), Farm.deaths or 0))
+    local q = level and QuestDB.pick(level)
+    if not q then
+        add("warn", string.format("quest: none for level %s | %d known%s", tostring(level), QuestDB.count(), QuestDB.count() == 0 and (": " .. QuestDB.whyEmpty()) or ""))
+    else
+        local key = QuestDB.keyOf(q)
+        add("pass", string.format("quest for level %.0f: %s #%s, %s x %s, from level %.0f", level, q.quest, tostring(q.index), tostring(q.count or "?"), q.mob, q.minLevel or 0))
+        -- the giver, and what every source says
+        local pos, src, npc = QuestDB.giverSource(q)
+        local f = QuestDB.fallback(q)
+        local near = f and QuestDB.npcsNear(f.giver, Config.LevelFarm.NpcNear)[1]
+        add(pos and "pass" or "warn", string.format("giver: %s%s | learned %s, guide %s, NPC %s, First Sea table %s",
+            pos and ("from " .. (src == "First Sea table" and "the fallback, the First Sea table" or src) .. (npc and (" (" .. npc .. ")") or "") .. " " .. X.v3s(pos)) or "none known",
+            pos and (", " .. far(pos)) or "", QuestDB.giverFor(q) and "yes" or "no", QuestDB.guideFor(q) and "yes" or "no",
+            near and near.name or (f and "not loaded beside the table's place" or "-"), f and "yes" or "no row"))
+        -- the mobs
+        local camp, exploring, from = Farm.placesFor(q.mob)
+        local best
+        for _, p in ipairs(camp) do if hrp and (not best or (p - hrp.Position).Magnitude < (best - hrp.Position).Magnitude) then best = p end end
+        add((not exploring and #camp > 0) and "pass" or "warn", (exploring or #camp == 0) and ("camp: no place known for " .. q.mob .. ", the farm would search " .. #camp .. " islands")
+            or string.format("camp: %d place(s) from %s, nearest %s", #camp, from == "First Sea table" and "the fallback, the First Sea table" or from, far(best)))
+        local alive = 0
+        for _, m in ipairs(Res.Enemies() and Res.Enemies():GetChildren() or {}) do if X.baseName(m.Name) == q.mob and enemyOk(m) then alive = alive + 1 end end
+        add("info", string.format("mob: %d %s alive in view%s", alive, q.mob, alive == 0 and (QuestDB.inSight(q.mob) and ", but its place is loaded or was seen here before" or ", its island is not loaded from here") or ""))
+        local st = QuestDB.check(q)
+        add("info", string.format("quest now: %s | window: %s | asked %d, accepted %d, last: %s", st == "yes" and "open" or st == "wrong" and "another one is open" or st == "no" and "none open" or "nothing on screen tells",
+            QuestDB.windowNote() or "not found yet", QuestDB.asked, QuestDB.accepted, QuestDB.last))
+        if QuestDB.fails[key] then add("warn", string.format("this quest failed %d time(s) in a row", QuestDB.fails[key])) end
+    end
+    local later = {}
+    for k, t in pairs(QuestDB.pauseUntil) do if t > now then later[#later + 1] = string.format("%s for %.0f s (refused)", k, t - now) end end
+    for m, t in pairs(QuestDB.missing) do later[#later + 1] = m .. (type(t) == "number" and string.format(" for %.0f s (not found)", math.max(t - now, 0)) or " for this server (not found)") end
+    if #later > 0 then add("warn", "paused: " .. table.concat(later, "; ")) end
+    add("info", "One Click boost: " .. (X.ocBoostText and X.ocBoostText(level) or "not available"))
+    add(QuestDB.reason and "warn" or "info", "why no quest: " .. (QuestDB.reason or "no failed attempt since the last accepted quest"))
+    add("info", string.format("farm by level: %s | status: %s | last reason: %s", State.levelFarm and "ON" or "off", tostring(Farm.status), tostring(Farm.reason)))
+    return out
+end
+X.selfTest = X.selfTest or {}
+X.selfTest["level farm"] = function(report, opts)
+    for _, l in ipairs(Farm.levelLines()) do report(l[1], l[2]) end
+end
 
 -- ============================================================================
 -- ESP (players + fruits). Instances are parented to a folder inside our ScreenGui.
@@ -16136,8 +16596,10 @@ end, "Bosses work if they spawn in workspace.Enemies")
 local levelToggle
 levelToggle = farmTab.Toggle("Auto farm by level", false, function(v)
     if v then
+        QuestDB.reason = nil -- 9.2n: of an earlier run
+        if QuestDB.count() == 0 then QuestDB.rebuild() end -- 9.2n: the game's module may have come after the hub started
         if QuestDB.count() == 0 then
-            notify("Auto farm by level", "No quest data: the game's Quests module was not readable and Config.Quests is empty. See Misc > Resolver status.", "err")
+            notify("Auto farm by level", "No quest data: " .. QuestDB.whyEmpty() .. ", and Config.Quests is empty. See Misc > Resolver status.", "warn")
             levelToggle.Set(false, true)
             return
         end
@@ -17071,7 +17533,7 @@ end)
             Log.add("cmd", "StartQuest " .. q.quest .. " #" .. tostring(q.index) .. " -> " .. tostring(ok) .. " / " .. tostring(res))
             notify("Quest", q.quest .. " #" .. tostring(q.index) .. " requested, see Console.")
         end
-        local giver = QuestDB.giverFor(q)
+        local giver = QuestDB.giverSource(q) -- 9.2n: the guide, a loaded NPC and the First Sea table count too
         local hrp = getHRP()
         if giver and hrp and (hrp.Position - giver).Magnitude > 20 then travelTo(CFrame.new(giver), fire) else fire() end
     end)
@@ -17148,7 +17610,7 @@ end)()
     questTab.Button("Teleport to current quest giver", function()
         local level = Res.Level()
         local q = level and QuestDB.pick(level)
-        local giver = q and QuestDB.giverFor(q)
+        local giver = q and QuestDB.giverSource(q) or nil
         if not giver then notify("Quests", "Giver position unknown. Turn on 'Learn giver positions' and accept the quest by hand.", "warn") return end
         travelTo(CFrame.new(giver))
     end)
@@ -17165,7 +17627,9 @@ end)()
         local q = level and QuestDB.pick(level)
         if not q then notify("Quests", "No quest data for your level.", "err") return end
         QuestDB.avail = {}
-        notify("Quests", q.mob .. (mobAvailable(q.mob) and " exists in Enemies or EnemySpawns." or " was not found in this sea."), mobAvailable(q.mob) and "ok" or "err")
+        -- 9.2n: an island that is not loaded from here is not "not in this sea"
+        local here = mobAvailable(q.mob)
+        notify("Quests", q.mob .. (here and " exists in Enemies or EnemySpawns." or (mobAvailable(q.mob, q.count, q) and " is not loaded from here, but its island is known." or " was not found in this sea.")), here and "ok" or "warn")
     end)
     local renameTB = questTab.TextBox("New macro name", "My quest", function() end)
     questTab.Button("Rename selected macro", function()
@@ -23439,6 +23903,7 @@ end)()
             else why = "hits not landing: the server ignores them right now" end
         end
         if why then out = out .. " | " .. why end
+        out = out .. Farm.tail() -- 9.2n: why no quest is running: the level 150 boost on purpose, or what the server said
         if f.capUntil and now < f.capUntil then out = out .. string.format(" | %s held back: server limit (%d s)", State.hitSpeed, math.ceil(f.capUntil - now)) end
         return out
     end
@@ -23468,21 +23933,85 @@ end)()
     function X.ocBoostLevel(level)
         local B = Config.OneClickBoost
         if not (OC.on and State.ocBoost and level) then return nil end
+        -- 9.2n: those mobs were too strong (X.ocBoostWatch), or never there: the quests for the level until RetryLevels later
+        if OC.boostOff and level < OC.boostOff.untilLevel then return nil end
         if level >= B.FromLevel and level < (State.ocBoostUntil or B.UntilLevel) then return B.MobLevel end
         return nil
     end
+    -- 9.2n: the boost on trial, asked on every farm tick, looked at twice a second: true = too strong for now. Without a kill or
+    -- a level for NoKillFor s beside the mobs (TripFor s with the way there), or after more than MaxDeaths deaths without a
+    -- level, One Click does the quests for the level instead, says so once, and tries again RetryLevels levels later.
+    function X.ocBoostWatch(level, q)
+        local B, now, mob = Config.OneClickBoost, os.clock(), X.baseName(q.mob)
+        -- two counters (deaths seen, own targets that died): either one is a kill
+        local seen, own = Farm.killsBy[mob] or 0, Farm.kills or 0
+        local t = OC.trial
+        if not t or t.mob ~= mob then
+            OC.trial = { mob = mob, level = level, seen = seen, own = own, seen0 = seen, own0 = own, deaths = OC.deaths or 0, t = now, last = now, near = 0 }
+            return false
+        end
+        local gap = now - t.last
+        if gap < 0.5 then return false end
+        t.last = now
+        if gap > 5 then t.t = t.t + gap end -- a respawn or another mode in between does not count
+        if level > t.level or seen > t.seen or own > t.own then
+            if level > t.level then t.deaths = OC.deaths or 0 end
+            t.level, t.t, t.near = level, now, 0
+        end
+        t.seen, t.own = seen, own
+        local hrp, tg = getHRP(), Farm.target
+        local root = tg and tg.Parent and tg:FindFirstChild("HumanoidRootPart")
+        local at = root and root.Position or (Farm.pt and Farm.pt.pos)
+        if hrp and at and (hrp.Position - at).Magnitude < 200 then t.near = t.near + math.min(gap, 2) end
+        local why
+        local died = (OC.deaths or 0) - t.deaths
+        if died > B.MaxDeaths then why = string.format("you died %d times at %s without a level", died, mob)
+        elseif t.near > B.NoKillFor then why = string.format("no kill of %s in %d s beside them", mob, B.NoKillFor)
+        elseif now - t.t > B.TripFor then why = string.format("no kill of %s in %d s with the way there", mob, B.TripFor) end
+        if not why then return false end
+        local again, last = level + B.RetryLevels, State.ocBoostUntil or B.UntilLevel
+        OC.boostOff, OC.trial = { untilLevel = again, why = why, level = level }, nil
+        Farm.target, Farm.pt = nil, nil
+        clearGoal("hover")
+        clearGoal("spawn")
+        notify("One Click", string.format("Level %.0f: %s: the level %.0f mobs do not work for you right now. Doing the quests for your level instead%s.", level, why,
+            q.minLevel or B.MobLevel, again < last and string.format(", next try at level %.0f", again) or ""), "warn")
+        return true
+    end
     function X.ocBoostQuest(level)
         local lv = X.ocBoostLevel(level)
-        if not lv then return nil end
+        if not lv then OC.trial = nil return nil end
         -- 9.2k: the user's rule names level 150, so Farm > quest level offset is taken back out; and the message names the
         -- level of the quest picked (a lower one when the level 150 quest's mob is not in this server)
-        local q = QuestDB.pick(lv - (tonumber(State.questOffset) or 0))
-        if q and q.mob and q ~= OC.boostTold then
+        local q = QuestDB.current(lv - (tonumber(State.questOffset) or 0))
+        -- 9.2n: only mobs above your own quest are a boost. With the Skylands not loaded 9.2m got the mob of the quest you had
+        -- anyway (level 12: Bandit, level 1) and farmed it without that quest, until level 40
+        local own = QuestDB.current(level)
+        if not (q and q.mob) or (own and (q.minLevel or 0) <= (own.minLevel or 0)) then OC.trial = nil return nil end
+        if X.ocBoostWatch(level, q) then return nil end
+        if OC.boostOff then
+            OC.boostOff, OC.boostTold = nil, q
+            notify("One Click", string.format("Level %.0f: trying the level %.0f mobs (%s) again.", level, q.minLevel or lv, q.mob), "ok")
+        end
+        if q ~= OC.boostTold then
             OC.boostTold = q
             notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d, then quests for your level.", level, q.mob,
                 math.floor(tonumber(q.minLevel) or lv), State.ocBoostUntil or Config.OneClickBoost.UntilLevel), "ok")
         end
         return q
+    end
+    -- 9.2n: whether the boost is on and why, for the Test tab and the report
+    function X.ocBoostText(level)
+        local B, last = Config.OneClickBoost, State.ocBoostUntil or Config.OneClickBoost.UntilLevel
+        if not OC.on then return "off, One Click is off" end
+        if not State.ocBoost then return "off, you switched it off" end
+        if not level then return "off, the level cannot be read" end
+        if OC.boostOff and level < OC.boostOff.untilLevel then return string.format("off until level %.0f: %s (at level %.0f)", OC.boostOff.untilLevel, OC.boostOff.why, OC.boostOff.level) end
+        if not X.ocBoostLevel(level) then return string.format("off, level %.0f is not between %d and %d", level, B.FromLevel, last - 1) end
+        local q, t = QuestDB.pick(B.MobLevel - (tonumber(State.questOffset) or 0)), OC.trial
+        if not (q and t) then return "off, no mobs above your own quest are known here" end
+        return string.format("ON until level %d: %s (level %.0f), without a quest on purpose | %d kills, %d deaths, %.0f s beside them since the last kill or level", last, q.mob, q.minLevel or 0,
+            math.max((Farm.killsBy[t.mob] or 0) - t.seen0, (Farm.kills or 0) - t.own0, 0), (OC.deaths or 0) - t.deaths, t.near)
     end
     local function setReg(key, v)
         local e = X.regFind(key)
@@ -23492,7 +24021,10 @@ end)()
     end
     tab.Section("Level farm")
     tab.BigButton("Auto farm to max", "Quests • right sea • no hit cooldown", function() OC.tapMax() end, "trend")
-    tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v) State.ocBoost = v end,
+    tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v)
+            State.ocBoost = v
+            OC.trial, OC.boostOff, OC.boostTold = nil, nil, nil -- 9.2n: switched on again = a new try
+        end,
         "The level " .. Config.OneClickBoost.MobLevel .. " quest's mobs (Sea 1: the Skylands), without their quest, until the level below; then quests for your level as usual")
     State.ocBoostUntil = State.ocBoostUntil or Config.OneClickBoost.UntilLevel
     tab.Slider("Farm the level " .. Config.OneClickBoost.MobLevel .. " mobs until level", Config.OneClickBoost.FromLevel + 5, Config.OneClickBoost.MobLevel,
@@ -23537,6 +24069,7 @@ end)()
         X.takeWheel("max")
         OC.run = {}
         OC.on, OC.startLevel, OC.startT, OC.toldMax = true, Res.Level(), os.clock(), false
+        OC.trial, OC.boostOff, OC.boostTold = nil, nil, nil -- 9.2n: a new start tries the boost again
         QuestDB.accepted = 0
         X.enableFast(true)
         setReg("Farm/Fast attack", true)
@@ -23576,7 +24109,8 @@ end)()
             if not State.levelFarm then
                 -- no quest data on this build: farm whatever is nearest
                 setReg("Farm/Auto farm nearest (any mob)", true)
-                notify("One Click", "Quest data unavailable, farming the nearest mobs instead.", "err")
+                -- 9.2n: with the reason, and a warning: it is no error of the hub
+                notify("One Click", "Quest data unavailable (" .. (QuestDB.count() == 0 and QuestDB.whyEmpty() or "the CommF_ remote was not found") .. "), farming the nearest mobs instead.", "warn")
             end
             status.Set("Auto farm to max: ON")
             notify("One Click", "Auto farm to max started. Tap again to stop.", "ok")
@@ -24144,6 +24678,7 @@ end)()
             end
         end
         add("quests: asked %d, accepted %d, last: %s", QuestDB.asked, QuestDB.accepted, QuestDB.last)
+        for _, l in ipairs(Farm.levelLines()) do add("%s", l[2]) end -- 9.2n: the Test tab's level farm lines
         local q = level and QuestDB.pick(level)
         if q then
             add("picked: %s #%s mob %s req %s | check %s | known giver %s | guide %s", q.quest, tostring(q.index), q.mob, tostring(q.minLevel), tostring((QuestDB.check(q))),
