@@ -9403,8 +9403,10 @@ function X.watchDamage(now)
         if dead then
             local name = X.baseName(m.Name)
             Farm.killsBy[name] = (Farm.killsBy[name] or 0) + 1
+            f.killsAll = (f.killsAll or 0) + 1
         end
     end
+    f.lostAll = (f.lostAll or 0) + lost -- 9.2n: X.tally
     if lost > 0 then
         f.hits = f.hits + 1
         f.hurtT = now
@@ -9422,18 +9424,76 @@ function X.watchDamage(now)
     end
     X.bwFeed(now, lost)
     X.mhTick(now)
-    -- 9.2j: once a minute while hits name several enemies: how many lost HP, by distance (the server's hit range shows here).
-    -- 9.2l: only while you stand at what you hit (9.2k's line came from the flight there: all "50+", none hurt), and the
-    -- bands of the last minute, not of the whole session
-    if now - (f.mhLog or -1e9) > 60 then
-        local n, _, named = X.hitSummary(now)
-        if named >= 2 and X.mhInPlace() then
-            f.mhLog = now
-            Log.add("info", string.format("multi-hit: the last hit calls named %d enemies, %d of them lost HP | by distance from you, last minute: %s | %s | %s",
-                named, n, X.mhBands(true), X.mhText(), X.bringStatus()))
-        end
-    end
     return lost
+end
+-- 9.2n: the last minute of hitting in numbers, for one Console line a minute and the Test tab: how long hits landed, and
+-- what was going on while none did. Counted 10 times a second while a farm, the aura or a gift fight is on.
+X.tally = { last = 0, on = 0, land = 0, why = {} }
+function X.tallyReset()
+    local T, f = X.tally, X.fast
+    T.on, T.land, T.why = 0, 0, {}
+    T.dmg0, T.kills0, T.hurt0, T.calls0, T.names0 = f.lostAll or 0, f.killsAll or 0, f.hurtAll or 0, f.callN or 0, f.callNames or 0
+end
+function X.tallyWhy(now)
+    local hum, char, f = getHum(), LocalPlayer.Character, X.fast
+    if not (hum and hum.Health > 0) then return "you were dead" end
+    local t = X.focus or Farm.target
+    local rec, pos = X.foe(t or Aura.nearest)
+    if Farm.retreating then return "away, HP low" end
+    if not rec then return "no enemy there" end
+    if not char:FindFirstChildOfClass("Tool") then return "no weapon in hand" end
+    local hrp = getHRP()
+    if t and hrp and (pos - hrp.Position).Magnitude > X.standoff() + 8 then return "moving" end
+    if hum.Sit then return "sitting" end
+    if now - (X.cd.clearT or -1e9) < 0.3 then return "stunned or busy" end
+    if now - (f.sendT or -1e9) > 1 and f.method ~= "swing" then return "no hit sent" end
+    if f.phase ~= "use" and not State.storm then return "trying ways to hit" end
+    return "no answer to the hits"
+end
+function X.tallyText()
+    local T, f, S = X.tally, X.fast, X.storm
+    local on, why = math.max(T.on, 0.1), {}
+    local calls = (f.callN or 0) - (T.calls0 or 0)
+    local named = calls > 0 and ((f.callNames or 0) - (T.names0 or 0)) / calls or 0
+    local hurt = calls > 0 and math.min(((f.hurtAll or 0) - (T.hurt0 or 0)) / calls, named) or 0
+    for k, v in pairs(T.why) do if v / on >= 0.02 then why[#why + 1] = k end end
+    table.sort(why, function(a, b) return T.why[a] > T.why[b] end)
+    for i, k in ipairs(why) do why[i] = string.format("%s %.0f %%", k, T.why[k] / on * 100) end
+    local way = X.describeWay(f)
+    if State.storm then
+        way = "hit storm d" .. f.stand .. (State.hitSpeed == "God mode" and " God mode" or S.pace and string.format(" %.0f/s", S.pace.rate) or string.format(" %d a frame", S.level))
+    end
+    return string.format("hitting, last %.0f s: %s | %.1f enemies named per call, %.1f of them lost HP | %.0f damage/s, %.1f kills a minute | no hit landed %.0f %% of the time%s",
+        T.on, way, named, hurt, ((f.lostAll or 0) - (T.dmg0 or 0)) / on, ((f.killsAll or 0) - (T.kills0 or 0)) / on * 60,
+        math.clamp(1 - T.land / on, 0, 1) * 100, #why > 0 and " (" .. table.concat(why, ", ") .. ")" or "")
+end
+function X.tallyStep(now)
+    local T, f = X.tally, X.fast
+    if now - T.last < 0.1 then return end
+    local dt = math.min(now - T.last, 0.3)
+    T.last = now
+    if not ((farmActive() and State.farmAutoAttack) or X.focus or Aura.hasTarget) then return end
+    if not T.calls0 then X.tallyReset() end
+    f.mhLog = f.mhLog or now -- the first line after a minute
+    T.on = T.on + dt
+    if now - f.hurtT <= 0.6 then
+        T.land = T.land + dt
+    else
+        local w = X.tallyWhy(now)
+        T.why[w] = (T.why[w] or 0) + dt
+    end
+    if now - f.mhLog <= 60 then return end
+    -- 9.2j: with several enemies named: how many lost HP, by distance (the server's hit range shows here). 9.2l: only while
+    -- you stand at what you hit (9.2k's line came from the flight there: all "50+", none hurt), and the bands of the last
+    -- minute, not of the whole session. 9.2n: with one enemy, or when nothing lands, the numbers of the minute alone
+    local n, _, inCall = X.hitSummary(now)
+    local multi = inCall >= 2 and X.mhInPlace()
+    if not multi and T.on < 60 then return end
+    f.mhLog, T.text = now, X.tallyText()
+    local bad = T.on >= 30 and T.land / T.on < 0.2 and (T.why["no enemy there"] or 0) / T.on < 0.5
+    Log.add(bad and "warn" or "info", T.text .. (multi and string.format(" | multi-hit: the last hit calls named %d enemies, %d of them lost HP | by distance from you, last minute: %s | %s | %s",
+        inCall, n, X.mhBands(true), X.mhText(), X.bringStatus()) or ""))
+    X.tallyReset()
 end
 -- 9.2n: the damage of this frame can be the game's own swing alone: one enemy hurt although the calls name several, a swing
 -- within 0.6 s, and no more HP drops lately than swings make (about 3 a second). Up to 9.2m such a swing counted as the
@@ -9670,7 +9730,7 @@ function X.clearCooldown(now)
     for _, v in ipairs(cd.list) do
         local z = v.Parent and zero(v.Value)
         if z ~= nil and v.Parent then
-            v.Value = z
+            v.Value, cd.clearT = z, now
             cd.found[v.Name] = (cd.found[v.Name] or 0) + 1
         end
     end
@@ -9680,6 +9740,7 @@ function X.clearCooldown(now)
                 local z = zero(val)
                 if z ~= nil then
                     inst:SetAttribute(name, z)
+                    cd.clearT = now
                     cd.found["@" .. name] = (cd.found["@" .. name] or 0) + 1
                 end
             end
@@ -9716,6 +9777,7 @@ function X.sendHit(target, reach)
     f.targets = math.clamp(math.max(f.around or #f.near, mobs), 1, cap)
     f.nHit, f.sendT = mobs, now
     if f.counting then f.trialNames = f.trialNames + mobs end -- 9.2n: X.endTrial
+    f.callN, f.callNames = (f.callN or 0) + 1, (f.callNames or 0) + mobs
     for i = 1, mobs do
         local m = list[i].model
         X.named[m] = (X.named[m] or 0) + 1
@@ -10536,6 +10598,7 @@ function X.stormFrame()
     if mobs == 0 then return end
     local head = recs[1].part
     X.fast.nHit, X.fast.sendT = mobs, now
+    X.fast.callN, X.fast.callNames = (X.fast.callN or 0) + calls, (X.fast.callNames or 0) + calls * mobs
     for _, r in ipairs(recs) do X.named[r.model] = (X.named[r.model] or 0) + calls end
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
@@ -10821,6 +10884,10 @@ X.selfTest["hitting"] = function(report, opts)
     report("info", string.format("multi-hit: every enemy in range %s, up to %d enemies and %d body parts per call (hit range %d studs) | weapon %s | %s",
         State.hitAll and "on" or "off", X.hitCap(), State.hitPairs, State.fastHitbox, tostring(State.weaponType),
         State.weaponType == "Best measured" and X.bwStatus() or "skills on bosses and crowds " .. (State.farmSkills and "on" or "off")))
+    -- 9.2n: the numbers of the last full minute (also in the Console, once a minute), and of the time since then
+    if X.tally.text then report("info", X.tally.text) end
+    if X.tally.on >= 5 then report("info", (X.tally.text and "since then, " or "") .. X.tallyText()) end
+    if not X.tally.text and X.tally.on < 5 then report("info", "hitting: no numbers yet, farm for a minute and run this test again") end
     if not opts.live then
         report("info", "live hit test skipped: it needs permission to send hit calls")
         return
@@ -11437,6 +11504,7 @@ X.questHistory, X.buyLog, X.fruitHistory = {}, {}, {}
 
 -- Attack pump: runs every frame, independent of the 0.02 s farm tick, so attacks are as fast as the frame rate allows.
 function X.pumpBody()
+    X.tallyStep(os.clock())
     local hrp = getHRP()
     if not hrp then return end
     X.guardStep()
