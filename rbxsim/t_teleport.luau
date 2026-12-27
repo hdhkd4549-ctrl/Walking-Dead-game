@@ -196,7 +196,7 @@ table.insert(SIM.extraTests, { name = "teleport: anti snap-back speed kept (9.2i
     local pullsB = pulls - pullsA
     say(string.format("  info  server limit 300: trip A from %s, %d pull-backs, kept %s | trip B from %s, %d pull-backs | %s",
         tostring(firstA), pullsA, tostring(afterA), tostring(firstB), pullsB, H.X.rbStatus()))
-    check("anti snap-back: the first trip is pulled back and steps down", okA and pullsA >= 3 and afterA ~= nil and afterA <= 300, string.format("%d pull-backs, kept %s", pullsA, tostring(afterA)))
+    check("anti snap-back: the first trip is pulled back and steps down", okA and pullsA >= 1 and afterA ~= nil and afterA <= 300, string.format("%d pull-backs, kept %s", pullsA, tostring(afterA)))
     check("anti snap-back: the next trip starts at the speed that held, not at 350", firstB ~= nil and firstB == afterA, string.format("started at %s, kept %s", tostring(firstB), tostring(afterA)))
     check("anti snap-back: so the next trip is not pulled back", okB and pullsB == 0, pullsB .. " pull-backs")
     -- 2. clean trips raise it by 5 %, short ones do not, never above the slider

@@ -654,16 +654,19 @@ local Config = {
     AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json", BackMatch = 30,
         Notice = 5, Soft = 0.93, Rare = 8, RareOff = 600, Held = 4, Near = 0.94, FadeTrip = 0.02, FadeHour = 0.03, SettleMax = 2.5 },
     -- 9.2n the flight itself (X.fl; every number is my choice, tuned only in rbxsim, unverified in the real game):
-    --   Ramp       s from standstill to the trip's speed; Start and HopStart: the share of it you begin with on a trip and
-    --              on a hop of less than 150 studs; Brake: studs/s per s before the goal
+    --   Ramp       s from standstill to the trip's speed, beginning with Start of it (trips of 150 studs and more; shorter
+    --              ways start at full speed); Brake: studs/s per s before the goal
     --   Track, Soft   within Track studs of a goal that moves (an enemy, a player) follow it softly, Soft s behind
-    --   Hitch      a frame longer than this (and 4 times the usual one) is a hitch: 60 % of the speed and up again
+    --   Hitch      a frame longer than this (and 4 times the usual one) is a hitch: only 1/30 s of it is flown
     --   SpikeMs    the ping stat this many ms over its usual value (or 4 times its usual wobble) is a spike
     --   Frozen     the ping stat unchanged for this many s, although it normally changes far more often, is a stall
-    --   StallMax   hover at most this long for one stall, and StallShare of the last minute at most
+    --   StallMax   hover at most this long for one stall, and about StallShare of the time in all
     --   NoProgress s without getting closer to the goal before the Console says why
-    Flight = { Ramp = 0.4, Start = 0.25, HopStart = 0.6, Brake = 2500, Track = 12, Soft = 0.06, Hitch = 0.25,
-        SpikeMs = 70, Frozen = 0.25, StallMax = 2, StallShare = 0.2, NoProgress = 10 },
+    -- 9.2n anti-lag (X.al): the map is walked Slice instances or SliceMs ms a frame, new effects are switched off PerTick at
+    -- a time, 10 times a second (my choice)
+    AntiLag = { Slice = 400, SliceMs = 2, PerTick = 150 },
+    Flight = { Ramp = 0.4, Start = 0.25, Brake = 2500, Track = 12, Soft = 0.06, Hitch = 0.25,
+        SpikeMs = 70, Frozen = 0.25, StallMax = 2, StallShare = 0.1, NoProgress = 10 },
     -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
     -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
     -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
@@ -1301,7 +1304,7 @@ end
 --   spot   the goal you are at (it is followed softly from there)
 --   link   the ping stat: base (usual), dev (its wobble), gap (how often it changes), bad (a stall or spike is on)
 --   watch  whether the trip gets closer to its goal
-X.fl = { v = 0, peak = 0, avg = 1 / 60, step = 1 / 60, spot = nil, t = -1e9, studs = 0, hitches = 0, stalls = 0, hovered = 0, last = nil,
+X.fl = { v = 0, avg = 1 / 60, step = 1 / 60, spot = nil, t = -1e9, studs = 0, hitches = 0, stalls = 0, hovered = 0, last = nil,
     link = { next = 0, base = nil, dev = 10, gap = 0.1, changes = 0, changeT = 0, alarms = 0, endT = -1e9, spent = 0, offT = -1e9 },
     watch = { by = {}, next = 0, quiet = -1e9, warns = 0 } }
 -- every Heartbeat: the usual frame time, this frame's step, hitches
@@ -1312,7 +1315,6 @@ function X.fl.frame(dt)
     fl.step = math.min(dt, hitch and 1 / 30 or math.clamp(fl.avg * 1.6, 1 / 30, 1 / 12))
     if hitch then
         fl.hitches = fl.hitches + 1
-        fl.v = fl.v * 0.6
         fl.link.changeT = os.clock() -- the phone stood still, not the ping stat
     end
 end
@@ -1383,7 +1385,8 @@ function X.fl.fly(g, hrp, pos, aim, final, v)
         fl.spot = nil
         if now - fl.t > 0.3 then fl.v = 0 end -- you stood still
         local top = final and math.min(v, math.sqrt(2 * cfg.Brake * dist)) or v
-        fl.v = math.min(top, math.max(fl.v, v * (X.rb.trip and cfg.Start or cfg.HopStart)) + v / cfg.Ramp * dt)
+        local start = X.rb.trip and cfg.Start or 1 -- under 150 studs: full speed at once
+        fl.v = math.min(top, math.max(fl.v, v * start) + v / cfg.Ramp * dt)
         if dist <= fl.v * dt or (final and dist < 1) then
             p = to
             if final and not g.once then fl.spot = g end
@@ -1392,13 +1395,12 @@ function X.fl.fly(g, hrp, pos, aim, final, v)
         end
     end
     fl.t = now
-    if fl.v > fl.peak then fl.peak = fl.v end
     hrp.CFrame = CFrame.new(p) * aim.Rotation
     hrp.AssemblyLinearVelocity = Vector3.zero
     return final and p == to, p
 end
--- what the driver did this frame (what: "flying", "settling after a pull-back", ...). A goal that gets no closer for
--- Config.Flight.NoProgress s is written to the Console with everything the hub can see that holds you.
+-- what the driver did this frame (what: "flying", "settling after pull-backs", ...). A goal that gets less than 100
+-- studs closer in Config.Flight.NoProgress s is written to the Console with everything the hub can see that holds you.
 function X.fl.note(g, what, dt, pos, dest)
     local fl, W, now = X.fl, X.fl.watch, os.clock()
     W.by[what] = (W.by[what] or 0) + dt
@@ -1407,7 +1409,7 @@ function X.fl.note(g, what, dt, pos, dest)
     local dist = pos and dest and (dest - pos).Magnitude
     local again = W.g == g or (W.dest and dest and (dest - W.dest).Magnitude < 100 and now - W.seen < 2)
     W.g, W.seen = g, now
-    if not again or (dist and (dist <= 30 or not W.best or dist < W.best - 5)) then
+    if not again or (dist and (dist <= 30 or not W.best or dist < W.best - 100)) then
         W.best, W.t, W.dest, W.pos, W.ext, W.pulls = dist, now, dest, pos, 0, X.rb.total
         table.clear(W.by)
         return
@@ -1428,19 +1430,20 @@ function X.fl.note(g, what, dt, pos, dest)
     if dest and W.dest and (dest - W.dest).Magnitude > 50 then why[#why + 1] = string.format("the goal moved %.0f studs meanwhile", (dest - W.dest).Magnitude) end
     if State.fly then why[#why + 1] = "Player > Fly is on" end
     if #why == 0 then why[1] = "nothing the hub can see (it did fly every frame)" end
-    fl.stuck = string.format("no closer to the %s goal for %.0f s: you at %s, goal %s, %s studs to go, speed %d; %s", g.key, now - W.t, X.v3s(pos), X.v3s(dest),
+    fl.stuck = string.format("hardly closer to the %s goal for %.0f s: you at %s, goal %s, %s studs to go, speed %d; %s", g.key, now - W.t, X.v3s(pos), X.v3s(dest),
         dist and string.format("%.0f", dist) or "?", math.floor(X.rb.speedNow or g.speed), table.concat(why, "; "))
     Log.add("warn", "flight: " .. fl.stuck)
 end
--- Test tab: what the flight is doing, in one line
-function X.fl.status()
+-- Test tab: the flight in one line
+function X.fl.line()
     local fl, rb = X.fl, X.rb
-    local v, c = math.min(State.speed, rb.cap or math.huge, rb.learned or math.huge), X.rbCeil and X.rbCeil()
-    local s = string.format("flight speed %d of your %d | %s | %d pull-backs in %.1f thousand studs (%.2f per 1000), %d of them after a stall | %d stalls, hovered %.1f s | %d hitches",
-        v, State.speed, c and string.format("ceiling %d (the server pulled you back at %d)", c, rb.ceils[X.rbPlace()].v) or "no ceiling",
-        rb.total, fl.studs / 1000, rb.total / math.max(fl.studs / 1000, 0.001), rb.blamed, fl.stalls, fl.hovered, fl.hitches)
-    local t = fl.last
-    return s .. (t and string.format(" | last trip: %.0f studs in %.1f s (%.0f studs/s), %d pull-backs", t.flown, t.time, t.flown / math.max(t.time, 0.1), t.pulls) or " | no trip yet")
+    local ping, t = X.pingMs and X.pingMs(), fl.last
+    local v, eff, c = math.min(State.speed, rb.cap or math.huge, rb.learned or math.huge), X.rbCeil()
+    return string.format("Flight: %d FPS, ping %s ms | anti-lag %s | speed %d of your %d, %s | %d pull-backs, %.2f per 1000 studs, %d of them by a stall | %d stalls, hovered %.1f s | %s",
+        math.floor((X.fps or 0) + 0.5), ping and math.floor(ping + 0.5) or "?", X.al and X.al.status() or "off", v, State.speed,
+        c and string.format("ceiling %d (pulled back at %d, met %d time(s))", eff, c.v, c.n) or "no ceiling (never pulled back at this speed here)",
+        rb.total, rb.total / math.max(fl.studs / 1000, 1), rb.blamed, fl.stalls, fl.hovered,
+        t and string.format("last trip %.0f studs in %.1f s, %d pull-backs", t.flown, t.time, t.pulls) or "no trip yet")
 end
 
 -- Water safety for every trip (Config.WaterSafe, Farm > "Stay above the sea")
@@ -1497,14 +1500,23 @@ function X.mv.planeAt(pos)
         pos = hrp and hrp.Position
     end
     local inPart, inTop, anyPart, anyTop
-    for _, p in ipairs(X.mv.planes()) do
-        local ok, top, inside = pcall(function()
-            local t = p.Position.Y + p.Size.Y / 2
-            if not pos then return t, false end
-            local lp = p.CFrame:PointToObjectSpace(pos)
-            return t, math.abs(lp.X) <= p.Size.X / 2 and math.abs(lp.Z) <= p.Size.Z / 2
-        end)
-        if ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
+    -- 9.2n: a flight asks 3 to 4 times a frame, so each plane is measured once a second, not at every question
+    local now = os.clock()
+    W.info = W.info or {}
+    for k, p in ipairs(X.mv.planes()) do
+        local i = W.info[k]
+        if not i or i.p ~= p or now - i.t > 1 or now < i.t then
+            i = i or {}
+            W.info[k] = i
+            i.p, i.t = p, now
+            i.ok = pcall(function() i.cf, i.hx, i.hz, i.top = p.CFrame, p.Size.X / 2, p.Size.Z / 2, p.Position.Y + p.Size.Y / 2 end)
+        end
+        local top, inside = i.top, false
+        if i.ok and pos then
+            local lp = i.cf:PointToObjectSpace(pos)
+            inside = math.abs(lp.X) <= i.hx and math.abs(lp.Z) <= i.hz
+        end
+        if i.ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
             if inside and (not inTop or top > inTop) then inPart, inTop = p, top end
             if not anyTop or top > anyTop then anyPart, anyTop = p, top end
         end
@@ -1576,7 +1588,8 @@ end
 -- the sea), "water" or "none"
 function X.mv.under(pos)
     local cfg, M, now = Config.WaterSafe, X.mv, os.clock()
-    local key = math.floor(pos.X / 16) .. "," .. math.floor(pos.Y / 16) .. "," .. math.floor(pos.Z / 16)
+    -- 9.2n: a number for the 16-stud cell (9.2m joined a new text twice a frame)
+    local key = ((math.floor(pos.X / 16) + 8192) * 16384 + math.floor(pos.Y / 16) + 8192) * 16384 + math.floor(pos.Z / 16) + 8192
     local c = M.probeCache[key]
     if c and now - c.t < 1 then return c.kind, c.y end
     if M.inRoom(pos) then
@@ -1674,6 +1687,8 @@ function X.mv.idle()
         if M.hold then M.release("Stay above the sea is off") end
         return
     end
+    -- 9.2n: nothing to do on most frames (9.2m read the sea level and searched the seats of every boat on each of them)
+    if not ended and not M.hold then return end
     local hrp, hum = getHRP(), getHum()
     if not (hrp and hum) or hum.Health <= 0 or X.tpr.active then M.hold = nil return end
     -- 9.2i: boarding a boat too (X.sitOnBoat holds you on the seat part for the game's touch; this hold pulled you
@@ -1754,6 +1769,10 @@ end
 function X.portal.check(g, hrp, dest)
     local P = X.portal
     if P.busy or not P.usable(g) then return false end
+    -- 9.2n: the list of entrances is searched 5 times a second for a goal (9.2m: every frame of every flight and hover)
+    local now = os.clock()
+    if P.g == g and now >= P.t and now < P.t + 0.2 then return false end
+    P.g, P.t = g, now
     local e = P.pick(hrp.Position, dest)
     if not e or os.clock() < (P.cool[e.name] or 0) then return false end
     g.portalTried = g.portalTried or {}
@@ -2596,7 +2615,7 @@ end
 function X.rbCheck()
     local rb = X.rb
     if rb.learned == rb.mine then return end
-    rb.mine, rb.held, rb.rare, rb.rareOff, rb.raised = rb.learned, nil, nil, nil, nil
+    rb.mine, rb.held, rb.rare, rb.rareOff = rb.learned, nil, nil, nil
     rb.ceils[X.rbPlace()] = nil
 end
 -- the ceiling of this place as it is now, faded (nil: none)
@@ -2612,7 +2631,7 @@ function X.rbForget(why)
         Log.add("info", string.format("anti snap-back: %s, so the learned %d is dropped: trips start at %d", why, rb.learned, State.speed))
     end
     rb.learned, rb.cap, rb.snaps, rb.steps = nil, nil, {}, 0
-    rb.mine, rb.held, rb.rare, rb.rareOff, rb.raised = nil, nil, nil, nil, nil
+    rb.mine, rb.held, rb.rare, rb.rareOff = nil, nil, nil, nil
     rb.ceils[X.rbPlace()] = nil
     X.rbSave()
 end
@@ -2682,6 +2701,7 @@ end
 -- and returns it in words
 function X.rbJudge(v, held)
     local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
+    if v < cfg.Floor then return "a slow way, so the travel speed stays" end
     local L = X.fl.link
     if L.bad or now - L.endT < 1.5 then
         rb.linkN = now - (rb.linkT or -1e9) < 10 and rb.linkN + 1 or 1
@@ -2726,8 +2746,6 @@ end
 function X.onSnapBack(g, dist)
     local rb, fl, now = X.rb, X.fl, os.clock()
     X.rbCheck()
-    if rb.raised and now - rb.raised.t < 1.5 then X.rbLearn(rb.raised.from) end -- the last trip was not clean after all
-    rb.raised = nil
     local v = math.floor(math.min(g.speed, State.speed, rb.cap or math.huge, rb.learned or math.huge))
     local held, again = rb.cleanT, now - (rb.pullT or -1e9) < 1.5
     local keep = {}
@@ -2740,7 +2758,7 @@ function X.onSnapBack(g, dist)
     rb.pauseUntil, rb.settleEnd, rb.pullT, rb.cleanT = now + rb.quiet, now + Config.AntiSnap.SettleMax, now, 0
     local steps = rb.steps
     local word = X.rbJudge(v, held)
-    fl.v, fl.peak, fl.spot = 0, 0, nil
+    fl.v, fl.spot = 0, nil
     if rb.steps ~= steps or now - (rb.snapLog or -1e9) > 3 then
         rb.snapLog = now
         local hrp = getHRP()
@@ -2789,7 +2807,6 @@ function X.rbEndTrip(why)
             end
             if up ~= was then
                 X.rbLearn(up < State.speed and up or nil)
-                rb.raised = { t = os.clock(), from = was }
                 Log.add("info", string.format("anti snap-back: a clean trip at %d (%.0f studs; %s): trips start at %d now%s", was, t.flown, why, rb.learned or State.speed,
                     c and string.format(" (pulled back at %d: no faster than %d %% of the ceiling, %d now)", c.v, math.floor(cfg.Near * 100), X.rbCeil() or c.v) or ""))
             end
@@ -2822,6 +2839,16 @@ function X.travelSpeed(g, at, dest)
     if rb.trip and v > rb.trip.top then rb.trip.top = v end
     rb.speedNow = v
     return v
+end
+-- Test tab report (9.2n): the numbers behind the next change of the flight. Nothing is moved.
+X.selfTest = X.selfTest or {}
+X.selfTest["flight"] = function(report)
+    local fl, rb, L = X.fl, X.rb, X.fl.link
+    report("info", fl.line())
+    report("info", "anti snap-back: " .. X.rbStatus())
+    report("info", string.format("frames: usually %.0f ms, %d hitches over %d ms | ping stat: usually %s ms, wobble %.0f, changes every %.2f s at the latest, %d stops without a spike",
+        fl.avg * 1000, fl.hitches, Config.Flight.Hitch * 1000, L.base and string.format("%.0f", L.base) or "?", L.dev, L.gap, L.alarms))
+    report(fl.stuck and "warn" or "info", "trips without progress: " .. (fl.stuck and string.format("%d, the last: %s", fl.watch.warns, fl.stuck) or "none"))
 end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
@@ -2938,13 +2965,23 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     end
 end))
 
+X.clip = { t = 0, n = 0, parts = {} } -- 9.2n: your character's parts, listed twice a second instead of every frame
 maid:Give(RunService.Stepped:Connect(function()
     if not (State.noclip or State.goal or State.fly) then return end
     local c = LocalPlayer.Character
     if not c then return end
-    for _, p in ipairs(c:GetChildren()) do
-        if p:IsA("BasePart") then p.CanCollide = false end
+    local N, now = X.clip, os.clock()
+    if N.c ~= c or now - N.t > 0.5 then
+        N.c, N.t, N.n = c, now, 0
+        table.clear(N.parts)
+        for _, p in ipairs(c:GetChildren()) do
+            if p:IsA("BasePart") then
+                N.n = N.n + 1
+                N.parts[N.n] = p
+            end
+        end
     end
+    for i = 1, N.n do N.parts[i].CanCollide = false end
 end))
 
 -- ============================================================================
@@ -7757,38 +7794,173 @@ function X.refreshBoatESP()
 end
 
 -- Graphics / session
-X.particles = { list = {}, conn = nil }
-function X.setParticles(off)
-    if off then
-        task.spawn(function()
-            local n = 0
-            for _, d in ipairs(Workspace:GetDescendants()) do
-                if d:IsA("ParticleEmitter") and d.Enabled then
-                    X.particles.list[d] = true
-                    d.Enabled = false
-                end
+-- 9.2n anti-lag: effects that cost frames and help nothing. "Disable particle emitters" switches ParticleEmitters off; Misc >
+-- Performance > "Anti-lag (one tap)" also Trail, Beam, Smoke, Fire and Sparkles, the post effects in Lighting, the terrain's
+-- grass, waves and reflections, and it asks for Low graphics and Disable shadows. Of the world only Enabled of those
+-- classes is touched: no part, prompt, humanoid, name or CanCollide, nothing of your character and nothing of the hub
+-- (it makes none of these). 9.2m read the whole map in one frame (GetDescendants) and kept every emitter it ever saw;
+-- now the map is walked in slices (Config.AntiLag), new effects wait in a queue, and what left the world is forgotten.
+State.antiLag = false
+X.al = { list = {}, has = {}, queue = {}, qi = 0, qn = 0, kinds = nil, conn = nil, walk = 0, done = false, seen = 0, at = 0, postT = 0, fx = {},
+    All = { ParticleEmitter = true, Trail = true, Beam = true, Smoke = true, Fire = true, Sparkles = true }, Few = { ParticleEmitter = true } }
+function X.al.hide(d)
+    local A = X.al
+    if not (A.kinds and A.kinds[d.ClassName] and d.Enabled) then return end
+    local c = LocalPlayer.Character
+    if c and d:IsDescendantOf(c) then return end
+    if not A.has[d] then
+        A.has[d] = true
+        A.list[#A.list + 1] = d
+    end
+    d.Enabled = false
+end
+function X.al.startWalk()
+    local A, cfg = X.al, Config.AntiLag
+    A.walk, A.done, A.seen = A.walk + 1, false, 0
+    local me = A.walk
+    task.spawn(function()
+        local stack, n, t0, slice = { Workspace }, 1, os.clock(), 0
+        while n > 0 do
+            local at = stack[n]
+            stack[n] = nil
+            n = n - 1
+            for _, c in ipairs(at:GetChildren()) do
+                A.hide(c)
                 n = n + 1
-                if n % 3000 == 0 then task.wait() end
+                stack[n] = c
+                slice, A.seen = slice + 1, A.seen + 1
+            end
+            if slice >= cfg.Slice or os.clock() - t0 > cfg.SliceMs / 1000 then
+                task.wait()
+                slice, t0 = 0, os.clock()
+                if A.walk ~= me or State.unloaded then return end
+            end
+        end
+        A.done = true
+        Log.add("info", string.format("anti-lag: looked at %d instances, %d effects switched off", A.seen, #A.list))
+    end)
+end
+function X.al.tick()
+    local A = X.al
+    for _ = 1, math.min(A.qn - A.qi, Config.AntiLag.PerTick) do
+        A.qi = A.qi + 1
+        local d = A.queue[A.qi]
+        A.queue[A.qi] = nil
+        if d.Parent then A.hide(d) end
+    end
+    if A.qi >= A.qn then A.qi, A.qn = 0, 0 end
+    -- forget what left the world, with its old value back (the game may use it again)
+    for _ = 1, math.min(#A.list, 60) do
+        A.at = A.at % #A.list + 1
+        local d = A.list[A.at]
+        if d.Parent == nil then
+            A.list[A.at] = A.list[#A.list]
+            A.list[#A.list] = nil
+            A.has[d] = nil
+            d.Enabled = true
+            if #A.list == 0 then break end
+        end
+    end
+    if State.antiLag and os.clock() >= A.postT then
+        A.postT = os.clock() + 2
+        for _, e in ipairs(Lighting:GetChildren()) do -- also the ones the game switches on later
+            if e:IsA("PostEffect") and e.Enabled then
+                if not A.has[e] then
+                    A.has[e] = true
+                    A.fx[#A.fx + 1] = e
+                end
+                e.Enabled = false
+            end
+        end
+    end
+end
+-- which effects are to be off now: all kinds (anti-lag), ParticleEmitters only, or none
+function X.al.refresh()
+    local A = X.al
+    local want = State.antiLag and A.All or State.particlesOff and A.Few or nil
+    if want == A.kinds then return end
+    local was, keep = A.kinds, {}
+    A.kinds, A.walk = want, A.walk + 1
+    for _, d in ipairs(A.list) do
+        if want and want[d.ClassName] then
+            keep[#keep + 1] = d
+        else
+            A.has[d] = nil
+            pcall(function() d.Enabled = true end)
+        end
+    end
+    A.list, A.at = keep, 0
+    if not want then
+        stopLoop("antilag")
+        if A.conn then A.conn:Disconnect() end
+        A.conn, A.queue, A.qi, A.qn = nil, {}, 0, 0
+        return
+    end
+    if not A.conn then
+        A.conn = Workspace.DescendantAdded:Connect(function(d)
+            if A.kinds and A.kinds[d.ClassName] then
+                A.qn = A.qn + 1
+                A.queue[A.qn] = d
             end
         end)
-        if not X.particles.conn then
-            X.particles.conn = Workspace.DescendantAdded:Connect(function(d)
-                if State.particlesOff and d:IsA("ParticleEmitter") then
-                    X.particles.list[d] = true
-                    d.Enabled = false
+    end
+    startLoop("antilag", 0.1, A.tick)
+    if was ~= A.All or not A.done then A.startWalk() end
+end
+-- the terrain's waves, reflections and grass (Decoration is a hidden property), each with its old value
+function X.al.terrain(off)
+    local A, ter = X.al, Workspace:FindFirstChildOfClass("Terrain")
+    if off and ter and not A.ter then
+        A.ter = { inst = ter, water = {} }
+        for _, k in ipairs({ "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance" }) do
+            pcall(function()
+                A.ter.water[k] = ter[k]
+                ter[k] = 0
+            end)
+        end
+        if Cap.hiddenprop and type(gethiddenproperty) == "function" then
+            pcall(function()
+                if gethiddenproperty(ter, "Decoration") == true then
+                    sethiddenproperty(ter, "Decoration", false)
+                    A.ter.grass = true
                 end
             end)
         end
-    else
-        if X.particles.conn then
-            X.particles.conn:Disconnect()
-            X.particles.conn = nil
-        end
-        for d in pairs(X.particles.list) do
-            pcall(function() d.Enabled = true end)
-            X.particles.list[d] = nil
-        end
+    elseif not off and A.ter then
+        for k, v in pairs(A.ter.water) do pcall(function() A.ter.inst[k] = v end) end
+        if A.ter.grass then pcall(function() sethiddenproperty(A.ter.inst, "Decoration", true) end) end
+        A.ter = nil
     end
+end
+-- the one tap. Low graphics and Disable shadows stay on when you switched them on yourself.
+function X.al.set(on)
+    local A = X.al
+    if on == State.antiLag then return end
+    State.antiLag = on
+    A.refresh()
+    setLowGfx(on or State.lowGfx)
+    X.setShadows(on or State.shadowsOff)
+    A.terrain(on)
+    if not on then
+        for _, e in ipairs(A.fx) do
+            A.has[e] = nil
+            if State.lowGfx and Orig.gfx then
+                Orig.gfx.effects[#Orig.gfx.effects + 1] = e -- Low graphics keeps it off and gives it back later
+            else
+                pcall(function() e.Enabled = true end)
+            end
+        end
+        A.fx, A.postT = {}, 0
+    end
+end
+function X.al.status()
+    local A = X.al
+    if not State.antiLag then return State.particlesOff and string.format("off (particles off: %d)", #A.list) or "off" end
+    return string.format("on, %d effects off%s", #A.list + #A.fx, A.done and "" or string.format(" (still looking, %d so far)", A.seen))
+end
+function X.setParticles(off)
+    State.particlesOff = off
+    X.al.refresh()
 end
 function X.setShadows(off)
     if off then
@@ -7818,7 +7990,14 @@ maid:Give(RunService.RenderStepped:Connect(function()
     end
 end))
 function X.pingMs()
-    local ok, v = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+    local ok, v = pcall(function()
+        local item = X.pingItem
+        if not (item and item.Parent) then -- 9.2n: looked up once (the flight reads it 30 times a second)
+            item = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]
+            X.pingItem = item
+        end
+        return item:GetValue()
+    end)
     if ok and type(v) == "number" then return v end
     return nil
 end
@@ -7837,6 +8016,8 @@ function X.cleanup()
     LocalPlayer.CameraMaxZoomDistance = X.orig.zoom
     if X.orig.clock ~= nil then Lighting.ClockTime = X.orig.clock end
     X.setNoFog(false)
+    State.lowGfx, State.shadowsOff = false, false -- unloading: nothing is asked for any more
+    X.al.set(false)
     X.setShadows(false)
     X.setParticles(false)
     X.setSpectate(false)
@@ -22513,7 +22694,7 @@ miscTab.Toggle("Auto rejoin after disconnect", false, function(v)
 end)
 miscTab.Toggle("Low graphics", false, function(v)
     State.lowGfx = v
-    setLowGfx(v)
+    setLowGfx(v or State.antiLag)
 end, "Quality level 1 and post effects off")
 miscTab.Toggle("Disable 3D rendering (AFK saver)", false, function(v)
     State.no3d = v
@@ -22740,13 +22921,14 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
     local jobTB = miscTab.TextBox("Join JobId", "paste a JobId", function() end)
     miscTab.Button("Join that server", function() X.joinJob(jobTB.Get()) end)
     miscTab.Section("Performance")
+    miscTab.Toggle("Anti-lag (one tap)", false, function(v) X.al.set(v) end,
+        "Low graphics, no shadows, particles, trails, beams, smoke, fire, screen effects, grass or waves. Off puts everything back")
     miscTab.Toggle("Disable particle emitters", false, function(v)
-        State.particlesOff = v
         X.setParticles(v)
     end)
     miscTab.Toggle("Disable shadows", false, function(v)
         State.shadowsOff = v
-        X.setShadows(v)
+        X.setShadows(v or State.antiLag)
     end)
 end)()
 
@@ -23263,6 +23445,7 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
     tab.Section("Self test")
     UI.testLbl = tab.Label("Test: not run yet. Quick test reads only; full test may move you, hit and kill you once.")
     UI.testBuildLbl = tab.Label("Build: " .. X.build.text)
+    UI.flightLbl = tab.Label(X.fl.line())
     tab.Button("Run quick test (safe, reads only)", function() task.spawn(X.runSelfTest, { live = false }) end)
     tab.Button("Run full test (tap twice)", function() X.testTapFull() end)
     tab.Toggle("Allow buying in the test (spends Beli)", State.testBuy, function(v) State.testBuy = v end, "Full test only: the Sea probe may buy a boat")
@@ -23470,6 +23653,7 @@ function X.uiTick()
     if X.seen(UI.xmasPrioLbl) and X.xmasPriority then UI.xmasPrioLbl.Set(X.xmasPriority.text()) end
 
     -- [labels: self test]
+    if X.seen(UI.flightLbl) then UI.flightLbl.Set(X.fl.line()) end
 
     -- [labels: compatibility]
 
