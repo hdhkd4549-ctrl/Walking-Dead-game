@@ -516,8 +516,21 @@ local Config = {
     --   holding:  when a trip ends over the sea (a farm switched off, One Click stopped, Panic) you float where you are
     --             until you move, a new trip starts or HoldTime s pass; pull-back pauses hold you in place too.
     -- The numbers are this hub's choice, uncalibrated.
+    -- 9.2i, the user's Delta log (Sea 3, Christmas): "the trip ended over the sea at (-1506, -5729, -13937) (sea at Y
+    -- -6293, from Map.WaterBase-Plane)" while the self test read the sea at Y -20: a second WaterBase-Plane far below
+    -- (most likely in workspace.Map[ChimneyRooms], where a chimney delivery puts you) was taken for the sea. Planes in
+    -- ChimneyRooms never count; a plane more than FarBelow studs under the highest one seen is no sea either; and you
+    -- are never held over the sea while more than FarBelow studs under it or inside a chimney room. The folder name is
+    -- from the coordinator's reading of that log (unverified); FarBelow and RoomMargin are this hub's choice, unverified.
     WaterSafe = { Height = 50, MinClear = 6, NearDest = 150, Lookahead = 40, ProbeDepth = 3000, HoldTime = 120, Moved = 6,
-        DefaultY = 0 },
+        DefaultY = 0, ChimneyRooms = "ChristmasChimneyRooms", FarBelow = 200, RoomMargin = 10 },
+    -- 9.2i anti snap-back speed, kept for the session and per place id in File (the user's Delta log, Sea 3, Dec 2026:
+    -- "16 pull-backs this session", every long trip stepped down 350 > 297 > 252 and the next one began at 350 again).
+    -- 3 pull-backs within 10 s: Step times the speed, never under Floor. Each trip starts at the last speed that held;
+    -- a clean trip (no pull-back, at least CleanTrip studs flown at that speed) raises it by Rise, never above your
+    -- travel speed. Step and Floor are 9.2h's numbers; Rise (the coordinator's example, +5 %) and CleanTrip are this
+    -- hub's choice; all uncalibrated and unverified.
+    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json" },
     -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
     -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
     -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
@@ -555,6 +568,17 @@ local Config = {
         { "Sub2Fer999", 20 }, { "Enyu_is_Pro", 20 }, { "Magicbus", 20 }, { "Starcodeheo", 20 }, { "StrawHatMaine", 20 }, { "THEGREATACE", 20 },
         { "SUB2NOOBMASTER123", 20 }, { "Sub2Daigrock", 15 }, { "Sub2OfficialNoobie", 20 }, { "kittgaming", 20 },
     },
+    -- 9.2i: what a Redeem answer means (lower case, plain text). Refused: dropped for good, kept per account in
+    -- XpCodesDroppedFile. "must be exactly" and "already used" are the server's own words in the user's Delta log (Dec 2026:
+    -- 'Code "EASTEREXP" already used.', "Code must be exactly 12 characters.", which 9.2h counted as sent); the other
+    -- refusals are recalled, unverified. Redeemed: recalled words, unverified (no success answer has been seen), and
+    -- only without a word of XpCodeUnsure. Any other answer counts as unclear: the next code waits this code's minutes
+    -- (it may have worked) and this one is asked again then; after XpCodeTries unclear answers it is dropped too.
+    XpCodeRefused = { "must be exactly", "already used", "already redeemed", "invalid", "expired", "not found", "doesn't exist", "does not exist", "not valid" },
+    XpCodeUnsure = { "not", "n't", "fail", "error" },
+    XpCodeRedeemed = { "success", "redeemed", "claimed", "activated" },
+    XpCodeTries = 2,
+    XpCodesDroppedFile = "BFHub_codes_dropped_%s.json",
     -- Lighting.Sky.MoonTextureId asset id(s) shown on a full moon. Unverified; add ids if it never triggers.
     FullMoonTextures = { "9709149431" },
     TempleOfTimePatterns = { "temple of time", "templeoftime" },
@@ -1063,18 +1087,77 @@ end
 -- Water safety for every trip (Config.WaterSafe, Farm > "Stay above the sea")
 X.mv = { hadGoal = false, hold = nil, holds = 0, raised = 0, rises = 0, probeCache = {}, probeN = 0, water = { t = -1e9 } }
 function X.v3s(v) return v and string.format("(%.0f, %.0f, %.0f)", v.X, v.Y, v.Z) or "?" end
-function X.mv.waterLevel()
+-- 9.2i: which WaterBase-Plane is the sea (Config.WaterSafe). The user's Delta log (Sea 3, Christmas): "the trip ended
+-- over the sea at (-1506, -5729, -13937) (sea at Y -6293, from Map.WaterBase-Plane)" while the self test had read
+-- the sea at Y -20: 9.2h took the first plane of that name anywhere in the map, and once the one at Y -20 was gone
+-- (streamed out) that was a second one far below, most likely in a chimney room. Now the planes are the children of
+-- workspace.Map with that name (none: the first one in each child of the map), never one in Map[ChimneyRooms], and
+-- never one more than FarBelow studs under the highest plane seen this session. For a point: the highest plane whose
+-- extent (X and Z) holds it, else the highest plane, else the highest one seen earlier.
+function X.mv.rooms()
+    local map = Res.Map()
+    local ok, f = pcall(function() return map and map:FindFirstChild(Config.WaterSafe.ChimneyRooms) end)
+    return ok and f or nil
+end
+function X.mv.planes()
     local W, now = X.mv.water, os.clock()
-    if not (W.part and W.part.Parent) and now - W.t > 5 then
-        W.t, W.part = now, nil
-        local map = Res.Map()
-        local ok, p = pcall(function() return map and (map:FindFirstChild("WaterBase-Plane") or map:FindFirstChild("WaterBase-Plane", true)) end)
-        if ok and p and p:IsA("BasePart") then W.part = p end
+    local fresh = W.list ~= nil and now - W.t < (#W.list > 0 and 30 or 5)
+    if fresh then for _, p in ipairs(W.list) do if not p.Parent then fresh = false break end end end
+    if fresh then return W.list end
+    W.t = now
+    local name, rooms, found = Config.FarmWater.Plane, Config.WaterSafe.ChimneyRooms, {}
+    local map = Res.Map()
+    local okK, kids = pcall(function() return map and map:GetChildren() or {} end)
+    kids = okK and kids or {}
+    for _, c in ipairs(kids) do
+        if c.Name == name and c:IsA("BasePart") then found[#found + 1] = c end
     end
-    if W.part then
-        local ok, y = pcall(function() return W.part.Position.Y + W.part.Size.Y / 2 end)
-        if ok and y == y then return y, "Map.WaterBase-Plane" end
+    if #found == 0 then
+        for _, c in ipairs(kids) do
+            if c.Name ~= rooms then
+                local ok, p = pcall(function() return c:FindFirstChild(name, true) end)
+                if ok and p and p:IsA("BasePart") then found[#found + 1] = p end
+            end
+        end
     end
+    W.list = {}
+    for _, p in ipairs(found) do
+        local ok, top = pcall(function() return p.Position.Y + p.Size.Y / 2 end)
+        if ok and top == top then
+            W.list[#W.list + 1] = p
+            if not W.mainY or top > W.mainY then W.mainY = top end
+        end
+    end
+    return W.list
+end
+-- the plane that is the sea at pos (nil: where you are): the part and its top
+function X.mv.planeAt(pos)
+    local W, cfg = X.mv.water, Config.WaterSafe
+    if not pos then
+        local hrp = getHRP()
+        pos = hrp and hrp.Position
+    end
+    local inPart, inTop, anyPart, anyTop
+    for _, p in ipairs(X.mv.planes()) do
+        local ok, top, inside = pcall(function()
+            local t = p.Position.Y + p.Size.Y / 2
+            if not pos then return t, false end
+            local lp = p.CFrame:PointToObjectSpace(pos)
+            return t, math.abs(lp.X) <= p.Size.X / 2 and math.abs(lp.Z) <= p.Size.Z / 2
+        end)
+        if ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
+            if inside and (not inTop or top > inTop) then inPart, inTop = p, top end
+            if not anyTop or top > anyTop then anyPart, anyTop = p, top end
+        end
+    end
+    if inPart then return inPart, inTop end
+    return anyPart, anyTop
+end
+function X.mv.waterLevel(pos)
+    local W = X.mv.water
+    local _, top = X.mv.planeAt(pos)
+    if top then return top, "Map.WaterBase-Plane" end
+    if W.mainY then return W.mainY, "Map.WaterBase-Plane, seen earlier" end
     if W.seenY then return W.seenY, "a ray that hit Water" end
     if not W.warned then
         W.warned = true
@@ -1082,12 +1165,65 @@ function X.mv.waterLevel()
     end
     return Config.WaterSafe.DefaultY, "assumed"
 end
--- what is under a point: "land" (solid above the sea; boats count), "water" or "none"
+-- inside a Christmas chimney room: X.inChimneyRoom when another part of the hub has it, else the boxes of the
+-- children of Map[ChimneyRooms] (each one's parts, RoomMargin studs wider), measured again every 10 s
+function X.mv.inRoom(pos)
+    if X.inChimneyRoom then
+        local ok, r = pcall(X.inChimneyRoom, pos)
+        if ok and r then return true end
+    end
+    local f = X.mv.rooms()
+    if not f then return false end
+    local R, now = X.mv.roomBoxes, os.clock()
+    if not R or R.f ~= f or now - R.t > 10 then
+        R = { f = f, t = now, boxes = {} }
+        X.mv.roomBoxes = R
+        local okC, kids = pcall(function() return f:GetChildren() end)
+        for _, c in ipairs(okC and kids or {}) do
+            local lo, hi
+            local function add(p)
+                local okP, cp, h = pcall(function() return p.Position, p.Size.Magnitude / 2 end)
+                if not okP then return end
+                local a, b = cp - Vector3.new(h, h, h), cp + Vector3.new(h, h, h)
+                lo = lo and Vector3.new(math.min(lo.X, a.X), math.min(lo.Y, a.Y), math.min(lo.Z, a.Z)) or a
+                hi = hi and Vector3.new(math.max(hi.X, b.X), math.max(hi.Y, b.Y), math.max(hi.Z, b.Z)) or b
+            end
+            if c:IsA("BasePart") then add(c) end
+            local okD, desc = pcall(function() return c:GetDescendants() end)
+            for i, d in ipairs(okD and desc or {}) do
+                if i > 3000 then break end
+                if d:IsA("BasePart") then add(d) end
+            end
+            if lo then R.boxes[#R.boxes + 1] = { lo = lo, hi = hi } end
+        end
+    end
+    local m = Config.WaterSafe.RoomMargin
+    for _, b in ipairs(R.boxes) do
+        if pos.X >= b.lo.X - m and pos.X <= b.hi.X + m and pos.Y >= b.lo.Y - m and pos.Y <= b.hi.Y + m
+            and pos.Z >= b.lo.Z - m and pos.Z <= b.hi.Z + m then return true end
+    end
+    return false
+end
+-- no sea to keep you out of: more than FarBelow studs under the sea there, or inside a chimney room
+function X.mv.deep(pos)
+    return pos.Y < X.mv.waterLevel(pos) - Config.WaterSafe.FarBelow or X.mv.inRoom(pos)
+end
+-- solid ground under pos: land (boats count) or a chimney room's floor
+function X.mv.dry(pos)
+    local kind = X.mv.under(pos)
+    return kind == "land" or kind == "room"
+end
+-- what is under a point: "land" (solid above the sea; boats count), "room" (9.2i: a Christmas chimney room, never
+-- the sea), "water" or "none"
 function X.mv.under(pos)
     local cfg, M, now = Config.WaterSafe, X.mv, os.clock()
     local key = math.floor(pos.X / 16) .. "," .. math.floor(pos.Y / 16) .. "," .. math.floor(pos.Z / 16)
     local c = M.probeCache[key]
     if c and now - c.t < 1 then return c.kind, c.y end
+    if M.inRoom(pos) then
+        M.probeCache[key] = { t = now, kind = "room" }
+        return "room", nil
+    end
     local ignore = {}
     if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
     for _, n in ipairs({ "_WorldOrigin", "Enemies", "Characters" }) do
@@ -1103,10 +1239,14 @@ function X.mv.under(pos)
     local kind, y = "none", nil
     if ok and r then
         y = r.Position.Y
-        if r.Material == Enum.Material.Water then
+        local rooms = M.rooms()
+        local okR, inRooms = pcall(function() return rooms ~= nil and r.Instance ~= nil and r.Instance:IsDescendantOf(rooms) end)
+        if okR and inRooms then
+            kind = "room"
+        elseif r.Material == Enum.Material.Water then
             M.water.seenY, kind = y, "water"
         else
-            kind = y > M.waterLevel() + 0.5 and "land" or "water"
+            kind = y > M.waterLevel(pos) + 0.5 and "land" or "water"
         end
     end
     M.probeN = M.probeN + 1
@@ -1135,9 +1275,9 @@ function X.mv.safeAim(g, pos, cf)
     if not State.waterSafe then return cf, true end
     local cfg, M = Config.WaterSafe, X.mv
     local dest, rot = cf.Position, cf.Rotation
-    local W = M.waterLevel()
+    local W = M.waterLevel(dest)
     local destSafe = dest
-    if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and M.under(dest) ~= "land" then
+    if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and not M.dry(dest) then
         destSafe = Vector3.new(dest.X, W + cfg.MinClear, dest.Z)
         if g.waterRaised == nil then
             g.waterRaised = true
@@ -1146,10 +1286,10 @@ function X.mv.safeAim(g, pos, cf)
         end
     end
     local flatV = Vector3.new(destSafe.X - pos.X, 0, destSafe.Z - pos.Z)
-    local safeY = W + cfg.Height
+    local safeY = M.waterLevel(pos) + cfg.Height
     if flatV.Magnitude > cfg.NearDest and (pos.Y < safeY or destSafe.Y < safeY) then
         local ahead = pos + flatV.Unit * cfg.Lookahead
-        if M.under(pos) ~= "land" or M.under(ahead) ~= "land" then
+        if not M.dry(pos) or not M.dry(ahead) then
             if not g.waterRise then
                 g.waterRise = true
                 M.rises = M.rises + 1
@@ -1181,8 +1321,15 @@ function X.mv.idle()
     -- back a few studs, so the touch never came)
     local free = X.seatedOn(hum) ~= nil or State.fly or (X.waterPlatform ~= nil and X.waterPlatform.Parent ~= nil)
         or (X.sit ~= nil and os.clock() < (X.sit.waitUntil or 0))
-    local W, src = M.waterLevel()
-    if ended and not M.hold and not free and M.under(hrp.Position) ~= "land" then
+    local W, src = M.waterLevel(hrp.Position)
+    -- 9.2i: never over the sea far under it or in a chimney room (the user's log: held at Y -5729 in a chimney room,
+    -- with a plane at Y -6293 taken for the sea)
+    local deep = ended and not M.hold and not free and M.deep(hrp.Position)
+    if deep then
+        Log.add("info", string.format("water safety: the trip ended at %s, %s: not held there (the sea is at Y %.0f, from %s)", X.v3s(hrp.Position),
+            M.inRoom(hrp.Position) and "inside a chimney room" or ("more than " .. cfg.FarBelow .. " studs under the sea"), W, src))
+    end
+    if ended and not M.hold and not free and not deep and not M.dry(hrp.Position) then
         local at = hrp.Position
         if at.Y < W + cfg.MinClear then at = Vector3.new(at.X, W + cfg.MinClear, at.Z) end
         M.holds = M.holds + 1
@@ -1201,7 +1348,8 @@ function X.mv.idle()
     if os.clock() - h.t > cfg.HoldTime then return M.release(cfg.HoldTime .. " s passed") end
     if M.jumped(hrp.Position, h.pos, cfg.Moved) then
         -- something else moved you (the server, a teleport): float on there while it is still over the sea
-        if M.under(hrp.Position) == "land" then return M.release("you were moved onto land") end
+        if M.dry(hrp.Position) then return M.release("you were moved onto land") end
+        if M.deep(hrp.Position) then return M.release("you were moved far under the sea or into a chimney room") end
         local p = hrp.Position
         h.pos = Vector3.new(p.X, math.max(p.Y, W + cfg.MinClear), p.Z)
     end
@@ -1210,8 +1358,8 @@ end
 function X.mv.status()
     local W, src = X.mv.waterLevel()
     local M = X.mv
-    local s = string.format("Stay above the sea: %s | sea at Y %.0f (%s) | %d trips lifted, %d goals raised, held %d times",
-        State.waterSafe and "on" or "off", W, src, M.rises, M.raised, M.holds)
+    local s = string.format("Stay above the sea: %s | sea at Y %.0f (%s; %d water plane(s) in the map, chimney rooms skipped) | %d trips lifted, %d goals raised, held %d times",
+        State.waterSafe and "on" or "off", W, src, #(M.water.list or {}), M.rises, M.raised, M.holds)
     if M.hold then s = s .. string.format(" | holding you now (%d s left)", math.max(0, math.ceil(Config.WaterSafe.HoldTime - (os.clock() - M.hold.t)))) end
     return s
 end
@@ -1753,50 +1901,113 @@ X.selfTest["teleport"] = function(report, opts)
     end
     T.testTrip(report, math.min(State.tpRespawnWait, 12))
 end
-X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capDest = nil, steps = 0, total = 0 }
+X.rb = { snaps = {}, pauseUntil = 0, cap = nil, steps = 0, total = 0, learned = nil, trip = nil, clean = 0, places = {} }
 -- Called when the server pulls us back. One pull: stand still 0.35 s where the server put you (client and server agree
--- again), then on at full speed. 3 pulls within 10 s: 15 % slower, and that speed stays until the trip ends. 9.2g went
--- back up after 20 s and was pulled again (the user's Delta log, Sea 2: "flying at 297 for 20 s, then 350 again").
--- Each further 3 pulls within 10 s step down again, never under 150. The trip ends on arrival near the destination it
--- was going to, when a goal more than 3000 studs from that destination starts, or after 30 s without any flight; the
--- next trip starts at full speed again (9.1 kept the lower speed for every later flight, which the user disliked).
+-- again), then on. 3 pulls within 10 s: Config.AntiSnap.Step slower (15 %), never under Floor (150); each further 3
+-- pulls within 10 s step down again. 9.2g went back up after 20 s and was pulled again ("flying at 297 for 20 s, then
+-- 350 again"); 9.2h started every trip at 350 again, and the user's Sea 3 log (Dec 2026) then shows almost every long
+-- trip pulled back ("16 pull-backs this session", 350 > 297 > 252 on each). 9.2i: the speed that held is kept for the
+-- session and per place id (Config.AntiSnap.File): every trip starts at it, and each clean trip (no pull-back, CleanTrip
+-- studs or more at that speed) adds Rise (5 %), never above your travel speed. A trip ends on arrival within 150 studs
+-- of where it is going, when its goal jumps more than 3000 studs away, or after 30 s without any flight.
+function X.rbPlace() return tostring(game.PlaceId) end
+if Cap.files then
+    pcall(function()
+        local d = isfile(Config.AntiSnap.File) and HttpService:JSONDecode(readfile(Config.AntiSnap.File))
+        if type(d) ~= "table" or type(d.places) ~= "table" then return end
+        for k, v in pairs(d.places) do
+            if isFiniteNum(v) and v >= Config.AntiSnap.Floor then X.rb.places[tostring(k)] = math.floor(v) end
+        end
+    end)
+    X.rb.learned = X.rb.places[X.rbPlace()]
+    if X.rb.learned then
+        Log.add("info", string.format("anti snap-back: trips here start at %d, the speed that held last time on this place (%s)", X.rb.learned, Config.AntiSnap.File))
+    end
+end
+function X.rbSave()
+    local rb = X.rb
+    rb.places[X.rbPlace()] = rb.learned
+    if Cap.files then pcall(function() writefile(Config.AntiSnap.File, HttpService:JSONEncode({ places = rb.places })) end) end
+end
+-- your own choice of speed (Misc > Speed) drops what the pull-backs taught
+function X.rbForget(why)
+    local rb = X.rb
+    if rb.learned then
+        Log.add("info", string.format("anti snap-back: %s, so the learned %d is dropped: trips start at %d", why, rb.learned, State.speed))
+    end
+    rb.learned, rb.cap, rb.snaps, rb.steps = nil, nil, {}, 0
+    X.rbSave()
+end
 function X.onSnapBack(g)
-    local rb, now = X.rb, os.clock()
+    local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
     local keep = {}
     for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
     keep[#keep + 1] = now
     rb.snaps, rb.total = keep, rb.total + 1
+    if rb.trip then rb.trip.pulls = rb.trip.pulls + 1 end
     rb.pauseUntil = now + 0.35
-    if #keep >= 3 then
-        local base = rb.cap or math.min(g.speed, State.speed)
-        rb.cap, rb.snaps, rb.steps = math.max(150, math.floor(base * 0.85)), {}, rb.steps + 1
-        local ok, cf = pcall(g.get)
-        if ok and typeof(cf) == "CFrame" then rb.capDest = cf.Position end
-        local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d until this trip ends (step %d; 3 more pull-backs: 15 %% slower again, never under 150).", rb.cap, rb.steps)
-        Log.add("warn", "anti snap-back: " .. msg .. " Rule: the lower speed stays for the whole trip; the next trip starts at " .. State.speed .. " again.")
-        notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
-    end
+    if #keep < 3 then return end
+    rb.snaps = {}
+    local base = rb.cap or math.min(g.speed, State.speed, rb.learned or math.huge)
+    local new = math.max(cfg.Floor, math.floor(base * cfg.Step))
+    if new >= base then return end -- at the floor already: nothing slower to try
+    rb.cap, rb.learned, rb.steps = new, new, rb.steps + 1
+    X.rbSave()
+    local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d from now on (step %d; 3 more pull-backs: %d %% slower again, never under %d).",
+        new, rb.steps, math.floor((1 - cfg.Step) * 100 + 0.5), cfg.Floor)
+    Log.add("warn", "anti snap-back: " .. msg .. string.format(" Rule: the speed that held is kept for this session and this place: every trip starts at it, and each clean trip (no pull-back, %d+ studs) adds %d %%, up to your %d.",
+        cfg.CleanTrip, math.floor(cfg.Rise * 100 + 0.5), State.speed))
+    notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
 end
 function X.rbStatus()
-    local rb = X.rb
-    if rb.cap then return string.format("held at %d until this trip ends (step %d, %d pull-backs this session)", rb.cap, rb.steps, rb.total) end
-    return string.format("full speed (%d pull-backs this session)", rb.total)
+    local rb, cfg = X.rb, Config.AntiSnap
+    local s
+    if rb.cap then
+        s = string.format("flying at %d this trip (step %d), and the next trips start there", rb.cap, rb.steps)
+    elseif rb.learned and rb.learned < State.speed then
+        s = string.format("trips start at %d, the last speed that held (+%d %% per clean trip of %d+ studs, up to your %d)", rb.learned,
+            math.floor(cfg.Rise * 100 + 0.5), cfg.CleanTrip, State.speed)
+    else
+        s = "full speed"
+    end
+    return string.format("%s | %d pull-backs, %d clean trips this session", s, rb.total, rb.clean)
 end
 function X.rbEndTrip(why)
-    local rb = X.rb
-    if rb.cap then Log.add("info", string.format("anti snap-back: trip over (%s), back to %d", why, State.speed)) end
-    rb.cap, rb.capDest, rb.steps, rb.idleT = nil, nil, 0, nil
+    local rb, cfg = X.rb, Config.AntiSnap
+    local t = rb.trip
+    if t and t.pulls == 0 and rb.learned and t.flown >= cfg.CleanTrip and t.top >= rb.learned then
+        local was = rb.learned
+        local up = math.floor(was * (1 + cfg.Rise))
+        rb.clean = rb.clean + 1
+        rb.learned = up < State.speed and up or nil
+        X.rbSave()
+        Log.add("info", string.format("anti snap-back: a clean trip at %d (%.0f studs, no pull-back; %s): %s", was, t.flown, why,
+            rb.learned and string.format("trips start at %d now (+%d %% per clean trip, up to your %d)", rb.learned, math.floor(cfg.Rise * 100 + 0.5), State.speed)
+            or string.format("back to your full %d", State.speed)))
+    elseif rb.steps > 0 then
+        Log.add("info", string.format("anti snap-back: trip over (%s); the next trips start at %d, the last speed that held", why, rb.learned or State.speed))
+    end
+    rb.trip, rb.cap, rb.steps, rb.idleT = nil, nil, 0, nil
 end
 function X.travelSpeed(g, at, dest)
     local rb = X.rb
-    if rb.cap and rb.capDest then
-        if dest and (dest - rb.capDest).Magnitude > 3000 then
+    local t = rb.trip
+    if t and dest then
+        if (dest - t.dest).Magnitude > 3000 then
             X.rbEndTrip("a new trip elsewhere")
-        elseif at and (at - rb.capDest).Magnitude < 150 then
+        elseif at and (at - dest).Magnitude < 150 then
             X.rbEndTrip("arrived")
+        else
+            t.dest = dest
         end
     end
-    return math.min(g.speed, rb.cap or math.huge)
+    if not rb.trip and at and dest and (at - dest).Magnitude >= 150 then
+        rb.trip, rb.cap, rb.steps = { dest = dest, flown = 0, pulls = 0, top = 0 }, nil, 0
+    end
+    local v = math.min(g.speed, rb.cap or math.huge, rb.learned or math.huge)
+    if rb.trip and v > rb.trip.top then rb.trip.top = v end
+    rb.speedNow = v
+    return v
 end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
@@ -1830,7 +2041,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     local g = State.goal
     if not g then
         local rb = X.rb
-        if rb.cap then
+        if rb.trip then
             rb.idleT = rb.idleT or os.clock()
             if os.clock() - rb.idleT > 30 then X.rbEndTrip("no flight for 30 s") end
         end
@@ -1889,6 +2100,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     local arrived = stepToward(hrp, aim, X.travelSpeed(g, before, cf.Position), dt)
     if arrived and not final then arrived = false end
     local after = hrp.Position
+    if rb.trip then rb.trip.flown = rb.trip.flown + (after - before).Magnitude end
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
     if arrived and g.once then
@@ -2826,6 +3038,7 @@ end
 
 local function farmTick()
     Farm.beat = os.clock()
+    if not farmActive() then return end -- 9.2i: every mode is off (a tick still on its way): no "Pick a mob first"
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then
         clearGoal()
@@ -6298,9 +6511,10 @@ function X.toolNames(wtype)
     return table.concat(names, ", ")
 end
 function X.waterPlane()
-    local map = Res.Map()
-    local p = map and map:FindFirstChild("WaterBase-Plane", true)
-    if p and p:IsA("BasePart") then return p end
+    -- 9.2i: the plane the movement layer takes for the sea under you (9.2h searched the whole map and could get a
+    -- chimney room's plane far below)
+    local p = X.mv.planeAt()
+    if p then return p end
     return nil
 end
 
@@ -16358,6 +16572,20 @@ local christmasTab = win.Tab("Christmas")
             if keepGoing() and P.owner == nil then grant(who, "back after " .. w) end
             return false
         end
+        -- 9.2i: a paused feature that is switched off for good meanwhile (One Click stopped, Panic) leaves the list, so
+        -- the job's end does not switch it back on; keys nil = the whole list
+        function P.forget(keys)
+            local drop = {}
+            for _, k in ipairs(keys or P.order) do drop[k] = true end
+            local order = {}
+            for _, k in ipairs(P.order) do if not drop[k] then order[#order + 1] = k end end
+            for k in pairs(drop) do P.paused[k] = nil end
+            P.order = order
+        end
+        function P.holds(keys)
+            for _, k in ipairs(keys) do if P.paused[k] then return true end end
+            return false
+        end
         function P.give(who)
             if P.waiting == who then P.waiting = nil end
             if P.owner ~= who then return end
@@ -16368,17 +16596,24 @@ local christmasTab = win.Tab("Christmas")
                 return
             end
             P.owner, P.why, P.want = nil, "", nil
-            local back = {}
+            local back, kept = {}, {}
             for _, key in ipairs(P.order) do
                 local e = X.regFind(key)
                 if e and e.obj.Get() ~= true then
-                    pcall(e.obj.Set, true)
-                    back[#back + 1] = key
+                    -- 9.2i: the selected-mob farm only with a mob chosen (9.2h switched it on without one, and the farm
+                    -- then said "Pick a mob first" every 10 s; the user's Delta log shows that warning after a stop)
+                    if key == "Farm/Auto farm selected mob" and State.mob == nil and #State.queue == 0 then
+                        kept[#kept + 1] = key
+                    else
+                        pcall(e.obj.Set, true)
+                        back[#back + 1] = key
+                    end
                 end
             end
             P.paused, P.order = {}, {}
             P.last = who .. " done " .. os.date("!%H:%M") .. " UTC"
-            Log.add("christmas", "priority: " .. who .. " done, switched back on: " .. (#back > 0 and table.concat(back, ", ") or "nothing (nothing was on)"))
+            Log.add("christmas", "priority: " .. who .. " done, switched back on: " .. (#back > 0 and table.concat(back, ", ") or "nothing (nothing was on)")
+                .. (#kept > 0 and ("; left off: " .. table.concat(kept, ", ") .. " (no mob chosen in Farm > Mob)") or ""))
         end
         function P.text()
             if P.owner then return string.format("Priority: %s (%s)", P.owner, P.why) end
@@ -17986,6 +18221,7 @@ end)()
     local stats = tab.Label("Level: ? | Points: ?")
     -- the real state of the farm decides, never a remembered flag: other features can stop the farm too
     local function farming() return State.levelFarm or State.farmAny end
+    OC.farms = { "Farm/Auto farm by level", "Farm/Auto farm nearest (any mob)" } -- the farm modes One Click runs
     local RESUME = "BFHub_resume.json"
     -- Sea 2 opens at level 700 and Sea 3 at 1500; mobs of an older sea give almost no levels
     local function bestSea(level) return level >= 1500 and "Sea 3" or level >= 700 and "Sea 2" or "Sea 1" end
@@ -18063,6 +18299,8 @@ end)()
     end
     local function stopMax()
         OC.on, OC.run, OC.moving = false, nil, false
+        -- 9.2i: a Christmas priority job that paused One Click's farm must not switch it back on after this stop
+        if X.xmasPriority and X.xmasPriority.forget then X.xmasPriority.forget(OC.farms) end
         -- 9.2h: a sea move asked before the stop must not start One Click again in the new server
         if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
         setReg("Farm/Auto farm by level", false)
@@ -18095,15 +18333,74 @@ end)()
             notify("One Click", "Gift opening stopped.", "ok")
             return
         end
-        if OC.on and (farming() or OC.moving) then stopMax() else startMax() end
+        -- 9.2i: while a Christmas priority job has paused its farm, a tap stops One Click (9.2h started it again)
+        local paused = X.xmasPriority and X.xmasPriority.holds and X.xmasPriority.holds(OC.farms)
+        if OC.on and (farming() or OC.moving or paused) then stopMax() else startMax() end
     end
     tab.Toggle("Go to the best sea for my level", true, function(v) OC.autoSea, OC.seaRefused = v, false end, "Sea 2 from level 700, Sea 3 from 1500")
     -- 2x XP: one code at a time, the next one when the time of the last is over. Every code is tried once per account.
-    local codes, codesFile = { used = {}, over = 0 }, "BFHub_codes_" .. tostring(LocalPlayer.UserId) .. ".json"
+    -- 9.2i: a code counts as used only when the answer says it worked; codes the server refuses are dropped for good
+    -- (Config.XpCodeRefused, kept in Config.XpCodesDroppedFile)
+    local codes, codesFile = { used = {}, over = 0, tries = {} }, "BFHub_codes_" .. tostring(LocalPlayer.UserId) .. ".json"
+    local dropped, droppedFile = {}, string.format(Config.XpCodesDroppedFile, tostring(LocalPlayer.UserId))
     if Cap.files then
         local ok, d = pcall(function() return isfile(codesFile) and HttpService:JSONDecode(readfile(codesFile)) or nil end)
         if ok and type(d) == "table" and type(d.used) == "table" and isFiniteNum(d.over) then codes = d end
+        local okD, dd = pcall(function() return isfile(droppedFile) and HttpService:JSONDecode(readfile(droppedFile)) or nil end)
+        if okD and type(dd) == "table" then
+            for k, v in pairs(dd) do if type(k) == "string" then dropped[k] = tostring(v) end end
+        end
     end
+    if type(codes.tries) ~= "table" then codes.tries = {} end
+    local function saveCodes()
+        if not Cap.files then return end
+        pcall(function() writefile(codesFile, HttpService:JSONEncode(codes)) end)
+        pcall(function() writefile(droppedFile, HttpService:JSONEncode(dropped)) end)
+    end
+    -- "redeemed", "refused", "unclear" or "none" (no answer from the server)
+    function X.xpCodeAnswer(ok, res)
+        if not ok then return "none" end
+        local a = string.lower(tostring(res))
+        for _, w in ipairs(Config.XpCodeRefused) do if string.find(a, w, 1, true) then return "refused" end end
+        for _, w in ipairs(Config.XpCodeUnsure) do if string.find(a, w, 1, true) then return "unclear" end end
+        for _, w in ipairs(Config.XpCodeRedeemed) do if string.find(a, w, 1, true) then return "redeemed" end end
+        return "unclear"
+    end
+    -- the next code to ask for: never one that worked or one that was dropped
+    local function nextCode()
+        for _, c in ipairs(Config.XpCodes) do
+            if not codes.used[c[1]] and not dropped[c[1]] then return c[1], c[2] end
+        end
+        return nil
+    end
+    -- asks for one code; true when the next one may be asked at once (the server refused this one)
+    local function tryCode(code, minutes)
+        local ok, res = X.redeem(code)
+        local kind = X.xpCodeAnswer(ok, res)
+        local said = string.sub(tostring(res), 1, 120)
+        Log.add("cmd", "code " .. code .. " -> " .. tostring(ok) .. " / " .. said .. " (" .. kind .. ")")
+        if kind == "redeemed" then
+            codes.used[code], codes.tries[code] = true, nil
+            codes.over = os.time() + minutes * 60
+            notify("One Click", "2x XP code " .. code .. " redeemed (\"" .. said .. "\"), next one in " .. minutes .. " min.", "ok")
+        elseif kind == "refused" then
+            dropped[code], codes.tries[code] = said, nil
+            Log.add("info", "One Click: 2x XP code " .. code .. " refused by the server (\"" .. said .. "\"): dropped for good")
+        elseif kind == "unclear" then
+            local n = (codes.tries[code] or 0) + 1
+            codes.tries[code] = n
+            codes.over = os.time() + minutes * 60
+            if n >= Config.XpCodeTries then dropped[code], codes.tries[code] = string.format("no clear answer %d times: %s", n, said), nil end
+            notify("One Click", string.format("2x XP code %s: the server answered \"%s\", neither yes nor no. The next code waits %d min (this one may have worked)%s.",
+                code, said, minutes, n >= Config.XpCodeTries and "; this one is dropped now" or "; this one is asked again then"), "info")
+        else
+            codes.over = os.time() + 300
+            Log.add("warn", "One Click: 2x XP code " .. code .. ": no answer (" .. said .. "), asked again in 5 min")
+        end
+        saveCodes()
+        return kind == "refused"
+    end
+    X.xpCodes = { codes = codes, dropped = dropped, try = tryCode, next = nextCode, file = droppedFile }
     -- A quest mob that is not in this sea (called by the farm): travel when One Click may, otherwise say it once.
     function X.seaHint(mob)
         local level, here = Res.Level(), Config.Places[game.PlaceId]
@@ -18161,28 +18458,16 @@ end)()
     tab.Toggle("Use 2x XP codes while farming", true, function(v) OC.useCodes = v end, "One code at a time. Each code works only once per account")
     startLoop("oneClickCodes", 5, function()
         if not (OC.on and OC.useCodes and farming()) or os.time() < codes.over then return end
-        for _, c in ipairs(Config.XpCodes) do
-            local code, minutes = c[1], c[2]
-            if not codes.used[code] then
-                codes.used[code] = true
-                local ok, res = X.redeem(code)
-                local answer = string.lower(tostring(res))
-                local refused = not ok or res == false
-                for _, w in ipairs({ "invalid", "expired", "already", "not found", "used", "doesn't", "does not", "error" }) do
-                    if string.find(answer, w, 1, true) then refused = true break end
-                end
-                if not refused then codes.over = os.time() + minutes * 60 end
-                if Cap.files then pcall(function() writefile(codesFile, HttpService:JSONEncode(codes)) end) end
-                Log.add("cmd", "code " .. code .. " -> " .. tostring(ok) .. " / " .. tostring(res))
-                if not refused then
-                    notify("One Click", "2x XP code " .. code .. " sent, next one in " .. minutes .. " min.", "ok")
-                    return
-                end
-                task.wait(1)
-                if not (OC.on and OC.useCodes) then return end
+        while true do
+            local code, minutes = nextCode()
+            if not code then
+                codes.over = os.time() + 3600 -- every code worked or was dropped
+                return
             end
+            if not tryCode(code, minutes) then return end
+            task.wait(1)
+            if not (OC.on and OC.useCodes) then return end
         end
-        codes.over = os.time() + 3600 -- all used
     end)
     -- continue after the move to another sea
     task.spawn(function()
@@ -18249,7 +18534,7 @@ end)()
             add("picked: none of %d quests fits here", QuestDB.count())
         end
         add("quest text: %s", QuestDB.text())
-        add("speed %s | snap-backs %d", tostring(State.speed), #X.rb.snaps)
+        add("speed %s | anti snap-back: %s", tostring(State.speed), X.rbStatus())
         local hum, g = getHum(), X.guard
         add("me: hp %s | height %.0f | dodging %s | fled %d times | deaths %d | points %s | team %s", hum and string.format("%.0f/%.0f", hum.Health, hum.MaxHealth) or "?", (X.standoff()), tostring(g.dodge), g.saved,
             OC.deaths or 0, tostring(Res.Points()), LocalPlayer.Team and LocalPlayer.Team.Name or "none")
@@ -18456,7 +18741,7 @@ miscTab.Dropdown("Speed", { "250", "275", "320", "325", "350", "375" }, tostring
     local n = tonumber(v)
     if not n then return end
     State.speed, State.ws = n, n
-    X.rb.max, X.rb.snaps, X.rb.cap = nil, {}, nil -- your choice counts, not what an earlier pull-back lowered it to
+    X.rbForget("you chose " .. n) -- your choice counts, not what an earlier pull-back lowered it to
     if State.goal then State.goal.speed = n end
     for _, key in ipairs({ "Farm/Travel speed (uncalibrated)", "Player/Walk speed value" }) do
         local e = X.regFind(key)
@@ -18670,6 +18955,8 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
     -- those off too left silent aim and the sea half off after the next start, without a word.
     local panicAlsoOff = { ["Player/Walk speed"] = true }
     local function panic()
+        -- 9.2i: switching the chimney delivery off below gives the wheel back; what it had paused stays off
+        if X.xmasPriority and X.xmasPriority.forget then pcall(X.xmasPriority.forget) end
         for _, e in ipairs(win.Registry) do
             if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" and (not e.obj.default or panicAlsoOff[e.key]) then
                 pcall(e.obj.Set, false)
@@ -19004,7 +19291,11 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         probe("Data.Level", function() return Res.Level() end)
         probe("Data.Points", function() return Res.Points() end)
         local okQ, q = pcall(Res.QuestActive)
-        if not okQ then R("fail", "Quest gui: error " .. tostring(q)) elseif q == nil then R("warn", "Quest gui (PlayerGui.Main.Quest): not found")
+        -- 9.2i: info, not warn (the user's 9.2h self test): the farm finds the quest window by its text (QuestDB.text)
+        if not okQ then R("fail", "Quest gui: error " .. tostring(q)) elseif q == nil then
+            local okT, t = pcall(QuestDB.text)
+            R("info", "Quest gui (PlayerGui.Main.Quest): not on this build; the farm finds the quest window by its text"
+                .. ((okT and type(t) == "string" and t ~= "") and (", open now: " .. string.sub(t, 1, 60)) or ", none open now"))
         else R("pass", "Quest gui: found, a quest is open: " .. yn(q)) end
         local okH, hk = pcall(Res.HasHaki)
         if not okH then R("fail", "Haki flag: error " .. tostring(hk)) elseif hk == nil then R("warn", "Haki flag (HasBuso): not found")

@@ -27,7 +27,7 @@ local function reset(H)
     H.clearGoal()
     H.X.mv.hold, H.X.mv.hadGoal = nil, false
     H.X.rbEndTrip("test")
-    H.X.rb.snaps, H.X.rb.pauseUntil = {}, 0
+    H.X.rb.snaps, H.X.rb.pauseUntil, H.X.rb.learned = {}, 0, nil -- 9.2i: the speed that held is kept across trips
     H.State.speed, H.State.tpReset, H.State.waterSafe = 350, false, true
     SIM.rules.moveCheck, SIM.rules.maxSpeed = false, 420
     local h = hum()
@@ -153,11 +153,170 @@ table.insert(SIM.extraTests, { name = "teleport: water safety", fn = function(H,
     check("anti snap-back: the lower speed stays until the trip ends (9.2g went back up after 20 s)", capAt and capLate and not capLost and not capUp,
         string.format("after 25 s %s, lost mid-trip %s, went up %s", tostring(capLate), tostring(capLost), tostring(capUp)))
     check("the long trip still arrives", okD, string.format("%.1f s", tD))
-    check("anti snap-back: the next trip starts at full speed", H.X.rb.cap == nil, tostring(H.X.rb.cap))
+    -- 9.2i: the user's Sea 3 log ("16 pull-backs this session", every trip 350 > 297 > 252 and the next at 350 again)
+    local held = H.X.rb.learned
+    check("anti snap-back: the speed that held is kept after the trip (9.2h began the next one at 350 again)", held ~= nil and held == lastCap and H.X.rb.cap == nil,
+        string.format("kept %s, last trip speed %s, trip cap now %s", tostring(held), tostring(lastCap), tostring(H.X.rb.cap)))
 
     SIM.rules.playerGravity = false
     reset(H)
     H.X.mv.hold = nil
+end })
+
+-- 9.2i anti snap-back: the speed that held is kept for the session (and per place id), rises after clean trips
+table.insert(SIM.extraTests, { name = "teleport: anti snap-back speed kept (9.2i)", fn = function(H, reg, set, check, arena, threadErrors)
+    local rb, cfg = H.X.rb, H.Config.AntiSnap
+    reset(H)
+    -- one trip; returns arrived and the speed it started at (after 0.5 s); each(p) sees every frame after that
+    local function trip(to, maxT, each)
+        H.travelTo(CFrame.new(to))
+        SIM.run(0.5)
+        local first = rb.speedNow
+        local ok = runUntil(function() return H.State.goal == nil end, maxT or 60, each)
+        return ok, first
+    end
+    -- 1. a server that pulls you back 120 studs (as in the user's log) once a second while you fly faster than 300
+    -- (the sim's own movement check pulls back one frame only, which the hub does not count): only the first trip is
+    -- pulled back
+    local pulls, lastPull = 0, -1e9
+    local function server(p)
+        local g, v = H.State.goal, rb.speedNow
+        if not (g and v and v > 300 and SIM.now - lastPull > 1) then return end
+        local ok, cf = pcall(g.get)
+        if not ok or (cf.Position - p).Magnitude < 200 then return end
+        lastPull, pulls = SIM.now, pulls + 1
+        SIM.D(root())._props.CFrame = CFrame.new(p - (cf.Position - p).Unit * 120)
+        SIM.follow(SIM.char)
+    end
+    SIM.placePlayer(V3(0, 60, 0))
+    SIM.run(0.3)
+    local okA, firstA = trip(V3(0, 60, 5000), 60, server)
+    local pullsA, afterA = pulls, rb.learned
+    local okB, firstB = trip(V3(0, 60, 0), 60, server)
+    local pullsB = pulls - pullsA
+    say(string.format("  info  server limit 300: trip A from %s, %d pull-backs, kept %s | trip B from %s, %d pull-backs | %s",
+        tostring(firstA), pullsA, tostring(afterA), tostring(firstB), pullsB, H.X.rbStatus()))
+    check("anti snap-back: the first trip is pulled back and steps down", okA and pullsA >= 3 and afterA ~= nil and afterA <= 300, string.format("%d pull-backs, kept %s", pullsA, tostring(afterA)))
+    check("anti snap-back: the next trip starts at the speed that held, not at 350", firstB ~= nil and firstB == afterA, string.format("started at %s, kept %s", tostring(firstB), tostring(afterA)))
+    check("anti snap-back: so the next trip is not pulled back", okB and pullsB == 0, pullsB .. " pull-backs")
+    -- 2. clean trips raise it by 5 %, short ones do not, never above the slider
+    reset(H)
+    SIM.placePlayer(V3(0, 60, 0))
+    SIM.run(0.3)
+    rb.learned = 297
+    local okC, firstC = trip(V3(0, 60, 3000))
+    local afterC = rb.learned
+    check("anti snap-back: a trip starts at the kept speed (297 from the user's log)", firstC == 297, tostring(firstC))
+    check("anti snap-back: a clean trip of " .. cfg.CleanTrip .. "+ studs adds " .. math.floor(cfg.Rise * 100) .. " %", okC and afterC == math.floor(297 * (1 + cfg.Rise)), tostring(afterC))
+    local okD = trip(V3(0, 60, 2600))
+    check("anti snap-back: a short clean trip (under " .. cfg.CleanTrip .. " studs) keeps it", okD and rb.learned == afterC, tostring(rb.learned))
+    rb.learned = 340
+    local okE = trip(V3(0, 60, 0))
+    local okF, firstF = trip(V3(0, 60, 2500))
+    check("anti snap-back: it never rises above your travel speed (back to full)", okE and okF and rb.learned == nil and firstF == H.State.speed,
+        string.format("kept %s, next trip at %s, slider %s", tostring(rb.learned), tostring(firstF), tostring(H.State.speed)))
+    -- 3. the floor of 150, and the file per place id
+    rb.learned = 160
+    local g = { speed = 350, get = function() return CFrame.new(V3(0, 60, 9000)) end }
+    for _ = 1, 3 do H.X.onSnapBack(g) end
+    local low1 = rb.learned
+    for _ = 1, 3 do H.X.onSnapBack(g) end
+    check("anti snap-back: never under " .. cfg.Floor, low1 == cfg.Floor and rb.learned == cfg.Floor, string.format("%s, then %s", tostring(low1), tostring(rb.learned)))
+    local file = SIM.fs[cfg.File]
+    local okJ, saved = pcall(function() return game:GetService("HttpService"):JSONDecode(file) end)
+    local place = okJ and type(saved) == "table" and type(saved.places) == "table" and saved.places[tostring(game.PlaceId)]
+    check("anti snap-back: the kept speed is saved per place id (" .. cfg.File .. ")", place == cfg.Floor, tostring(file))
+    -- 4. your own choice in Misc > Speed drops it
+    set("Misc/Speed", "350")
+    check("anti snap-back: choosing a speed in Misc drops the kept one", rb.learned == nil and H.X.rbStatus():find("full speed", 1, true) ~= nil, H.X.rbStatus())
+    reset(H)
+end })
+
+-- 9.2i water planes: the user's log ("the trip ended over the sea at (-1506, -5729, -13937) (sea at Y -6293, from
+-- Map.WaterBase-Plane)") had a second WaterBase-Plane far below taken for the sea, most likely in a chimney room. The
+-- planes and the room here are invented for the checks (the sim's rays still see its own islands and sea at Y 0).
+table.insert(SIM.extraTests, { name = "teleport: water planes and chimney rooms (9.2i)", fn = function(H, reg, set, check, arena, threadErrors)
+    local M, cfg = H.X.mv, H.Config.WaterSafe
+    local map = workspace:FindFirstChild("Map")
+    reset(H)
+    local made, oldW = {}, M.water
+    M.water, M.probeCache, M.roomBoxes = { t = -1e9, seenY = oldW.seenY, warned = oldW.warned }, {}, nil
+    local function part(name, size, at, parent)
+        local p = Instance.new("Part")
+        p.Name, p.Size, p.CFrame = name, size, CFrame.new(at)
+        p.Parent = parent
+        made[#made + 1] = p
+        return p
+    end
+    local function level(at) local y, src = M.waterLevel(at) return y, src end
+    -- the sea (top Y 0) and a chimney room under the map with its own plane (top Y -6293)
+    local sea = part("WaterBase-Plane", V3(40000, 1, 40000), V3(0, -0.5, 0), map)
+    local rooms = Instance.new("Folder")
+    rooms.Name = cfg.ChimneyRooms
+    rooms.Parent = map
+    made[#made + 1] = rooms
+    local room = Instance.new("Model")
+    room.Name = "Room"
+    room.Parent = rooms
+    local roomAt = V3(-1506, -5729, -13937)
+    part("Floor", V3(400, 2, 400), roomAt - V3(0, 6, 0), room)
+    part("WaterBase-Plane", V3(2048, 1, 2048), V3(roomAt.X, -6293.5, roomAt.Z), rooms)
+    local y1, s1 = level(roomAt)
+    check("water planes: with a second plane far below in a chimney room the sea is still the one at Y 0", y1 == 0, string.format("Y %s (%s)", tostring(y1), tostring(s1)))
+    sea.Parent = nil -- streamed out
+    local y2, s2 = level(roomAt)
+    check("water planes: the sea plane streamed out: the level seen earlier stays, never the room's plane", y2 == 0, string.format("Y %s (%s)", tostring(y2), tostring(s2)))
+    local deepPlane = part("WaterBase-Plane", V3(2048, 1, 2048), V3(5000, -6293.5, 5000), map)
+    M.water.t = -1e9
+    local y3, s3 = level(V3(5000, -6000, 5000))
+    check("water planes: a plane far under the sea seen earlier is no sea either (also outside the rooms)", y3 == 0, string.format("Y %s (%s)", tostring(y3), tostring(s3)))
+    deepPlane.Parent = nil
+    sea.Parent = map
+    M.water.t = -1e9
+    -- a trip that ends inside the chimney room: not held, not lifted to the sea
+    SIM.placePlayer(roomAt + V3(0, 0, 100))
+    SIM.run(0.3)
+    local i0 = #SIM.hubLog + 1
+    H.travelTo(CFrame.new(roomAt))
+    local okA = runUntil(function() return H.State.goal == nil end, 10)
+    SIM.run(0.5)
+    local pA = pos()
+    local said
+    for i = i0, #SIM.hubLog do if SIM.hubLog[i]:find("inside a chimney room", 1, true) then said = SIM.hubLog[i] end end
+    check("water planes: a trip that ends in a chimney room is not held there", okA and M.hold == nil and pA and (pA - roomAt).Magnitude < 3,
+        string.format("%s, hold %s, %s", H.X.v3s(pA), tostring(M.hold ~= nil), tostring(said)))
+    -- far under the sea outside any room (the game moved you down after a trip): not held, not lifted
+    local deepAt = V3(5000, -1000, 5000)
+    SIM.placePlayer(deepAt)
+    M.hadGoal = true
+    SIM.run(0.5)
+    check("water planes: far under the sea (" .. cfg.FarBelow .. "+ studs) a trip's end is not held", M.hold == nil and (pos() - deepAt).Magnitude < 3, H.X.v3s(pos()) .. " | " .. M.status())
+    -- a chimney room just under the sea (less than FarBelow): the room alone keeps you from being held
+    local room2 = Instance.new("Model")
+    room2.Name = "Room2"
+    room2.Parent = rooms
+    local room2At = V3(3000, -80, 3000)
+    part("Floor", V3(100, 2, 100), room2At - V3(0, 6, 0), room2)
+    M.roomBoxes = nil
+    SIM.placePlayer(room2At)
+    M.hadGoal = true
+    SIM.run(0.5)
+    check("water planes: inside a chimney room just under the sea a trip's end is not held", M.hold == nil and (pos() - room2At).Magnitude < 3, H.X.v3s(pos()))
+    -- over the open sea at the surface it still holds you
+    SIM.placePlayer(V3(2500, 20, 0))
+    M.hadGoal = true
+    SIM.run(0.3)
+    check("water planes: over the open sea a trip's end still holds you", M.hold ~= nil, M.status())
+    M.release("test")
+    -- the plane under you counts: a small plane at Y 4 is the sea inside its own extent only
+    part("WaterBase-Plane", V3(500, 1, 500), V3(8000, 3.5, 8000), map)
+    M.water.t = -1e9
+    local yIn, yOut = level(V3(8000, 50, 8000)), level(V3(0, 50, 0))
+    check("water planes: the plane whose extent holds you is used (else the sea at Y 0)", yIn == 4 and yOut == 0, string.format("inside %s, outside %s", tostring(yIn), tostring(yOut)))
+    say("  info  " .. M.status())
+    for i = #made, 1, -1 do made[i]:Destroy() end
+    M.water, M.probeCache, M.roomBoxes = { t = -1e9, seenY = oldW.seenY, warned = true }, {}, nil
+    reset(H)
 end })
 
 -- portals: CommF_("requestEntrance", v) puts you 5 studs above v when SIM.rules.entrances is on (invented, after
