@@ -2895,6 +2895,7 @@ end
 
 local function farmTick()
     Farm.beat = os.clock()
+    if not farmActive() then return end -- 9.2i: every mode is off (a tick still on its way): no "Pick a mob first"
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then
         clearGoal()
@@ -16270,6 +16271,20 @@ local christmasTab = win.Tab("Christmas")
             if keepGoing() and P.owner == nil then grant(who, "back after " .. w) end
             return false
         end
+        -- 9.2i: a paused feature that is switched off for good meanwhile (One Click stopped, Panic) leaves the list, so
+        -- the job's end does not switch it back on; keys nil = the whole list
+        function P.forget(keys)
+            local drop = {}
+            for _, k in ipairs(keys or P.order) do drop[k] = true end
+            local order = {}
+            for _, k in ipairs(P.order) do if not drop[k] then order[#order + 1] = k end end
+            for k in pairs(drop) do P.paused[k] = nil end
+            P.order = order
+        end
+        function P.holds(keys)
+            for _, k in ipairs(keys) do if P.paused[k] then return true end end
+            return false
+        end
         function P.give(who)
             if P.waiting == who then P.waiting = nil end
             if P.owner ~= who then return end
@@ -16280,17 +16295,24 @@ local christmasTab = win.Tab("Christmas")
                 return
             end
             P.owner, P.why, P.want = nil, "", nil
-            local back = {}
+            local back, kept = {}, {}
             for _, key in ipairs(P.order) do
                 local e = X.regFind(key)
                 if e and e.obj.Get() ~= true then
-                    pcall(e.obj.Set, true)
-                    back[#back + 1] = key
+                    -- 9.2i: the selected-mob farm only with a mob chosen (9.2h switched it on without one, and the farm
+                    -- then said "Pick a mob first" every 10 s; the user's Delta log shows that warning after a stop)
+                    if key == "Farm/Auto farm selected mob" and State.mob == nil and #State.queue == 0 then
+                        kept[#kept + 1] = key
+                    else
+                        pcall(e.obj.Set, true)
+                        back[#back + 1] = key
+                    end
                 end
             end
             P.paused, P.order = {}, {}
             P.last = who .. " done " .. os.date("!%H:%M") .. " UTC"
-            Log.add("christmas", "priority: " .. who .. " done, switched back on: " .. (#back > 0 and table.concat(back, ", ") or "nothing (nothing was on)"))
+            Log.add("christmas", "priority: " .. who .. " done, switched back on: " .. (#back > 0 and table.concat(back, ", ") or "nothing (nothing was on)")
+                .. (#kept > 0 and ("; left off: " .. table.concat(kept, ", ") .. " (no mob chosen in Farm > Mob)") or ""))
         end
         function P.text()
             if P.owner then return string.format("Priority: %s (%s)", P.owner, P.why) end
@@ -17170,6 +17192,7 @@ end)()
     local stats = tab.Label("Level: ? | Points: ?")
     -- the real state of the farm decides, never a remembered flag: other features can stop the farm too
     local function farming() return State.levelFarm or State.farmAny end
+    OC.farms = { "Farm/Auto farm by level", "Farm/Auto farm nearest (any mob)" } -- the farm modes One Click runs
     local RESUME = "BFHub_resume.json"
     -- Sea 2 opens at level 700 and Sea 3 at 1500; mobs of an older sea give almost no levels
     local function bestSea(level) return level >= 1500 and "Sea 3" or level >= 700 and "Sea 2" or "Sea 1" end
@@ -17247,6 +17270,8 @@ end)()
     end
     local function stopMax()
         OC.on, OC.run, OC.moving = false, nil, false
+        -- 9.2i: a Christmas priority job that paused One Click's farm must not switch it back on after this stop
+        if X.xmasPriority and X.xmasPriority.forget then X.xmasPriority.forget(OC.farms) end
         -- 9.2h: a sea move asked before the stop must not start One Click again in the new server
         if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
         setReg("Farm/Auto farm by level", false)
@@ -17279,7 +17304,9 @@ end)()
             notify("One Click", "Gift opening stopped.", "ok")
             return
         end
-        if OC.on and (farming() or OC.moving) then stopMax() else startMax() end
+        -- 9.2i: while a Christmas priority job has paused its farm, a tap stops One Click (9.2h started it again)
+        local paused = X.xmasPriority and X.xmasPriority.holds and X.xmasPriority.holds(OC.farms)
+        if OC.on and (farming() or OC.moving or paused) then stopMax() else startMax() end
     end
     tab.Toggle("Go to the best sea for my level", true, function(v) OC.autoSea, OC.seaRefused = v, false end, "Sea 2 from level 700, Sea 3 from 1500")
     -- 2x XP: one code at a time, the next one when the time of the last is over. Every code is tried once per account.
@@ -17854,6 +17881,8 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
     -- those off too left silent aim and the sea half off after the next start, without a word.
     local panicAlsoOff = { ["Player/Walk speed"] = true }
     local function panic()
+        -- 9.2i: switching the chimney delivery off below gives the wheel back; what it had paused stays off
+        if X.xmasPriority and X.xmasPriority.forget then pcall(X.xmasPriority.forget) end
         for _, e in ipairs(win.Registry) do
             if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" and (not e.obj.default or panicAlsoOff[e.key]) then
                 pcall(e.obj.Set, false)
