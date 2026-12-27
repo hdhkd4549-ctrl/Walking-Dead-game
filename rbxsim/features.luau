@@ -254,13 +254,13 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     check("then sits on its own boat", sat ~= nil and H.X.ownBoat() ~= nil, sat and string.format("seated after %.1f s", sat) or ("not seated | " .. H.X.seaStatus()))
     local own = H.X.ownBoat()
     local oseat = own and H.X.boatSeatOf(own)
-    local zone = H.Config.SeaEvent.Zones["Lv 1"]
+    local zone = H.Config.SeaEvent.Zones[H.State.seaZone] -- 9.2k: Lv 6 by default
     local sp0 = oseat and oseat.Position
     SIM.run(3)
     local sp1 = oseat and oseat.Position
     local gain = sp0 and ((Vector3.new(zone.X, 0, zone.Z) - Vector3.new(sp0.X, 0, sp0.Z)).Magnitude - (Vector3.new(zone.X, 0, zone.Z) - Vector3.new(sp1.X, 0, sp1.Z)).Magnitude) or 0
     say("  info  " .. H.X.seaStatus())
-    check("seated, nothing in sight: sails the boat to danger zone Lv 1 at sail speed", gain > 700 and gain < 1000, string.format("%.0f studs closer in 3 s at 300", gain))
+    check("seated, nothing in sight: sails the boat to the chosen danger zone (" .. H.State.seaZone .. ") at sail speed", gain > 700 and gain < 1000, string.format("%.0f studs closer in 3 s at 300", gain))
     check("boat parts lose collision while sailing", own ~= nil and (function()
         for _, d in ipairs(own:GetDescendants()) do if d:IsA("BasePart") and d.CanCollide then return false end end
         return true
