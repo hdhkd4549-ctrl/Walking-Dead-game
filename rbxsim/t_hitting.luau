@@ -457,17 +457,23 @@ addTest({ name = "best measured weapon (9.2i)", fn = function(H, reg, set, check
     set("Farm/Hit speed", "Fast")
     set("Farm/Weapon", "Best measured")
     set("Farm/Auto farm nearest (any mob)", true)
-    local caps0, m1, r0 = X.fast.caps or 0, #SIM.hubLog, X.bw.rounds
+    -- only the round itself is judged: a cap before it comes from the tuner's rate at Normal, which an earlier test
+    -- may have measured under other damage rules (the hub keeps it between tests)
+    local r0 = X.bw.rounds
     X.bw.nextT = 0
     t0 = SIM.now
-    while SIM.now - t0 < 90 and X.bw.rounds < r0 + 1 do SIM.run(0.5) end
+    while SIM.now - t0 < 90 and X.bw.phase ~= "measure" do SIM.run(0.1) end
+    local forcedAt, speedAt, capsAt, m1, tR = X.forcedSpeed(), X.fast.speed, X.fast.caps or 0, #SIM.hubLog, SIM.now
+    while SIM.now - t0 < 150 and X.bw.rounds < r0 + 1 do SIM.run(0.1) end
     SIM.run(3)
     local capped
     for i = m1 + 1, #SIM.hubLog do if string.find(SIM.hubLog[i], "stopped counting", 1, true) then capped = SIM.hubLog[i] end end
-    check("best weapon with fast attack at Fast: measured at the picked speed, no false speed cap", X.bw.rounds > r0 and X.bw.cur == "Sword"
-        and (X.fast.caps or 0) == caps0 and not capped and X.fast.speed == X.speedModes.Fast,
-        string.format("%d round(s) in %.0f s, best %s, speed %s, caps %d -> %d, %s | %s", X.bw.rounds - r0, SIM.now - t0, tostring(X.bw.cur),
-            tostring(X.speedNames[X.fast.speed]), caps0, X.fast.caps or 0, tostring(capped), X.bwStatus()))
+    local info = string.format("round started after %.0f s at %s (climbing to %s), took %.0f s, best %s, now %s, caps %d -> %d, %s | %s", tR - t0,
+        tostring(X.speedNames[speedAt]), tostring(forcedAt and X.speedNames[forcedAt] or "Auto"), SIM.now - tR, tostring(X.bw.cur),
+        tostring(X.speedNames[X.fast.speed]), capsAt, X.fast.caps or 0, tostring(capped), X.bwStatus())
+    check("best weapon with fast attack at Fast: the round starts once fast attack is at its speed", X.bw.rounds > r0 and (not forcedAt or speedAt >= forcedAt), info)
+    check("best weapon with fast attack at Fast: no speed cap from the weaker weapons under test, Sword best", X.bw.cur == "Sword"
+        and (X.fast.caps or 0) == capsAt and not capped and X.fast.speed >= speedAt, info)
     set("Farm/Auto farm nearest (any mob)", false)
     set("Farm/Hit speed", hs0)
     set("Farm/Weapon", "Melee")
