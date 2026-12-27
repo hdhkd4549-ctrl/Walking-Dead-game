@@ -52,6 +52,17 @@
     trip went for "Observatory", 6000 studs under the village), the team's player spawn parts are landing points, and a
     jump by the game (chimney room, cannon) is no pull-back. The server's rules behind those calls are not known: rbxsim
     invents them, and again none of it ran in Roblox.
+    9.2k from the user's 9.2j feedback ("it doesn't fly, it doesn't move to the level 6 zone", the One Click rules, "improve
+    the hitting"). Sea: Start sails to danger zone Lv 6 by default (in Sea 3 the chosen zone comes before saved spots and
+    the Start card names it), boat fly reads the phone joystick (PlayerModule GetMoveVector), Sea > "Learn boat seat"
+    records the game's call when you sit in your own boat by hand and sends it when boarding, the sea log has a line for
+    every Start step, and sailing moves an anchored helper part with you on it (vihieufarm's way), with a log line when a
+    seated boat does not move. One Click: from level 10 the level 150 mobs (Sea 1: the Skylands) until level 40 (slider),
+    then quests for your level, far trips by Teleport and reset when that is on; One Click > "Get every fighting style (up
+    to Godhuman)" buys and trains the styles to a mastery target. Hitting: the storm slows to the rate that counted where
+    fast calls stop counting, God mode's one-call-per-mob parts pause while nothing lands, the farm hovers over a group
+    Bring cannot pull, and One Click turns on skills on bosses and crowds. Misc: the Remote logger can also list the calls
+    another script sends ([another script]). The server rules are rbxsim's inventions: none of it ran in Roblox.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -85,7 +96,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2j"
+local VERSION = "9.2k"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
