@@ -29,6 +29,11 @@
     gun calls (camera fallback without a hook). Raids stop when the raid ends. Christmas: real chimneys instead of
     the sky; chimney delivery and the free North Pole fruit take priority. Panic keeps settings that start on.
     Again rbxsim only: none of it ran in Roblox.
+    9.2i hitting: every enemy in range is in each hit call (Farm > Multi-hit, on by default: most enemies and body
+    parts per call are sliders), the state line says how many enemies are hit and the damage per second. Weapon
+    "Best measured" measures each owned melee, sword and fruit on real targets and farms with the best. Skills on
+    bosses and crowds (off by default). The storm also hits with a "Demon Fruit" weapon, puts the gift or chimney
+    enemy you fight first, swings when that enemy takes no damage from the calls, and logs why one took none.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
