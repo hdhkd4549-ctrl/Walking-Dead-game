@@ -947,18 +947,77 @@ end
 -- Water safety for every trip (Config.WaterSafe, Farm > "Stay above the sea")
 X.mv = { hadGoal = false, hold = nil, holds = 0, raised = 0, rises = 0, probeCache = {}, probeN = 0, water = { t = -1e9 } }
 function X.v3s(v) return v and string.format("(%.0f, %.0f, %.0f)", v.X, v.Y, v.Z) or "?" end
-function X.mv.waterLevel()
+-- 9.2i: which WaterBase-Plane is the sea (Config.WaterSafe). The user's Delta log (Sea 3, Christmas): "the trip ended
+-- over the sea at (-1506, -5729, -13937) (sea at Y -6293, from Map.WaterBase-Plane)" while the self test had read
+-- the sea at Y -20: 9.2h took the first plane of that name anywhere in the map, and once the one at Y -20 was gone
+-- (streamed out) that was a second one far below, most likely in a chimney room. Now the planes are the children of
+-- workspace.Map with that name (none: the first one in each child of the map), never one in Map[ChimneyRooms], and
+-- never one more than FarBelow studs under the highest plane seen this session. For a point: the highest plane whose
+-- extent (X and Z) holds it, else the highest plane, else the highest one seen earlier.
+function X.mv.rooms()
+    local map = Res.Map()
+    local ok, f = pcall(function() return map and map:FindFirstChild(Config.WaterSafe.ChimneyRooms) end)
+    return ok and f or nil
+end
+function X.mv.planes()
     local W, now = X.mv.water, os.clock()
-    if not (W.part and W.part.Parent) and now - W.t > 5 then
-        W.t, W.part = now, nil
-        local map = Res.Map()
-        local ok, p = pcall(function() return map and (map:FindFirstChild("WaterBase-Plane") or map:FindFirstChild("WaterBase-Plane", true)) end)
-        if ok and p and p:IsA("BasePart") then W.part = p end
+    local fresh = W.list ~= nil and now - W.t < (#W.list > 0 and 30 or 5)
+    if fresh then for _, p in ipairs(W.list) do if not p.Parent then fresh = false break end end end
+    if fresh then return W.list end
+    W.t = now
+    local name, rooms, found = Config.FarmWater.Plane, Config.WaterSafe.ChimneyRooms, {}
+    local map = Res.Map()
+    local okK, kids = pcall(function() return map and map:GetChildren() or {} end)
+    kids = okK and kids or {}
+    for _, c in ipairs(kids) do
+        if c.Name == name and c:IsA("BasePart") then found[#found + 1] = c end
     end
-    if W.part then
-        local ok, y = pcall(function() return W.part.Position.Y + W.part.Size.Y / 2 end)
-        if ok and y == y then return y, "Map.WaterBase-Plane" end
+    if #found == 0 then
+        for _, c in ipairs(kids) do
+            if c.Name ~= rooms then
+                local ok, p = pcall(function() return c:FindFirstChild(name, true) end)
+                if ok and p and p:IsA("BasePart") then found[#found + 1] = p end
+            end
+        end
     end
+    W.list = {}
+    for _, p in ipairs(found) do
+        local ok, top = pcall(function() return p.Position.Y + p.Size.Y / 2 end)
+        if ok and top == top then
+            W.list[#W.list + 1] = p
+            if not W.mainY or top > W.mainY then W.mainY = top end
+        end
+    end
+    return W.list
+end
+-- the plane that is the sea at pos (nil: where you are): the part and its top
+function X.mv.planeAt(pos)
+    local W, cfg = X.mv.water, Config.WaterSafe
+    if not pos then
+        local hrp = getHRP()
+        pos = hrp and hrp.Position
+    end
+    local inPart, inTop, anyPart, anyTop
+    for _, p in ipairs(X.mv.planes()) do
+        local ok, top, inside = pcall(function()
+            local t = p.Position.Y + p.Size.Y / 2
+            if not pos then return t, false end
+            local lp = p.CFrame:PointToObjectSpace(pos)
+            return t, math.abs(lp.X) <= p.Size.X / 2 and math.abs(lp.Z) <= p.Size.Z / 2
+        end)
+        if ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
+            if inside and (not inTop or top > inTop) then inPart, inTop = p, top end
+            if not anyTop or top > anyTop then anyPart, anyTop = p, top end
+        end
+    end
+    if inPart then return inPart, inTop end
+    return anyPart, anyTop
+end
+function X.mv.waterLevel(pos)
+    local W = X.mv.water
+    local _, top = X.mv.planeAt(pos)
+    if top then return top, "Map.WaterBase-Plane" end
+    if W.mainY then return W.mainY, "Map.WaterBase-Plane, seen earlier" end
     if W.seenY then return W.seenY, "a ray that hit Water" end
     if not W.warned then
         W.warned = true
@@ -966,12 +1025,65 @@ function X.mv.waterLevel()
     end
     return Config.WaterSafe.DefaultY, "assumed"
 end
--- what is under a point: "land" (solid above the sea; boats count), "water" or "none"
+-- inside a Christmas chimney room: X.inChimneyRoom when another part of the hub has it, else the boxes of the
+-- children of Map[ChimneyRooms] (each one's parts, RoomMargin studs wider), measured again every 10 s
+function X.mv.inRoom(pos)
+    if X.inChimneyRoom then
+        local ok, r = pcall(X.inChimneyRoom, pos)
+        if ok and r then return true end
+    end
+    local f = X.mv.rooms()
+    if not f then return false end
+    local R, now = X.mv.roomBoxes, os.clock()
+    if not R or R.f ~= f or now - R.t > 10 then
+        R = { f = f, t = now, boxes = {} }
+        X.mv.roomBoxes = R
+        local okC, kids = pcall(function() return f:GetChildren() end)
+        for _, c in ipairs(okC and kids or {}) do
+            local lo, hi
+            local function add(p)
+                local okP, cp, h = pcall(function() return p.Position, p.Size.Magnitude / 2 end)
+                if not okP then return end
+                local a, b = cp - Vector3.new(h, h, h), cp + Vector3.new(h, h, h)
+                lo = lo and Vector3.new(math.min(lo.X, a.X), math.min(lo.Y, a.Y), math.min(lo.Z, a.Z)) or a
+                hi = hi and Vector3.new(math.max(hi.X, b.X), math.max(hi.Y, b.Y), math.max(hi.Z, b.Z)) or b
+            end
+            if c:IsA("BasePart") then add(c) end
+            local okD, desc = pcall(function() return c:GetDescendants() end)
+            for i, d in ipairs(okD and desc or {}) do
+                if i > 3000 then break end
+                if d:IsA("BasePart") then add(d) end
+            end
+            if lo then R.boxes[#R.boxes + 1] = { lo = lo, hi = hi } end
+        end
+    end
+    local m = Config.WaterSafe.RoomMargin
+    for _, b in ipairs(R.boxes) do
+        if pos.X >= b.lo.X - m and pos.X <= b.hi.X + m and pos.Y >= b.lo.Y - m and pos.Y <= b.hi.Y + m
+            and pos.Z >= b.lo.Z - m and pos.Z <= b.hi.Z + m then return true end
+    end
+    return false
+end
+-- no sea to keep you out of: more than FarBelow studs under the sea there, or inside a chimney room
+function X.mv.deep(pos)
+    return pos.Y < X.mv.waterLevel(pos) - Config.WaterSafe.FarBelow or X.mv.inRoom(pos)
+end
+-- solid ground under pos: land (boats count) or a chimney room's floor
+function X.mv.dry(pos)
+    local kind = X.mv.under(pos)
+    return kind == "land" or kind == "room"
+end
+-- what is under a point: "land" (solid above the sea; boats count), "room" (9.2i: a Christmas chimney room, never
+-- the sea), "water" or "none"
 function X.mv.under(pos)
     local cfg, M, now = Config.WaterSafe, X.mv, os.clock()
     local key = math.floor(pos.X / 16) .. "," .. math.floor(pos.Y / 16) .. "," .. math.floor(pos.Z / 16)
     local c = M.probeCache[key]
     if c and now - c.t < 1 then return c.kind, c.y end
+    if M.inRoom(pos) then
+        M.probeCache[key] = { t = now, kind = "room" }
+        return "room", nil
+    end
     local ignore = {}
     if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
     for _, n in ipairs({ "_WorldOrigin", "Enemies", "Characters" }) do
@@ -987,10 +1099,14 @@ function X.mv.under(pos)
     local kind, y = "none", nil
     if ok and r then
         y = r.Position.Y
-        if r.Material == Enum.Material.Water then
+        local rooms = M.rooms()
+        local okR, inRooms = pcall(function() return rooms ~= nil and r.Instance ~= nil and r.Instance:IsDescendantOf(rooms) end)
+        if okR and inRooms then
+            kind = "room"
+        elseif r.Material == Enum.Material.Water then
             M.water.seenY, kind = y, "water"
         else
-            kind = y > M.waterLevel() + 0.5 and "land" or "water"
+            kind = y > M.waterLevel(pos) + 0.5 and "land" or "water"
         end
     end
     M.probeN = M.probeN + 1
@@ -1019,9 +1135,9 @@ function X.mv.safeAim(g, pos, cf)
     if not State.waterSafe then return cf, true end
     local cfg, M = Config.WaterSafe, X.mv
     local dest, rot = cf.Position, cf.Rotation
-    local W = M.waterLevel()
+    local W = M.waterLevel(dest)
     local destSafe = dest
-    if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and M.under(dest) ~= "land" then
+    if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and not M.dry(dest) then
         destSafe = Vector3.new(dest.X, W + cfg.MinClear, dest.Z)
         if g.waterRaised == nil then
             g.waterRaised = true
@@ -1030,10 +1146,10 @@ function X.mv.safeAim(g, pos, cf)
         end
     end
     local flatV = Vector3.new(destSafe.X - pos.X, 0, destSafe.Z - pos.Z)
-    local safeY = W + cfg.Height
+    local safeY = M.waterLevel(pos) + cfg.Height
     if flatV.Magnitude > cfg.NearDest and (pos.Y < safeY or destSafe.Y < safeY) then
         local ahead = pos + flatV.Unit * cfg.Lookahead
-        if M.under(pos) ~= "land" or M.under(ahead) ~= "land" then
+        if not M.dry(pos) or not M.dry(ahead) then
             if not g.waterRise then
                 g.waterRise = true
                 M.rises = M.rises + 1
@@ -1062,8 +1178,15 @@ function X.mv.idle()
     local hrp, hum = getHRP(), getHum()
     if not (hrp and hum) or hum.Health <= 0 or X.tpr.active then M.hold = nil return end
     local free = hum.SeatPart ~= nil or State.fly or (X.waterPlatform ~= nil and X.waterPlatform.Parent ~= nil)
-    local W, src = M.waterLevel()
-    if ended and not M.hold and not free and M.under(hrp.Position) ~= "land" then
+    local W, src = M.waterLevel(hrp.Position)
+    -- 9.2i: never over the sea far under it or in a chimney room (the user's log: held at Y -5729 in a chimney room,
+    -- with a plane at Y -6293 taken for the sea)
+    local deep = ended and not M.hold and not free and M.deep(hrp.Position)
+    if deep then
+        Log.add("info", string.format("water safety: the trip ended at %s, %s: not held there (the sea is at Y %.0f, from %s)", X.v3s(hrp.Position),
+            M.inRoom(hrp.Position) and "inside a chimney room" or ("more than " .. cfg.FarBelow .. " studs under the sea"), W, src))
+    end
+    if ended and not M.hold and not free and not deep and not M.dry(hrp.Position) then
         local at = hrp.Position
         if at.Y < W + cfg.MinClear then at = Vector3.new(at.X, W + cfg.MinClear, at.Z) end
         M.holds = M.holds + 1
@@ -1082,7 +1205,8 @@ function X.mv.idle()
     if os.clock() - h.t > cfg.HoldTime then return M.release(cfg.HoldTime .. " s passed") end
     if M.jumped(hrp.Position, h.pos, cfg.Moved) then
         -- something else moved you (the server, a teleport): float on there while it is still over the sea
-        if M.under(hrp.Position) == "land" then return M.release("you were moved onto land") end
+        if M.dry(hrp.Position) then return M.release("you were moved onto land") end
+        if M.deep(hrp.Position) then return M.release("you were moved far under the sea or into a chimney room") end
         local p = hrp.Position
         h.pos = Vector3.new(p.X, math.max(p.Y, W + cfg.MinClear), p.Z)
     end
@@ -1091,8 +1215,8 @@ end
 function X.mv.status()
     local W, src = X.mv.waterLevel()
     local M = X.mv
-    local s = string.format("Stay above the sea: %s | sea at Y %.0f (%s) | %d trips lifted, %d goals raised, held %d times",
-        State.waterSafe and "on" or "off", W, src, M.rises, M.raised, M.holds)
+    local s = string.format("Stay above the sea: %s | sea at Y %.0f (%s; %d water plane(s) in the map, chimney rooms skipped) | %d trips lifted, %d goals raised, held %d times",
+        State.waterSafe and "on" or "off", W, src, #(M.water.list or {}), M.rises, M.raised, M.holds)
     if M.hold then s = s .. string.format(" | holding you now (%d s left)", math.max(0, math.ceil(Config.WaterSafe.HoldTime - (os.clock() - M.hold.t)))) end
     return s
 end
@@ -6122,9 +6246,10 @@ function X.toolNames(wtype)
     return table.concat(names, ", ")
 end
 function X.waterPlane()
-    local map = Res.Map()
-    local p = map and map:FindFirstChild("WaterBase-Plane", true)
-    if p and p:IsA("BasePart") then return p end
+    -- 9.2i: the plane the movement layer takes for the sea under you (9.2h searched the whole map and could get a
+    -- chimney room's plane far below)
+    local p = X.mv.planeAt()
+    if p then return p end
     return nil
 end
 

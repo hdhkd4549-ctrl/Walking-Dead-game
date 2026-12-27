@@ -232,6 +232,93 @@ table.insert(SIM.extraTests, { name = "teleport: anti snap-back speed kept (9.2i
     reset(H)
 end })
 
+-- 9.2i water planes: the user's log ("the trip ended over the sea at (-1506, -5729, -13937) (sea at Y -6293, from
+-- Map.WaterBase-Plane)") had a second WaterBase-Plane far below taken for the sea, most likely in a chimney room. The
+-- planes and the room here are invented for the checks (the sim's rays still see its own islands and sea at Y 0).
+table.insert(SIM.extraTests, { name = "teleport: water planes and chimney rooms (9.2i)", fn = function(H, reg, set, check, arena, threadErrors)
+    local M, cfg = H.X.mv, H.Config.WaterSafe
+    local map = workspace:FindFirstChild("Map")
+    reset(H)
+    local made, oldW = {}, M.water
+    M.water, M.probeCache, M.roomBoxes = { t = -1e9, seenY = oldW.seenY, warned = oldW.warned }, {}, nil
+    local function part(name, size, at, parent)
+        local p = Instance.new("Part")
+        p.Name, p.Size, p.CFrame = name, size, CFrame.new(at)
+        p.Parent = parent
+        made[#made + 1] = p
+        return p
+    end
+    local function level(at) local y, src = M.waterLevel(at) return y, src end
+    -- the sea (top Y 0) and a chimney room under the map with its own plane (top Y -6293)
+    local sea = part("WaterBase-Plane", V3(40000, 1, 40000), V3(0, -0.5, 0), map)
+    local rooms = Instance.new("Folder")
+    rooms.Name = cfg.ChimneyRooms
+    rooms.Parent = map
+    made[#made + 1] = rooms
+    local room = Instance.new("Model")
+    room.Name = "Room"
+    room.Parent = rooms
+    local roomAt = V3(-1506, -5729, -13937)
+    part("Floor", V3(400, 2, 400), roomAt - V3(0, 6, 0), room)
+    part("WaterBase-Plane", V3(2048, 1, 2048), V3(roomAt.X, -6293.5, roomAt.Z), rooms)
+    local y1, s1 = level(roomAt)
+    check("water planes: with a second plane far below in a chimney room the sea is still the one at Y 0", y1 == 0, string.format("Y %s (%s)", tostring(y1), tostring(s1)))
+    sea.Parent = nil -- streamed out
+    local y2, s2 = level(roomAt)
+    check("water planes: the sea plane streamed out: the level seen earlier stays, never the room's plane", y2 == 0, string.format("Y %s (%s)", tostring(y2), tostring(s2)))
+    local deepPlane = part("WaterBase-Plane", V3(2048, 1, 2048), V3(5000, -6293.5, 5000), map)
+    M.water.t = -1e9
+    local y3, s3 = level(V3(5000, -6000, 5000))
+    check("water planes: a plane far under the sea seen earlier is no sea either (also outside the rooms)", y3 == 0, string.format("Y %s (%s)", tostring(y3), tostring(s3)))
+    deepPlane.Parent = nil
+    sea.Parent = map
+    M.water.t = -1e9
+    -- a trip that ends inside the chimney room: not held, not lifted to the sea
+    SIM.placePlayer(roomAt + V3(0, 0, 100))
+    SIM.run(0.3)
+    local i0 = #SIM.hubLog + 1
+    H.travelTo(CFrame.new(roomAt))
+    local okA = runUntil(function() return H.State.goal == nil end, 10)
+    SIM.run(0.5)
+    local pA = pos()
+    local said
+    for i = i0, #SIM.hubLog do if SIM.hubLog[i]:find("inside a chimney room", 1, true) then said = SIM.hubLog[i] end end
+    check("water planes: a trip that ends in a chimney room is not held there", okA and M.hold == nil and pA and (pA - roomAt).Magnitude < 3,
+        string.format("%s, hold %s, %s", H.X.v3s(pA), tostring(M.hold ~= nil), tostring(said)))
+    -- far under the sea outside any room (the game moved you down after a trip): not held, not lifted
+    local deepAt = V3(5000, -1000, 5000)
+    SIM.placePlayer(deepAt)
+    M.hadGoal = true
+    SIM.run(0.5)
+    check("water planes: far under the sea (" .. cfg.FarBelow .. "+ studs) a trip's end is not held", M.hold == nil and (pos() - deepAt).Magnitude < 3, H.X.v3s(pos()) .. " | " .. M.status())
+    -- a chimney room just under the sea (less than FarBelow): the room alone keeps you from being held
+    local room2 = Instance.new("Model")
+    room2.Name = "Room2"
+    room2.Parent = rooms
+    local room2At = V3(3000, -80, 3000)
+    part("Floor", V3(100, 2, 100), room2At - V3(0, 6, 0), room2)
+    M.roomBoxes = nil
+    SIM.placePlayer(room2At)
+    M.hadGoal = true
+    SIM.run(0.5)
+    check("water planes: inside a chimney room just under the sea a trip's end is not held", M.hold == nil and (pos() - room2At).Magnitude < 3, H.X.v3s(pos()))
+    -- over the open sea at the surface it still holds you
+    SIM.placePlayer(V3(2500, 20, 0))
+    M.hadGoal = true
+    SIM.run(0.3)
+    check("water planes: over the open sea a trip's end still holds you", M.hold ~= nil, M.status())
+    M.release("test")
+    -- the plane under you counts: a small plane at Y 4 is the sea inside its own extent only
+    part("WaterBase-Plane", V3(500, 1, 500), V3(8000, 3.5, 8000), map)
+    M.water.t = -1e9
+    local yIn, yOut = level(V3(8000, 50, 8000)), level(V3(0, 50, 0))
+    check("water planes: the plane whose extent holds you is used (else the sea at Y 0)", yIn == 4 and yOut == 0, string.format("inside %s, outside %s", tostring(yIn), tostring(yOut)))
+    say("  info  " .. M.status())
+    for i = #made, 1, -1 do made[i]:Destroy() end
+    M.water, M.probeCache, M.roomBoxes = { t = -1e9, seenY = oldW.seenY, warned = true }, {}, nil
+    reset(H)
+end })
+
 -- portals: CommF_("requestEntrance", v) puts you 5 studs above v when SIM.rules.entrances is on (invented, after
 -- vihieufarm's use of it); off: the server answers nothing and you stay where you are
 SIM.rules.entrances = false
