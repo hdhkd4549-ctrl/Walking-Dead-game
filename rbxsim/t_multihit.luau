@@ -116,7 +116,8 @@ local function farmOff(set)
 end
 
 -- a pack of 6 on a line up to 125 studs from the first (each pulled at most 125 studs from its spawn: inside the leash),
--- and 2 mobs 190 and 230 studs out (pulled onto the pack they are past the leash: the server puts them back)
+-- and 2 mobs 250 and 290 studs out (pulled onto the pack they are past the leash: the server puts them back). 9.2n gathers
+-- the pack at its middle (62 studs) instead of its edge, so they stand 60 studs farther out than in 9.2l's test
 local function packTest(H, set, check, arena, push, label, freeze)
     local X, State = H.X, H.State
     SIM.rules.mobsAttack = false
@@ -124,14 +125,15 @@ local function packTest(H, set, check, arena, push, label, freeze)
     arena(0)
     SIM.rules.range = 35
     if X.hold then X.hold.told, X.hold.leash = {}, setmetatable({}, { __mode = "k" }) end -- the leash line is once per kind
+    if X.pk then X.pk.bad, X.pk.badN, X.pk.ok, X.pk.probe = nil, 0, nil, nil end -- 9.2n: the limit seen in the test before
     local st, off = rules(push)
     local pack = {}
     for i = 0, 5 do
         local _, s = SIM.spawnMob("Bandit", Vector3.new(i * 25, 10, 0), 8000, { moves = false, respawn = false })
         pack[#pack + 1] = s
     end
-    local farA = select(2, SIM.spawnMob("Bandit", Vector3.new(190, 10, 0), 900, { moves = false, respawn = false }))
-    local farB = select(2, SIM.spawnMob("Bandit", Vector3.new(230, 10, 0), 900, { moves = false, respawn = false }))
+    local farA = select(2, SIM.spawnMob("Bandit", Vector3.new(250, 10, 0), 900, { moves = false, respawn = false }))
+    local farB = select(2, SIM.spawnMob("Bandit", Vector3.new(290, 10, 0), 900, { moves = false, respawn = false }))
     SIM.placePlayer(Vector3.new(-10, 30, 0))
     SIM.run(0.2)
     SIM.resetStats()
@@ -167,7 +169,9 @@ local function packTest(H, set, check, arena, push, label, freeze)
     for i = n0 + 1, #SIM.hubLog do
         if string.find(SIM.hubLog[i], "was put back", 1, true) then leashLine = SIM.hubLog[i] end
     end
-    local farLeft = (farA.serverCF.Position - farA.spawn).Magnitude < 1 and (farB.serverCF.Position - farB.spawn).Magnitude < 1
+    -- no tug of war: put back a few times, then left. 9.2n pulls one again once the pack stands near enough to its spawn, so
+    -- it may stand somewhere else than at its spawn in the end
+    local farLeft = st.leash <= 8
     farmOff(set)
     if freeze then set("Farm/Freeze mobs", false) end
     SIM.run(0.8)
@@ -193,7 +197,7 @@ addTest({ name = "multi-hit: a pulled pack held in a ring, server range 35 (9.2l
     check("pack (range 35): the 6 are cleared within 40 s", r.cleared ~= nil and r.cleared <= 40, r.cleared and string.format("%.1f s", r.cleared) or "not cleared")
     check("pack (range 35): calls hurt 2 or more enemies on average", r.perCall >= 2, string.format("%.2f per call", r.perCall))
     check("pack (range 35): the pulled pack sits within 8 studs of the target", r.spread ~= nil and r.spread <= 8, tostring(r.spread))
-    check("pack (range 35): the 2 mobs past the leash are left where the server keeps them, and that is logged", r.leashLine ~= nil and r.farLeft,
+    check("pack (range 35): the 2 mobs past the leash are not tugged at (8 resets at most), and that is logged", r.leashLine ~= nil and r.farLeft,
         tostring(r.leashLine))
     check("pack (range 35): every part collides again once the farm stops", r.stillOff == 0, r.stillOff .. " parts still off")
 end })
@@ -210,7 +214,7 @@ addTest({ name = "multi-hit: the pack with Freeze mobs on (9.2l)", fn = function
     local r = packTest(H, set, check, arena, true, "range 35 + leash + push, Freeze mobs on", true)
     check("freeze: the 6 are cleared within 40 s", r.cleared ~= nil and r.cleared <= 40, r.cleared and string.format("%.1f s", r.cleared) or "not cleared")
     check("freeze: calls hurt 2 or more enemies on average", r.perCall >= 2, string.format("%.2f per call", r.perCall))
-    check("freeze: the 2 mobs past the leash are found and left where the server keeps them", r.leashLine ~= nil and r.farLeft, tostring(r.leashLine))
+    check("freeze: the 2 mobs past the leash are found and not tugged at (8 resets at most)", r.leashLine ~= nil and r.farLeft, tostring(r.leashLine))
 end })
 
 -- enemies the client cannot pull (the server simulates them) 45-55 studs from you: named in the hit range of 60, never

@@ -3169,12 +3169,13 @@ function X.farmAreaNow(name, strongest)
     if a and State.farmAny and name == nil and not strongest and not State.raidMode and not State.levelFarm then return a end
     return nil
 end
-local function findNearestEnemy(name, strongest)
+local function findNearestEnemy(name, strongest, group)
     local folder, hrp = Res.Enemies(), getHRP()
     if not folder or not hrp then return nil end
     local now = os.clock()
     local raidPts = State.raidMode and { X.raidPick() } or nil -- in a raid only enemies near the focus island count
     local best, bestScore
+    local camp = group and not strongest and X.campOn() and {} or nil -- 9.2n, the farm only: every enemy that may be picked (X.campFirst)
     for _, m in ipairs(folder:GetChildren()) do
         local banned = Farm.blacklist[m]
         if (name == nil or m.Name == name or X.baseName(m.Name) == name) and enemyOk(m) and not (banned and banned > now) and not State.ignoreMobs[string.lower(m.Name)] and (State.maxMobHP <= 0 or m:FindFirstChildOfClass("Humanoid").MaxHealth <= State.maxMobHP) then
@@ -3193,11 +3194,13 @@ local function findNearestEnemy(name, strongest)
                     score = -hp
                 else
                     score = d
+                    if camp then camp[#camp + 1] = m end
                 end
                 if not bestScore or score < bestScore then best, bestScore = m, score end
             end
         end
     end
+    if best and camp and #camp > 1 then return X.campFirst(best, camp, name, hrp.Position, now) end
     return best
 end
 
@@ -3242,52 +3245,351 @@ end
 -- Only a mob this client controls really moves on the server. If the executor cannot tell (isnetworkowner), the pull has
 -- to prove itself: a mob whose real place is out of reach must lose HP. If that does not happen for 8 seconds of
 -- landing hits, pulling is switched off for this session.
+-- 9.2n, the user about 9.2m: "it doesn't hit all NPCs when One Click is on, when it's grinding". In rbxsim (server rules
+-- invented) One Click hit 47 to 69 % of the living enemies where pulls have a limit, and none where they do not reach the
+-- server. Three causes, all here:
+--   * the first target was the enemy nearest to you, so one at the edge of the camp, and everything was pulled there: the
+--     far side is twice as far away as from the middle, too far to be yours (isnetworkowner) or past the server's leash.
+--     Now the farm begins in the middle (X.campFirst), and once pulls are seen to count the target goes there as well;
+--   * Freeze mobs, which One Click switches on, held every enemy you simulate on its spot, also the ones Bring had left
+--     alone: they could not walk to you. While a farm runs it holds only what was pulled or stands at you (X.freezeFrame);
+--   * after a pull that never reached the server Freeze put the enemy back on its place beside you, on your screen only;
+--   * enemies were pulled while you were still flying in: they landed too far from you to stay yours, went back, and after
+--     three times that counted as "the server keeps it there": left alone for 60 s. Now nothing is pulled before you are
+--     there, and an enemy that stopped being yours far from you is no such case.
+-- A server that puts enemies back beyond some distance from their own place is learned (X.pullLimit): then only those that
+-- may stand together are pulled, to the spot that brings the most of them together (X.campSpot).
+-- Enemies of the camp that are not yours from the middle are fetched: a short trip over each (X.fetchPick).
+X.pk = { homes = {}, t = -1e9, fetch = nil, nextT = 0, offT = setmetatable({}, { __mode = "k" }), tripT = setmetatable({}, { __mode = "k" }), n = 0, got = 0, okT = 0, miss = 0, off = 30 }
+do
+local K = X.pk
+-- one hit group is wanted: several enemies a call, no boss and no raid
+function X.campOn()
+    return State.hitAll and (State.storm or State.fastAttack) and State.targetPriority ~= "Lowest HP" and State.targetPriority ~= "Highest HP" and not State.raidMode or false
+end
+-- where an enemy was first seen (a pulled one: where it was before)
+function X.homeOf(m)
+    local r = X.foe(m)
+    if not r then return nil end
+    if not r.home then
+        local pull = Farm.pulled[m]
+        r.home = pull and pull.origin or r.root.Position
+    end
+    return r.home
+end
+-- the places of the last minute, twice a second; two within 10 studs are one. rec.nearer: it is coming by itself
+local function look(now)
+    if now - K.t < 0.5 then return end
+    K.t = now
+    local me = getHRP()
+    for _, m in ipairs(X.foeList(now)) do
+        local home, name, known = X.homeOf(m), X.baseName(m.Name), nil
+        local rec, p = X.foe(m)
+        local d = rec and me and (p - me.Position).Magnitude or nil
+        if rec then rec.nearer, rec.lastD = d and rec.lastD and rec.lastD - d > 2 or false, d end
+        for i = #K.homes, 1, -1 do
+            local h = K.homes[i]
+            if now - h.t > 60 then
+                table.remove(K.homes, i)
+            elseif home and h.name == name and (h.p - home).Magnitude < 10 then
+                known = h
+            end
+        end
+        if known then
+            known.t = now
+        elseif home and #K.homes < 80 then
+            K.homes[#K.homes + 1] = { p = home, t = now, name = name }
+        end
+    end
+end
+-- the middle of the camp around pos: the place of an enemy, never a point in the air or in a wall. nil: fewer than 3
+function X.campMid(pos, name, now)
+    look(now)
+    if K.midAt == pos and K.midName == name and now - K.midT < 0.5 then return K.mid end
+    K.midAt, K.midName, K.midT, K.mid = pos, name, now, nil
+    local most = math.min(State.bringRadius, 120)
+    local sum, list = Vector3.zero, {}
+    for _, h in ipairs(K.homes) do
+        local d = h.p - pos
+        if (name == nil or h.name == name) and math.abs(d.Y) < 40 and Vector3.new(d.X, 0, d.Z).Magnitude <= most then
+            sum, list[#list + 1] = sum + h.p, h.p
+        end
+    end
+    if #list < 3 then return nil end
+    local c, best, bd = sum / #list, nil, nil
+    for _, p in ipairs(list) do
+        local d = (p - c).Magnitude
+        if not bd or d < bd then best, bd = p, d end
+    end
+    K.mid = best
+    return best
+end
+-- how far from its own place the server lets a pulled enemy stand (nil: no limit seen). K.bad: the shortest distance from
+-- which enemies were put back, K.ok: the longest at which one stayed 3 s. One enemy put back once proves nothing (another
+-- player may have taken it): it takes two in 6 s. Every minute one enemy from farther away is tried again
+function X.pullLimit(now)
+    if not K.bad then return nil end
+    if (K.ok or 0) >= K.bad then K.bad, K.badN = nil, 0 return nil end
+    if K.badN < 2 then return nil end
+    return math.max((K.ok or 0) + 1, K.bad * 0.9)
+end
+function X.pullFailed(m, home, spot, back, now)
+    local d = (spot - home).Magnitude
+    -- so near its own place it is something else; and the server's leash sets it back toward its own place
+    if d < 12 or (back - home).Magnitude > d * 0.6 then return end
+    if m == K.probe then K.probe = nil end
+    if now - (K.tripT[m] or -1e9) < 8 then K.offT[m] = now + 60 end
+    if (K.ok or 0) >= d then K.ok = nil end
+    K.badN = (K.bad and now - K.badT > 6 and K.badN < 2) and 1 or (K.badN or 0) + 1
+    K.bad, K.badT = math.min(K.bad or math.huge, d), now
+    if K.badN == 2 then
+        K.probeT = now + 60
+        Log.add("farm", string.format("bring: %s was put back from %.0f studs away from its own place (the server keeps it near its spawn): only what may stand together is pulled now, at most %.0f studs",
+            X.baseName(m.Name), d, X.pullLimit(now) or d))
+    end
+end
+-- the enemy that may be pulled past the limit: one a minute. Stays it 3 s, the limit was wrong or is gone
+function X.pullProbe(m, now)
+    if K.probe == m then return true end
+    if K.probe and K.probe.Parent and now - K.probeT < 60 then return false end
+    if now < (K.probeT or 0) then return false end
+    K.probe, K.probeT = m, now
+    return true
+end
+-- with a limit: the place in this camp (or between two of its places) round which most enemies may stand, the target's own
+-- place among them. 6 studs more than the limit: hits reach that far to the side from 8 studs up (X.nearSpot)
+function X.campSpot(target, home, limit, now)
+    if K.spotFor == target and now - K.spotT < 1 then return K.spot end
+    local pts, best, bn, bs = {}, home, 0, math.huge
+    for _, m in ipairs(X.foeList(now)) do
+        local h = X.homeOf(m)
+        if h and (h - home).Magnitude <= limit * 2 then pts[#pts + 1] = h end
+        if #pts >= 16 then break end
+    end
+    local function try(p)
+        if (p - home).Magnitude > limit then return end
+        local n, sum = 0, 0
+        for _, q in ipairs(pts) do
+            local d = (q - p).Magnitude
+            if d <= limit + 6 then n, sum = n + 1, sum + d end
+        end
+        if n > bn or (n == bn and sum < bs) then best, bn, bs = p, n, sum end
+    end
+    for i, a in ipairs(pts) do
+        try(a)
+        for j = i + 1, #pts do try((a + pts[j]) / 2) end
+    end
+    K.spotFor, K.spotT, K.spot = target, now, best
+    return best
+end
+-- the spot for an enemy whose own place is home: spot, or as near to it as the server allows; nil: too far from center then
+function X.nearSpot(spot, home, center, limit)
+    local v = spot - home
+    if v.Magnitude <= limit then return spot end
+    local p = home + v.Unit * limit
+    return (p - center).Magnitude <= 6 and p or nil
+end
+-- best: the enemy nearest to you. Is it here already, it stays; else the one whose place is nearest the middle of its camp
+function X.campFirst(best, list, name, me, now)
+    local _, p = X.foe(best)
+    local home = X.homeOf(best)
+    if not home or Vector3.new(p.X - me.X, 0, p.Z - me.Z).Magnitude <= 20 then return best end
+    local mid = X.campMid(home, name and X.baseName(name) or nil, now)
+    if not mid then return best end
+    local pick, pd = best, nil
+    for _, m in ipairs(list) do
+        local h = X.homeOf(m)
+        local d = h and (h - mid).Magnitude
+        if d and d <= 120 and (not pd or d < pd) then pick, pd = m, d end
+    end
+    return pick
+end
+-- Do pulls count on the server? Enemies whose own place is out of reach (25 studs, or what X.mh learned) and that lose HP
+-- beside you: yes.
+-- Named 12 times and more beside you without losing any, for 5 s in which your target did: no (X.unpull).
+function X.pullsCount(me, now, dt)
+    local f, old, hurt, dead = X.fast, 0, 0, 0
+    local reach = X.mh.cut and math.min(X.mh.cut + 5, 25) or 25
+    for m, pull in pairs(Farm.pulled) do
+        if pull.t0 and now - pull.t0 > 1 and m ~= Farm.target and (pull.origin - me).Magnitude > reach and X.foe(m) then
+            old = old + 1
+            if now - pull.t0 > 3 and pull.set and X.homeOf(m) then K.ok = math.max(K.ok or 0, (pull.set - X.homeOf(m)).Magnitude) end
+            local t, named = f.hurtBy[m], X.named[m] or 0
+            pull.n0 = pull.n0 or named
+            if t and t > pull.t0 + 0.5 then
+                if now - t < 1.5 then hurt = hurt + 1 end
+            elseif named - pull.n0 >= 12 then
+                dead = dead + 1
+            end
+        end
+    end
+    if old > 0 and hurt * 2 >= old then
+        K.okT, K.noFor = now, 0
+        Farm.pullOK = true
+    elseif old > 0 and now - f.hurtT < 0.5 and now - K.okT > 4 then
+        Farm.pullOK = false
+        K.noFor = (dead > 1 and dead == old and Farm.target and now - (f.hurtBy[Farm.target] or -1e9) < 1) and (K.noFor or 0) + dt or 0
+        if K.noFor > 5 then
+            K.noFor = 0
+            X.unpull(string.format("%d pulled mobs were in every hit for 5 s and lost no HP, your target did", dead))
+        end
+    end
+    return Farm.pullOK == true
+end
+-- a trip to an enemy that cannot be pulled from here and does not come by itself. away: such enemies of this camp. Only when
+-- the fights here take long enough (its HP at the present damage: 4 s and more). Without a result it is left alone for 60 s;
+-- twice in a row and there are no trips for 1 minute, then 2, 4, 8 (a server that moves every enemy itself)
+function X.fetchPick(away, target, me, now)
+    local rec, pos = X.foe(target)
+    if K.on ~= target then K.on, K.hp0, K.t0 = target, rec and rec.hum.Health or 0, now end
+    if not rec or now < K.nextT or K.fetch or X.guard.flee or #away == 0 then return end
+    if (pos - me).Magnitude > X.standoff() + 8 or now - K.t0 < 1.5 then return end
+    local rate = (K.hp0 - rec.hum.Health) / (now - K.t0)
+    if rate <= 0 then return end
+    local best, bd
+    for _, m in ipairs(away) do
+        local r, p = X.foe(m)
+        if r and not r.nearer and now > (K.offT[m] or 0) and r.hum.Health / rate > 4 then
+            local d = (p - me).Magnitude
+            if not bd or d < bd then best, bd = m, d end
+        end
+    end
+    if best then K.fetch, K.n = { m = best, till = now + bd / math.max(State.speed, 50) + 1.2 }, K.n + 1 end
+end
+-- the root of the enemy being fetched, for the hover; nil: hover over the target
+function X.fetchRoot(now)
+    local F = K.fetch
+    if not F then return nil end
+    local rec = X.foe(F.m)
+    if rec and not Farm.pulled[F.m] and now < F.till then return rec.root end
+    K.fetch, K.nextT = nil, now + 0.5
+    if rec and Farm.pulled[F.m] then
+        K.got, K.miss, K.off, K.tripT[F.m] = K.got + 1, 0, 30, now
+    elseif rec then
+        K.offT[F.m], K.miss = now + 60, K.miss + 1
+        if K.miss >= 2 then
+            K.off = math.min(K.off * 2, 480)
+            K.miss, K.nextT = 0, now + K.off
+        end
+    end
+    return nil
+end
+end
 local function bringMobs(mobName, target)
     local folder, now = Res.Enemies(), os.clock()
-    if Farm.pullBad and now > (Farm.pullBadT or math.huge) then Farm.pullBad, Farm.ghosts, Farm.pullFor = nil, 0, 0 end -- 9.2n: tried again
+    if Farm.pullBad and now > (Farm.pullBadT or math.huge) then Farm.pullBad, Farm.pullGlide, Farm.ghosts, Farm.pullFor = nil, nil, 0, 0 end -- 9.2n: tried again
+    if Farm.pullGlide and not Farm.pullBad and now > (Farm.pullGlideT or math.huge) then Farm.pullGlide = nil end -- a jump again
     if not folder or Farm.pullBad then return end
     if Cap.hiddenprop and now - (Farm.simT or 0) > 1 then
         Farm.simT = now
         pcall(function() sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge) end)
     end
-    local canTell = type(isnetworkowner) == "function"
-    local center, far, n = target.HumanoidRootPart.CFrame, false, 0
-    if Farm.pulled[target] then X.pullCollide(Farm.pulled[target]) end
-    Farm.pulled[target] = nil
+    local canTell, K = type(isnetworkowner) == "function", X.pk
+    local far, n, away = false, 0, {}
+    local dt = math.min(now - (Farm.pullLast or now), 0.1)
+    Farm.pullLast = now
     X.holdStart() -- 9.2l: what is pulled is held every frame (X.holdFrame), not only here
+    local me = getHRP()
+    me = me and me.Position or target.HumanoidRootPart.Position
+    -- is it yours? Without isnetworkowner: yes, unless it jumped back while it was far from you (for 5 s, or until you are near)
+    local function isMine(m, r)
+        if canTell then return isnetworkowner(r) end
+        local rec = X.foe(m)
+        return not (rec and rec.lostT and now - rec.lostT < 5 and (r.Position - me).Magnitude > 25)
+    end
+    -- puts m at spot; nil when the server keeps it somewhere else
+    local function put(m, r, spot, rot)
+        local pull = Farm.pulled[m]
+        -- not where it was put: the server moved it back, so this is its real place
+        if not pull or not pull.set or (r.Position - pull.set).Magnitude > 8 then
+            local prev, rec = pull, X.foe(m)
+            if prev and prev.set and not canTell and rec and (r.Position - me).Magnitude > 25 and now - (K.tripT[m] or -1e9) > 8 then
+                rec.lostT = now
+                Farm.pulled[m] = nil
+                X.pullCollide(prev)
+                return nil
+            end
+            pull = { origin = r.Position, t0 = now }
+            Farm.pulled[m] = pull
+            if prev and prev.set and X.homeOf(m) then X.pullFailed(m, X.homeOf(m), prev.set, r.Position, now) end
+            if prev and X.pullBack(m, prev, pull, now) then return nil end
+        end
+        local from = pull.set or r.Position
+        if Farm.pullGlide and (spot - from).Magnitude > 80 * dt then spot = from + (spot - from).Unit * 80 * dt end
+        pull.set, pull.t = spot, now
+        r.CFrame = CFrame.new(spot) * rot
+        r.AssemblyLinearVelocity = Vector3.zero
+        r.CanCollide = false
+        X.pullNoCollide(m, pull)
+        local rec = X.foe(m)
+        if rec then
+            local L = X.frz and X.frz.locks[m]
+            pull.hum, pull.ws = rec.hum, pull.ws or (L and L.ws) or (rec.hum.WalkSpeed > 0 and rec.hum.WalkSpeed) or 16
+            rec.hum.WalkSpeed = 0
+        end
+        return pull
+    end
+    local troot = target.HumanoidRootPart
+    local center = troot.CFrame
+    -- still on the way: what is pulled now would be too far from you to stay yours. A trip (X.fetchPick) is the exception:
+    -- what is at the target stays there, and the enemy you went for comes back with you
+    local high, beside = X.standoff()
+    local over = X.packCenter(target) or center.Position -- where you hover: over the target or between the enemies
+    local gone = Vector3.new(over.X - me.X, 0, over.Z - me.Z).Magnitude > 25 + ((beside or State.hoverMode == "Behind") and high or 0)
+    if not gone then K.carry = nil elseif not K.fetch and not K.carry then return end
+    -- the target as well goes to the middle of its camp, once pulls are seen to count (never a boss: no camp of its kind)
+    local count = X.pullsCount(me, now, dt)
+    if Farm.pullBad then return end
+    local limit, thome = X.pullLimit(now), X.homeOf(target) or center.Position
+    local mid = X.campOn() and count and not X.leashed(target, now) and isMine(target, troot)
+        and X.campMid(thome, X.baseName(target.Name), now) or nil
+    if mid and limit then mid = X.campSpot(target, thome, limit, now) end
+    local own = mid and put(target, troot, mid, center.Rotation)
+    if own then
+        Farm.targetPulled = own -- X.stuckTarget: no damage there and it goes back to its real place
+        center = CFrame.new(own.set) * center.Rotation
+    elseif Farm.pulled[target] then
+        X.pullCollide(Farm.pulled[target])
+        Farm.pulled[target] = nil
+    end
+    local going = K.fetch and K.fetch.m or K.carry
     for _, m in ipairs(folder:GetChildren()) do
-        if m ~= target and (State.bringAll or m.Name == mobName or X.baseName(m.Name) == mobName) and enemyOk(m) and (not canTell or isnetworkowner(m.HumanoidRootPart))
-            and not X.leashed(m, now) then
+        if m ~= target and (State.bringAll or m.Name == mobName or X.baseName(m.Name) == mobName) and enemyOk(m) then
             local r = m.HumanoidRootPart
             local d = (r.Position - center.Position).Magnitude
-            if d < State.bringRadius and (n < X.guard.pullMax or d < 5) then
+            local mine = isMine(m, r)
+            if not mine and Farm.pulled[m] then
+                -- no longer yours. Beside you: the server took it back, that counts (X.pullBack). Far from you: only too far
                 local pull = Farm.pulled[m]
-                local leashed = false
-                -- not where it was put: the server moved it back, so this is its real place
-                if not pull or (r.Position - pull.set).Magnitude > 8 then
-                    local prev = pull
-                    pull = { origin = r.Position }
-                    Farm.pulled[m] = pull
-                    if prev then leashed = X.pullBack(m, prev, pull, now) end
-                end
-                if not leashed then
-                    n = n + 1
-                    -- 9.2l: its own spot on a small ring round the target (9.2k stacked every mob on the target's CFrame)
-                    pull.set, pull.t = center.Position + X.ringSpot(n), now
-                    if (pull.origin - center.Position).Magnitude > 75 then far = true end
-                    r.CFrame = CFrame.new(pull.set) * center.Rotation
-                    r.AssemblyLinearVelocity = Vector3.zero
-                    r.CanCollide = false
-                    X.pullNoCollide(m, pull)
-                    local rec = X.foe(m)
-                    if rec then rec.hum.WalkSpeed = 0 end
+                Farm.pulled[m] = nil
+                if pull.set and (pull.set - me).Magnitude <= 25 then X.pullBack(m, pull, { origin = r.Position }, now) end
+                X.pullCollide(pull)
+            end
+            if not mine or X.leashed(m, now) then
+                if d <= 120 and d > 12 and not X.leashed(m, now) then away[#away + 1] = m end
+            elseif gone and m == going then
+                if put(m, r, me + Vector3.new(3, -high, 0), center.Rotation) then K.carry = m end
+            elseif d < State.bringRadius and (n < X.guard.pullMax or d < 5) and (not gone or Farm.pulled[m]) then
+                -- 9.2l: its own spot on a small ring round the target (9.2k stacked every mob on the target's CFrame)
+                n = n + 1
+                local spot = center.Position + X.ringSpot(n)
+                if limit then spot = X.nearSpot(spot, X.homeOf(m) or spot, center.Position, limit) or (X.pullProbe(m, now) and spot) or nil end
+                local pull = spot and put(m, r, spot, center.Rotation)
+                if not pull then
+                    n = n - 1
+                    -- the server would put it back: it stays free to walk to you
+                    if not spot and Farm.pulled[m] then
+                        X.pullCollide(Farm.pulled[m])
+                        Farm.pulled[m] = nil
+                    end
+                elseif (pull.origin - center.Position).Magnitude > 75 then
+                    far = true
                 end
             end
         end
     end
     Farm.pullN = n
-    local dt = math.min(now - (Farm.pullLast or now), 0.1)
-    Farm.pullLast = now
+    if X.campOn() and not gone then X.fetchPick(away, target, me, now) end
     if canTell or Farm.pullProof or not far or now - X.fast.hurtT > 1 then return end
     Farm.pullFor = (Farm.pullFor or 0) + dt
     if Farm.pullFor > 8 then X.unpull("pulled mobs out of reach took no damage for 8 s") end
@@ -3295,18 +3597,29 @@ end
 
 -- Pulling does not reach the server: switch it off and put every pulled mob back where it really is,
 -- otherwise the farm keeps flying to copies that exist only on this screen (seen in the test kit: 4 kills in 5 minutes).
--- 9.2n: for 5 minutes, then it is tried again (10, 20, at most 40 minutes when it fails again), not for the whole session.
+-- 9.2n: first the pull is tried as a glide (80 studs a second instead of one jump: a server may take small steps over and
+-- drop a jump). When that does nothing either: off for 5 minutes, then tried again (10, 20, at most 40 minutes when it
+-- fails again), not for the whole session.
 function X.unpull(why)
     if not Farm.pullBad then
-        Farm.pullBad = true
-        Farm.pullWait = math.min((Farm.pullWait or 150) * 2, 2400)
-        Farm.pullBadT = os.clock() + Farm.pullWait
-        Log.add("farm", string.format("pulling mobs does not move them on the server here (%s), switched off for %d min; mobs put back", tostring(why), Farm.pullWait / 60))
+        if not Farm.pullGlide then
+            Farm.pullGlide, Farm.ghosts, Farm.pullFor = true, 0, 0
+            Farm.glideWait = math.min((Farm.glideWait or 150) * 2, 2400)
+            Farm.pullGlideT = os.clock() + Farm.glideWait
+            Log.add("farm", string.format("pulling mobs in one jump does not move them on the server here (%s): they glide to you now", tostring(why)))
+        else
+            Farm.pullBad = true
+            Farm.pullWait = math.min((Farm.pullWait or 150) * 2, 2400)
+            Farm.pullBadT = os.clock() + Farm.pullWait
+            Log.add("farm", string.format("pulling mobs does not move them on the server here (%s), switched off for %d min; mobs put back", tostring(why), Farm.pullWait / 60))
+        end
     end
+    Farm.pullOK, Farm.targetPulled = false, nil
     for m, pull in pairs(Farm.pulled) do
         local r = m.Parent and m:FindFirstChild("HumanoidRootPart")
         if r and pull.origin and isFiniteVec(pull.origin) then pcall(function() r.CFrame = CFrame.new(pull.origin) end) end
         if X.pullCollide then X.pullCollide(pull) end
+        if X.freezeLet then X.freezeLet(m) end -- 9.2n: Freeze mobs put it back beside you, on this screen only
         Farm.pulled[m] = nil
     end
 end
@@ -3597,6 +3910,12 @@ function X.pullNoCollide(m, pull)
     end
 end
 function X.pullCollide(pull)
+    -- 9.2n: and its walking speed (9.2m left it at 0: an enemy that Bring gave up on never came to you)
+    if pull and pull.ws then
+        local h = pull.hum
+        if h and h.Parent and h.WalkSpeed == 0 then h.WalkSpeed = pull.ws end
+        pull.ws = nil
+    end
     if not (pull and pull.cc) then return end
     for prt in pairs(pull.cc) do
         if prt.Parent then pcall(function() prt.CanCollide = true end) end
@@ -3610,10 +3929,12 @@ end
 function X.pullBack(m, prev, pull, now)
     local H = X.hold
     H.back = H.back + 1
-    pull.cc = prev.cc
-    pull.backs = (prev.backT and now - prev.backT < 6) and (prev.backs or 0) + 1 or 1
-    pull.backT = now
-    if pull.backs < 3 then return false end
+    pull.cc, pull.ws, pull.hum = prev.cc, prev.ws, prev.hum
+    H.backs = H.backs or setmetatable({}, { __mode = "k" })
+    local B = H.backs[m]
+    B = { n = (B and now - B.t < 6) and B.n + 1 or 1, t = now }
+    H.backs[m] = B
+    if B.n < 3 then return false end
     H.leash[m], H.leashN = now + 60, H.leashN + 1
     X.pullCollide(pull)
     Farm.pulled[m] = nil
@@ -3627,7 +3948,7 @@ function X.pullBack(m, prev, pull, now)
         local hrp = getHRP()
         local r = m:FindFirstChild("HumanoidRootPart")
         Log.add("farm", string.format("bring: %s was put back %d times in 6 s (the server keeps it near its spawn, %s studs from you): left where it is for 60 s",
-            kind, pull.backs, (hrp and r) and string.format("%.0f", (r.Position - hrp.Position).Magnitude) or "?"))
+            kind, B.n, (hrp and r) and string.format("%.0f", (r.Position - hrp.Position).Magnitude) or "?"))
     end
     return true
 end
@@ -3639,7 +3960,7 @@ function X.holdFrame()
         local rec = on and pull.set and pull.t and now - pull.t < 0.5 and X.foe(m)
         local r = rec and rec.root
         if not r then
-            if pull.cc then X.pullCollide(pull) end
+            if pull.cc or pull.ws then X.pullCollide(pull) end
         elseif (r.Position - pull.set).Magnitude <= 8 and (not canTell or isnetworkowner(r)) then
             r.CFrame = CFrame.new(pull.set) * r.CFrame.Rotation
             r.AssemblyLinearVelocity = Vector3.zero
@@ -3678,6 +3999,7 @@ function X.putBack(m, pull, now)
     local r = m.Parent and m:FindFirstChild("HumanoidRootPart")
     if r and pull.origin and isFiniteVec(pull.origin) then pcall(function() r.CFrame = CFrame.new(pull.origin) end) end
     X.pullCollide(pull)
+    if X.freezeLet then X.freezeLet(m) end -- 9.2n: Freeze mobs held it on its spot beside you, on this screen only
     Farm.pulled[m] = nil
     X.hold.leash[m] = now + 60 -- not pulled again meanwhile
 end
@@ -4812,11 +5134,11 @@ local function farmTick()
         if h and h.Health <= 0 then Farm.kills = Farm.kills + 1 end
     end
     if not (t and enemyOk(t) and (mobName == nil or t.Name == mobName or X.baseName(t.Name) == mobName)) then
-        t = findNearestEnemy(mobName, strongest)
+        t = findNearestEnemy(mobName, strongest, true)
         if not t and next(Farm.blacklist) then
             -- everything alive was skipped before: better to try again than to stand still
             for m in pairs(Farm.blacklist) do Farm.blacklist[m] = nil end
-            t = findNearestEnemy(mobName, strongest)
+            t = findNearestEnemy(mobName, strongest, true)
         end
         if t ~= Farm.target then
             Farm.target = t
@@ -4860,6 +5182,8 @@ local function farmTick()
         setGoal(key, function()
             local cur = Farm.target
             if not enemyOk(cur) then return nil end
+            local fetch = X.fetchRoot(os.clock()) -- 9.2n: a short trip to one that cannot be pulled from here
+            if fetch then return Farm.dry(hoverCF(fetch)) end
             -- a mob in or at the water (knocked into the sea, on a low deck) with a low stand, or "Below": not into the sea
             return Farm.dry(hoverCF(cur.HumanoidRootPart, X.packCenter(cur)))
         end, State.speed, false)
@@ -12570,19 +12894,22 @@ end
 -- With "Bring mobs" the lock spot is the place the pull put it, so both work together.
 -- ============================================================================
 X.frz = { locks = setmetatable({}, { __mode = "k" }), held = 0, notMine = 0, simT = 0, conn = nil }
+-- lets go of one enemy: it can walk again
+function X.freezeLet(m)
+    local L = X.frz.locks[m]
+    if not L then return end
+    X.frz.locks[m] = nil
+    local h = L.hum
+    if not (h and h.Parent) then return end
+    pcall(function()
+        h.WalkSpeed, h.AutoRotate = L.ws, L.ar
+        if L.jp then h.JumpPower = L.jp end
+        if L.jh then h.JumpHeight = L.jh end
+    end)
+end
 function X.freezeRelease()
     local Z = X.frz
-    for m, L in pairs(Z.locks) do
-        local h = L.hum
-        if h and h.Parent then
-            pcall(function()
-                h.WalkSpeed, h.AutoRotate = L.ws, L.ar
-                if L.jp then h.JumpPower = L.jp end
-                if L.jh then h.JumpHeight = L.jh end
-            end)
-        end
-        Z.locks[m] = nil
-    end
+    for m in pairs(Z.locks) do X.freezeLet(m) end
     Z.held, Z.notMine = 0, 0
 end
 function X.freezeFrame()
@@ -12596,6 +12923,8 @@ function X.freezeFrame()
     end
     local canTell = type(isnetworkowner) == "function"
     local held, notMine, me, n = 0, 0, hrp.Position, 0
+    -- 9.2n: while a farm runs, an enemy that was not pulled may come to you: held only once it stands at you (bringMobs)
+    local loose = farmActive() and X.standoff() + 4 or math.huge
     -- workspace.Enemies, plus enemies that came out of gifts and chimneys wherever the game put them (X.spawned)
     local list = folder:GetChildren()
     for m in pairs(X.spawned) do if m.Parent and m.Parent ~= folder then list[#list + 1] = m end end
@@ -12609,9 +12938,12 @@ function X.freezeFrame()
             local mine = not canTell or isnetworkowner(r)
             if not mine then
                 notMine = notMine + 1
+            elseif not Farm.pulled[m] and m ~= Farm.target and (pos - me).Magnitude > loose then
+                X.freezeLet(m)
             else
                 if not L then
-                    L = { cf = r.CFrame, hum = h, ws = h.WalkSpeed, ar = h.AutoRotate }
+                    local p = Farm.pulled[m]
+                    L = { cf = r.CFrame, hum = h, ws = h.WalkSpeed > 0 and h.WalkSpeed or p and p.ws or 16, ar = h.AutoRotate }
                     if h.UseJumpPower then L.jp = h.JumpPower else L.jh = h.JumpHeight end
                     Z.locks[m] = L
                 end
