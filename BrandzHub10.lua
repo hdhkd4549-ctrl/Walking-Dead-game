@@ -34,6 +34,13 @@
     "Best measured" measures each owned melee, sword and fruit on real targets and farms with the best. Skills on
     bosses and crowds (off by default). The storm also hits with a "Demon Fruit" weapon, puts the gift or chimney
     enemy you fight first, swings when that enemy takes no damage from the calls, and logs why one took none.
+    9.2i sea: today's boats have a plain Part named VehicleSeat; seated now means SeatPart, Humanoid.Sit at the seat or
+    a weld (the Occupant errors and "no boat" are gone), and Sea > "Start: get a boat, board it and sail (one tap)"
+    does the whole run with a step-by-step status. Christmas: "Learn Christmas calls" records what the game sends
+    when you talk to Santa, use a chimney or pick up a present by hand and repeats it; no round without gifts;
+    chimney rooms. Travel: the speed that held is kept for the next trips; the sea level comes from the plane under
+    you, never one in a chimney room. One Click: codes count only when accepted, waits while a Christmas job holds
+    its farm, and its stop turns no farm back on. Again rbxsim only: none of it ran in Roblox.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -67,7 +74,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2h"
+local VERSION = "9.2i"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
