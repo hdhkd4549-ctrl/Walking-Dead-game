@@ -3167,6 +3167,13 @@ function X.stuckTarget(t, now)
             Farm.ghosts = 0
         elseif named >= 10 and hurtN * 4 < named and (f.hurtBy[G.m] or -1e9) > G.t and not Farm.pullProof then
             Farm.ghosts = (Farm.ghosts or 0) + 1
+            -- the calls landed nothing because they went out at a copy, not because they were too many: the storm's pace from
+            -- before that silence comes back (it stayed at 2 a second for two minutes in the sim)
+            local S = X.storm
+            local P = S.pace
+            if P and not P.try and P.before and P.before > P.rate and P.beforeT > G.t - 8 then
+                P.back, P.before, S.tryGap, S.tryAt = P.before, nil, 30, now + 30
+            end
             if Farm.ghosts >= 2 and not Farm.pullBad then X.unpull("two pulled mobs took damage only at their real places") end
         end
     end
@@ -10374,7 +10381,8 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
                 P.back = P.back or P.rate
                 P.rate = math.max(2, P.rate / 2)
             else
-                -- the pace that just stopped counting is not tried again soon
+                -- the pace that just stopped counting is not tried again soon (unless X.stuckTarget finds another reason)
+                if P.landed then P.before, P.beforeT = P.rate, now end
                 P.rate, P.back = math.max(2, P.rate * (P.landed and 0.7 or 0.5)), nil
                 S.tryGap = math.min(math.max((S.tryGap or 0) * 2, 30), 960)
                 S.tryStep, S.tryAt = 1.25, now + S.tryGap
