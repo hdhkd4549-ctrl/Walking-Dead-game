@@ -2657,11 +2657,10 @@ local Farm = { target = nil, serial = 0, lastQuestFire = 0, lastHaki = 0, hakiTr
     blacklist = setmetatable({}, { __mode = "k" }), pulled = setmetatable({}, { __mode = "k" }), killsBy = {}, skip = {}, rotIdx = 1, rotT = 0, kills = 0, startedAt = nil,
     retreating = false }
 
+-- alive, with a Humanoid and a root in the world. 9.2n: from the record kept per enemy (X.foe): this ran two searches per
+-- enemy, 18 to 38 enemies checked a frame in a camp of 8 (rbxsim)
 local function enemyOk(m)
-    if not m or not m.Parent then return false end
-    local hum = m:FindFirstChildOfClass("Humanoid")
-    local hrp = m:FindFirstChild("HumanoidRootPart")
-    return hum ~= nil and hrp ~= nil and hum.Health > 0 and isFiniteVec(hrp.Position)
+    return X.foe(m) ~= nil
 end
 
 local function listEnemyNames()
@@ -2775,6 +2774,9 @@ local function equipSelected()
     local hum = getHum()
     if not hum then return nil end
     local wtype = activeWeaponType()
+    -- 9.2n: already in the hand (nearly always): no walk through the character and the Backpack 20 times a second
+    local now = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+    if now and TipOf[wtype] and now.ToolTip == TipOf[wtype] then return now end
     local list = toolsOfType(wtype)
     if #list == 0 then
         if not Farm.toldWeapon then Farm.toldWeapon = {} end
@@ -2846,8 +2848,8 @@ local function bringMobs(mobName, target)
                     r.AssemblyLinearVelocity = Vector3.zero
                     r.CanCollide = false
                     X.pullNoCollide(m, pull)
-                    local h = m:FindFirstChildOfClass("Humanoid")
-                    if h then h.WalkSpeed = 0 end
+                    local rec = X.foe(m)
+                    if rec then rec.hum.WalkSpeed = 0 end
                 end
             end
         end
@@ -3106,8 +3108,9 @@ function X.holdFrame()
     local on = State.bring and not State.unloaded and not Farm.pullBad and farmActive()
     local canTell = type(isnetworkowner) == "function"
     for m, pull in pairs(Farm.pulled) do
-        local r = m.Parent and m:FindFirstChild("HumanoidRootPart")
-        if not (on and r and pull.set and pull.t and now - pull.t < 0.5 and enemyOk(m)) then
+        local rec = on and pull.set and pull.t and now - pull.t < 0.5 and X.foe(m)
+        local r = rec and rec.root
+        if not r then
             if pull.cc then X.pullCollide(pull) end
         elseif (r.Position - pull.set).Magnitude <= 8 and (not canTell or isnetworkowner(r)) then
             r.CFrame = CFrame.new(pull.set) * r.CFrame.Rotation
@@ -8638,7 +8641,14 @@ end
 X.foes = { t = -1e9, list = {}, rec = {} }
 do
 local F = X.foes
+local function purge()
+    F.purgeT = os.clock()
+    for m, r in pairs(F.rec) do
+        if not m.Parent or r.main.Parent ~= m then F.rec[m] = nil end
+    end
+end
 local function look(m)
+    if os.clock() - (F.purgeT or -1e9) > 5 then purge() end -- enemies that are gone are let go of
     local hum, root = m:FindFirstChildOfClass("Humanoid"), m:FindFirstChild("HumanoidRootPart")
     if not (hum and root) then
         F.rec[m] = nil
@@ -8672,13 +8682,12 @@ function X.foeParts(m, r, now)
     r.more, r.moreT = more, now
     return more
 end
--- every live enemy: workspace.Enemies and those that came out of gifts and chimneys (X.spawned)
-function X.foeList(now)
-    if now - F.t <= 0.2 then return F.list end
+-- every live enemy: workspace.Enemies and those that came out of gifts and chimneys (X.spawned); 5 times a second, or as
+-- often as age says
+function X.foeList(now, age)
+    if now - F.t <= (age or 0.2) then return F.list end
     F.t = now
-    for m, r in pairs(F.rec) do
-        if not m.Parent or r.main.Parent ~= m then F.rec[m] = nil end
-    end
+    if now - (F.purgeT or -1e9) > 1 then purge() end
     local list, folder = {}, Res.Enemies()
     for _, m in ipairs(folder and folder:GetChildren() or {}) do
         if X.foe(m) then list[#list + 1] = m end
@@ -9258,8 +9267,8 @@ function X.endTrial(now, dist)
                 f.best = way
             else
                 f.upDone = true
-                -- ask again later, less and less often (9.2n: 2 minutes after the first tuning said no, it was 30 s)
-                f.probeEvery = f.probing and math.min((f.probeEvery or 30) * 2, 960) or math.max(f.probeEvery or 0, 120)
+                -- ask again later, less and less often (9.2n: 2 minutes after a try the server answered with no damage at all)
+                f.probeEvery = f.probing and math.min((f.probeEvery or 30) * 2, 960) or math.max(f.probeEvery or 0, f.blocked and 120 or 30)
             end
         elseif f.tune == "down" then
             if way.rate > b.rate * 1.03 then f.best = way else f.downDone = true end
@@ -9758,6 +9767,8 @@ function X.attackStep(target)
         X.watchDamage(now)
         return
     end
+    -- 9.2n: after half a second without a target the first hits need their round trip again before a way is judged by them
+    if now - f.stepT > 0.5 then f.trialT = math.max(f.trialT, now) end
     local dt = math.min(now - f.stepT, 0.1)
     f.stepT = now
     local lost = X.watchDamage(now)
@@ -9800,6 +9811,7 @@ function X.attackStep(target)
         -- server counts again (a test begun in its block made every following way look bad)
         local blocked = f.phase == "tune" and f.best and f.idle > lag + 0.4 and (f.speed > f.best.speed or (f.fine or 1) > (f.best.fine or 1))
         if blocked or f.trialTime >= (f.phase == "tune" and 2.5 or 0.8) then
+            f.blocked = blocked
             X.endTrial(now, dist)
             f.calm = blocked and f.phase == "tune" and now or nil
         end
@@ -10172,8 +10184,10 @@ function X.stormLevel(now)
         elseif L < cap and above and above >= rate * 1.15 then
             -- the step above was worth it: back up, and keep climbing while the next step is unmeasured (9.2d: holding
             -- here for 20 s kept a level of 3 through a whole 10 s tough-elf fight)
-            S.level, S.held = L + 1, true
-            if S.rates[L + 2] then S.holdUntil = now + 20 end
+            -- 9.2n: "held" only with a hold time: without one the numbers expired at the next window, and a storm that began
+            -- on a kept level 2 went 2-1-2-1 every second for good
+            S.level, S.held = L + 1, S.rates[L + 2] ~= nil
+            if S.held then S.holdUntil = now + 20 end
         elseif L > 1 and not below and now >= S.holdUntil then
             S.level = L - 1                                           -- never measured below (a kept level): look once
         elseif L < cap and not above and now >= S.holdUntil and rate > 0 then
@@ -10368,7 +10382,7 @@ end
 -- the live enemies in range, and which one the calls aim at: X.focus (gift and chimney fights), the farm's target, else the first
 function X.stormCount(hrp, range, now)
     local me, n, first = hrp.Position, 0, nil
-    for _, m in ipairs(X.foeList(now)) do
+    for _, m in ipairs(X.foeList(now, X.storm.mobs == 0 and 0.04 or nil)) do -- nobody around: look more often, the next ones may come any moment
         local r, p = X.foe(m)
         if r and (p - me).Magnitude <= range then
             n = n + 1
@@ -10481,7 +10495,7 @@ function X.stormFrame()
     -- 9.2n: only counted here, 10 times a second; the lists for a call are made on the frames that send one (9.2m made
     -- them on every frame, 8 enemies x 12 parts, also while the pace held the call back, and counted each as "named")
     local reach = X.mhReach(State.stormRange)
-    if now - (S.countT or -1e9) >= 0.1 then
+    if now - (S.countT or -1e9) >= (S.mobs == 0 and 0.04 or 0.1) then
         S.countT = now
         S.mobs, S.first = X.stormCount(hrp, reach, now)
     end
@@ -10879,8 +10893,9 @@ function X.freezeFrame()
         n = n + 1
         if n > 300 then break end
         local L = Z.locks[m]
-        if enemyOk(m) and (m.HumanoidRootPart.Position - me).Magnitude <= State.freezeRadius then
-            local r, h = m.HumanoidRootPart, m:FindFirstChildOfClass("Humanoid")
+        local rec, pos = X.foe(m)
+        if rec and (pos - me).Magnitude <= State.freezeRadius then
+            local r, h = rec.root, rec.hum
             local mine = not canTell or isnetworkowner(r)
             if not mine then
                 notMine = notMine + 1
@@ -10905,7 +10920,7 @@ function X.freezeFrame()
                 if h.UseJumpPower then h.JumpPower = 0 else h.JumpHeight = 0 end
                 held = held + 1
             end
-        elseif L and not enemyOk(m) then
+        elseif L and not rec then
             Z.locks[m] = nil
         end
     end
