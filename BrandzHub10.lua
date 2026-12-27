@@ -4144,6 +4144,20 @@ HookState.sink = function(remote, method, args)
         end
     end)
 end
+-- 9.2j: calls another script sends (the user ran another hub: "use this maybe it will help you"). Only logged, never
+-- learned from: the hit, quest, gift and Christmas learners above see the game's own calls only.
+HookState.execSink = function(remote, method, args)
+    pcall(function()
+        if not (State.remoteLog and State.remoteLogExec) then return end
+        local name = remote.Name
+        if not remoteLimiter("exec:" .. name, os.clock()) then return end
+        local path, p, n = name, remote.Parent, 0
+        while p and p ~= game and n < 4 do path, p, n = p.Name .. "." .. path, p.Parent, n + 1 end
+        local parts = {}
+        for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
+        Log.add("remote", "[another script] " .. path .. ":" .. method .. "(" .. table.concat(parts, ", ") .. ")")
+    end)
+end
 
 -- Skill aim (9.2g): a RemoteEvent in the tool you hold (vihieufarm: a remote named "RemoteEvent") whose first argument
 -- is a position, or the second after "TAP" (vihieufarm calls tool.RemoteEvent:FireServer("TAP", pos)), gets X.aim.pos.
@@ -4191,6 +4205,9 @@ local function installRemoteHook()
                 if not (Cap.checkcaller and checkcaller()) and not X.own then
                     local sink = HookState.sink
                     if sink then task.defer(sink, self, method, table.pack(...)) end
+                elseif HookState.logExec and not X.own and HookState.execSink then
+                    -- 9.2j: a call of another executor script (Misc > "Remote logger: other scripts' calls too"), logged only
+                    task.defer(HookState.execSink, self, method, table.pack(...))
                 end
             end
             return old(self, ...)
@@ -20345,6 +20362,10 @@ remoteToggle = miscTab.Toggle("Remote logger", false, function(v)
     State.remoteLog = v
     updateHookEnabled()
 end, "Logs FireServer/InvokeServer from game scripts to Console")
+miscTab.Toggle("Remote logger: other scripts' calls too", false, function(v)
+    State.remoteLogExec = v
+    HookState.logExec = v
+end, "With the Remote logger on: also the calls another script you run sends (another hub), marked [another script]. Rejoin first if an older Brandz Hub ran in this server")
 miscTab.Button("Resolver status", function()
     local function line(name, v, extra)
         Log.add("probe", string.format("%-14s %s%s", name, v ~= nil and "OK" or "MISSING", extra and (" " .. extra) or ""))
