@@ -264,19 +264,34 @@ local function damage(m, amount)
     end
 end
 SIM.damage = damage
+-- 9.2i invented knobs (off by default): SIM.rules.weaponDmg = { [WeaponType] = damage } gives each held weapon its own
+-- damage per counted hit; SIM.rules.enemiesOnly = true counts hit calls only on models in workspace.Enemies (the
+-- game's own swing still hurts anything)
+SIM.rules.weaponDmg = nil
+SIM.rules.enemiesOnly = false
+local function hitDamage()
+    local w = SIM.rules.weaponDmg
+    if not w then return SIM.rules.dmg end
+    local tool = SIM.char and SIM.char:FindFirstChildOfClass("Tool")
+    local wt = tool and tool:GetAttribute("WeaponType")
+    return w[wt] or SIM.rules.dmg
+end
 local function applyHit(pairsIn)
     local me = playerPos()
     if type(pairsIn) ~= "table" or not me then return end
     local seen = {}
+    local dmg = hitDamage()
     for _, pr in ipairs(pairsIn) do
         local m, part = type(pr) == "table" and pr[1], type(pr) == "table" and pr[2]
         local st = SIM.isInstance(m) and D(m).mob
         if st and m.Parent and SIM.isInstance(part) and part:IsDescendantOf(m) then
-            if (st.serverCF.Position - me).Magnitude > SIM.rules.range then
+            if SIM.rules.enemiesOnly and D(m).Parent ~= enemies then
+                SIM.stats.ignoredFolder = (SIM.stats.ignoredFolder or 0) + 1
+            elseif (st.serverCF.Position - me).Magnitude > SIM.rules.range then
                 SIM.stats.ignoredRange = SIM.stats.ignoredRange + 1
             elseif SIM.rules.countParts or not seen[m] then
                 seen[m] = true
-                if spend() then damage(m, SIM.rules.dmg) end
+                if spend() then damage(m, dmg) end
             end
         end
     end

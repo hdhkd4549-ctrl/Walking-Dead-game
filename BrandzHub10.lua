@@ -29,6 +29,11 @@
     gun calls (camera fallback without a hook). Raids stop when the raid ends. Christmas: real chimneys instead of
     the sky; chimney delivery and the free North Pole fruit take priority. Panic keeps settings that start on.
     Again rbxsim only: none of it ran in Roblox.
+    9.2i hitting: every enemy in range is in each hit call (Farm > Multi-hit, on by default: most enemies and body
+    parts per call are sliders), the state line says how many enemies are hit and the damage per second. Weapon
+    "Best measured" measures each owned melee, sword and fruit on real targets and farms with the best. Skills on
+    bosses and crowds (off by default). The storm also hits with a "Demon Fruit" weapon, puts the gift or chimney
+    enemy you fight first, swings when that enemy takes no damage from the calls, and logs why one took none.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -452,8 +457,12 @@ local Config = {
         NotHitCalls = { ["RE/EnemyPlaces"] = true, ["EnemyPlaces"] = true },
         -- Hit storm (9.2). Also taken from vihieufarm, NOT measured: it hits only while the held tool's attribute
         -- "WeaponType" is one of these; a tool without that attribute counts as a weapon unless its ToolTip is "Gun".
-        WeaponAttr = "WeaponType", WeaponTypes = { Melee = true, Sword = true, ["Blox Fruit"] = true, DevilFruit = true },
+        -- 9.2i: "Demon Fruit" read from the user's self-test (9.2h, Delta, Dec 2026): Kitsune-Kitsune has WeaponType
+        -- "Demon Fruit" and ToolTip "Blox Fruit". 9.2h's list lacked it, so the storm stood still with the fruit in hand.
+        WeaponAttr = "WeaponType", WeaponTypes = { Melee = true, Sword = true, ["Blox Fruit"] = true, DevilFruit = true, ["Demon Fruit"] = true },
         -- vihieufarm puts every BasePart of every mob in range into one RegisterHit. Caps here only bound the table size.
+        -- 9.2i: StormMaxMobs and StormPairsPerCall are the defaults of Farm > Multi-hit "Most enemies per hit" and
+        -- "Body parts per hit call" (State.hitMaxMobs / State.hitPairs), used by the storm and by fast attack.
         StormMaxParts = 20, StormMaxMobs = 40,
         -- 9.2h, my choice (not measured): {model, part} pairs in one storm call. Every mob in range keeps one part (its
         -- Head, else its root, as vihieufarm's auto melee sends one part per mob); more parts only while the call stays
@@ -462,6 +471,20 @@ local Config = {
         StormPairsPerCall = 60,
         -- vihieufarm calls Net:RemoteEvent("RegisterHit", true) before hitting; the hub calls it only while RegisterHit is missing
         EnsureFn = "RemoteEvent", EnsureName = "RegisterHit",
+    },
+    -- 9.2i "Best measured" weapon (Farm > Weapon). All numbers my choice, not measured: each owned type is held for
+    -- TrialSeconds of hitting (time counts only while hit calls go out), its damage per second per enemy is read from
+    -- HP drops; damage of the weapon before arrives late, so the first Settle s after a switch do not count; a type
+    -- with no damage after ZeroCut s is given up (0); a trial that cannot run for Timeout s is skipped.
+    BestWeapon = { Types = { "Melee", "Sword", "Devil Fruit" }, TrialSeconds = 4, Settle = 0.6, ZeroCut = 1.2, Timeout = 30, RecheckMinutes = 10 },
+    -- 9.2i skills on bosses and crowds (Farm > Skills on bosses and crowds). The skill bar path is recalled from public
+    -- scripts and UNVERIFIED: PlayerGui.Main.Skills.<tool name>.<key>, with a frame "Cooldown" that is wider than 0
+    -- while the key cools down. Used only when it is there; else every key waits Cooldown s after a press (my choice).
+    -- Keys per weapon type (my choice): no V or F, on many fruits those transform or fly instead of hitting.
+    FarmSkills = {
+        Gui = { "Main", "Skills" }, CooldownFrame = "Cooldown",
+        Keys = { Melee = { "Z", "X", "C" }, Sword = { "Z", "X" }, ["Devil Fruit"] = { "Z", "X", "C" }, Gun = { "Z", "X" } },
+        Cooldown = 6, Range = 60, GroupRadius = 20, Crowd = 4, KeyHold = 0.1, Gap = 0.3,
     },
     -- 9.2h: farm points over the sea (user: "auto farm level just drags you in water, which you die")
     FarmWater = {
@@ -596,6 +619,9 @@ local Config = {
         FreeFruitStart = 1798174800,                              -- 2026-12-25 05:00 UTC (guides)
         FreeFruitEnd = 1798340400,                                -- 2026-12-27 03:00 UTC (guides)
         EventEnd = 1799038800,                                    -- 2027-01-04 05:00 UTC (guides)
+        -- 9.2i, my choice: seconds an enemy gets when one of its kind (same folder and name) took no damage at all before
+        -- (user's log, 9.2h: Workspace.ChimneyElves.Elf, 10 s without damage); others keep 10 s
+        DeadKindTry = 3,
         -- Names of the enemies that come out of gifts, from fan guides (Dec 2026): Boxed Snowman, Present Goon, Runaway Elf.
         -- Present Thief: seen on the user's screenshot at the North Pole (Lv. 1790)
         EnemyTokens = { "boxed snowman", "present goon", "runaway elf", "present thief", "krampus", "elf", "christmas", "festive" },
@@ -824,6 +850,16 @@ State.tpRespawnWait = Config.TpReset.RespawnWait
 State.seaStart = false -- 9.2i Sea > Start (one tap)
 
 -- [defaults: hitting and farm]
+-- 9.2i multi-hit: every enemy in range goes into each hit call (Farm > Multi-hit), at most hitMaxMobs enemies and
+-- hitPairs {model, part} pairs per call (defaults: Config.HitKey.StormMaxMobs / StormPairsPerCall)
+State.hitAll = true
+State.hitMaxMobs = Config.HitKey.StormMaxMobs
+State.hitPairs = Config.HitKey.StormPairsPerCall
+-- 9.2i best weapon: measured again every bestEvery minutes while "Weapon" is "Best measured"
+State.bestEvery = Config.BestWeapon.RecheckMinutes
+-- 9.2i skills on bosses (max HP >= State.bossMinHP) and crowds (skillCrowd enemies around the target)
+State.farmSkills = false
+State.skillCrowd = Config.FarmSkills.Crowd
 
 -- [defaults: christmas]
 State.learnXmas = false -- Christmas > Learn Christmas calls (needs the namecall hook)
@@ -2166,6 +2202,7 @@ local function toolsOfType(wtype)
 end
 
 local function activeWeaponType()
+    if State.weaponType == "Best measured" then return X.bwType() end -- 9.2i: measured, see X.bw
     if not State.weaponRotate then return State.weaponType end
     local now = os.clock()
     if now - Farm.rotT > State.rotateEvery then
@@ -3942,6 +3979,8 @@ end
 X.aim = { pos = nil, untilT = 0, n = 0 }
 function X.aimArgs(self, args)
     if typeof(self) ~= "Instance" or self.ClassName ~= "RemoteEvent" then return false end
+    -- 9.2i: a fruit's click remote carries a direction (X.clickAttack sends one), not a position: left alone
+    if self.Name == Config.HitKey.ClickRemote then return false end
     local tool, char = self.Parent, LocalPlayer.Character
     if not ((tool and char and tool.ClassName == "Tool" and tool.Parent == char) or self.Name == "RemoteEvent") then return false end
     local pos, i = X.aim.pos, (args[1] == "TAP") and 2 or 1
@@ -5419,6 +5458,141 @@ function X.refreshSkillLoop()
     end
 end
 
+-- ----------------------------------------------------------------------------
+-- 9.2i Skills on bosses and crowds (Farm > Weapons and skills). While a farm (or a gift or chimney fight) hits a target
+-- whose max HP is at least State.bossMinHP (Bosses tab), or State.skillCrowd enemies stand within
+-- Config.FarmSkills.GroupRadius of it, the held weapon's keys of Config.FarmSkills.Keys are pressed through
+-- VirtualInputManager as they come off cooldown. Aimed like the sea skills: a hook rewrites the skill call's position
+-- (X.aim / X.aimArgs); without a hook the camera and the cursor turn to the target (X.seaPoint).
+-- Never while a Christmas priority job (X.xmasPriority) or the sea code holds the wheel, or while you type.
+-- ----------------------------------------------------------------------------
+X.fsk = { busy = false, presses = 0, last = "not used", why = "off", used = {}, guiCold = {}, maxes = {} }
+function X.toolType(tool)
+    if not tool then return nil end
+    for wt, tip in pairs(TipOf) do if tool.ToolTip == tip then return wt end end
+    return nil
+end
+-- the skill bar entry of a key (Config.FarmSkills.Gui, unverified), nil when it is not there
+function X.skillGui(tool, key)
+    local node = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    for _, name in ipairs(Config.FarmSkills.Gui) do node = node and node:FindFirstChild(name) end
+    node = node and node:FindFirstChild(tool.Name)
+    local k = node and node:FindFirstChild(key)
+    return (k and k:IsA("GuiObject")) and k or nil, node ~= nil
+end
+-- "ready" / "cooling" / "missing" (the skill bar has this tool but not this key)
+function X.skillState(tool, key, now)
+    local K, cfg = X.fsk, Config.FarmSkills
+    local id = tool.Name .. "/" .. key
+    local last = K.used[id]
+    local g, barHasTool = X.skillGui(tool, key)
+    if barHasTool and not g then return "missing" end
+    local cd = g and g:FindFirstChild(cfg.CooldownFrame)
+    if cd and cd:IsA("GuiObject") and not K.guiCold[id] then
+        local sz = cd.Size
+        local cooling = cd.Visible and (sz.X.Scale > 0.001 or sz.X.Offset > 0.5)
+        -- a bar that says "cooling" a minute after the press is not read right: own timing for this key from now on
+        if cooling and last and now - last > 60 then
+            K.guiCold[id] = true
+            Log.add("warn", "skills: the skill bar of " .. id .. " still reads cooling 60 s after the press; using " .. cfg.Cooldown .. " s timing")
+        elseif cooling then
+            return "cooling"
+        else
+            return (not last or now - last >= 1) and "ready" or "cooling"
+        end
+    end
+    return (not last or now - last >= cfg.Cooldown) and "ready" or "cooling"
+end
+-- nil when skills may go now, else why not (shown in the label)
+function X.fskWhy()
+    local cfg = Config.FarmSkills
+    if not State.farmSkills then return "off" end
+    if not X.vim then return "no VirtualInputManager in this executor" end
+    local P = X.xmasPriority
+    if P and P.owner then return "Christmas: " .. tostring(P.owner) .. " holds the wheel" end
+    -- the sea code steers only while no farm runs (seaTick gives way to a farm)
+    if X.seaSk.busy or ((State.seaAuto or State.seaBeast) and Sea.target and Sea.target.Parent and not farmActive()) then return "the sea code holds the wheel" end
+    if not (farmActive() or X.focus) then return "no farm running" end
+    local okF, box = pcall(function() return UserInputService:GetFocusedTextBox() end)
+    if okF and box then return "you are typing" end
+    local t = (X.focus and enemyOk(X.focus) and X.focus) or (Farm.target and enemyOk(Farm.target) and Farm.target) or nil
+    local hrp = getHRP()
+    if not (t and hrp) then return "no target" end
+    local root = t.HumanoidRootPart
+    if (root.Position - hrp.Position).Magnitude > cfg.Range then return "target farther than " .. cfg.Range .. " studs" end
+    local hum = t:FindFirstChildOfClass("Humanoid")
+    -- a boss: max HP at least Bosses > Boss minimum max HP and 3x the usual target's (the median of the last 9 targets),
+    -- so a server where every mob has that much HP does not count each one; "farm strongest enemy" targets count always
+    local K = X.fsk
+    if hum and K.lastT ~= t then
+        K.lastT = t
+        table.insert(K.maxes, hum.MaxHealth)
+        if #K.maxes > 9 then table.remove(K.maxes, 1) end
+    end
+    local sorted = table.clone(K.maxes)
+    table.sort(sorted)
+    local usual = #sorted >= 3 and sorted[math.ceil(#sorted / 2)] or 0
+    if hum and hum.MaxHealth >= State.bossMinHP and (State.farmBoss or hum.MaxHealth >= usual * 3) then return nil, t, "boss" end
+    local n = 0
+    local enemies = Res.Enemies()
+    local function near(m) if enemyOk(m) and (m.HumanoidRootPart.Position - root.Position).Magnitude <= cfg.GroupRadius then n = n + 1 end end
+    for _, m in ipairs(enemies and enemies:GetChildren() or {}) do near(m) end
+    for m in pairs(X.spawned) do if m.Parent ~= enemies then near(m) end end
+    if n >= State.skillCrowd then return nil, t, n .. " grouped" end
+    return string.format("weak single target (%d grouped, max HP under %d)", n, State.bossMinHP)
+end
+function X.fskTick()
+    local K = X.fsk
+    if K.busy then return end
+    local why, target, kind = X.fskWhy()
+    K.why = why or ("on " .. tostring(kind))
+    if why then return end
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    local keys = Config.FarmSkills.Keys[X.toolType(tool) or ""]
+    if not (tool and keys) then K.why = "hold a weapon with skills" return end
+    local now, ready = os.clock(), {}
+    for _, k in ipairs(keys) do if X.skillKeys[k] and X.skillState(tool, k, now) == "ready" then ready[#ready + 1] = k end end
+    if #ready == 0 then K.why = "skills cooling down" return end
+    if Cap.hook then installRemoteHook() end
+    local way = X.seaAimWay()
+    -- as the sea skills: a hook that saw no skill call with a position after 6 presses gets the cursor's help
+    if K.hookBase == nil then K.hookBase, K.hookN = K.presses, X.aim.n end
+    local blind = way == "hook" and K.presses - K.hookBase >= 6 and X.aim.n == K.hookN
+    local cursor = (way ~= "hook" and way ~= "metatable hook") or blind
+    local turn = way ~= "hook" or blind
+    K.busy, K.way = true, way .. (blind and " + cursor" or "")
+    task.spawn(function()
+        local ok, err = pcall(function()
+            for _, k in ipairs(ready) do
+                local why2, t2 = X.fskWhy()
+                local held = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+                if why2 or held ~= tool or t2 ~= target then return end
+                local pos = target.HumanoidRootPart.Position
+                X.aim.pos, X.aim.untilT = pos, os.clock() + 1.5
+                if turn then X.seaPoint(pos, cursor) end
+                X.vim:SendKeyEvent(true, X.skillKeys[k], false, game)
+                task.wait(Config.FarmSkills.KeyHold)
+                X.vim:SendKeyEvent(false, X.skillKeys[k], false, game)
+                K.used[tool.Name .. "/" .. k] = os.clock()
+                K.presses = K.presses + 1
+                K.last = string.format("%s %s on %s (%s)", tool.Name, k, X.baseName(target.Name), kind)
+                task.wait(Config.FarmSkills.Gap)
+            end
+        end)
+        if turn then X.seaAimRestore() end
+        K.busy = false
+        if not ok then
+            K.last = "error: " .. tostring(err)
+            Log.add("err", "farm skills: " .. tostring(err))
+        end
+    end)
+end
+function X.fskStatus()
+    local K = X.fsk
+    return string.format("Skills: %s | %d presses, last %s | aim %s", K.why, K.presses, K.last, tostring(K.way or X.seaAimPreview()))
+end
+
 -- Player quality of life
 X.orig = { gravity = Workspace.Gravity, zoom = LocalPlayer.CameraMaxZoomDistance }
 function X.applyGravity() Workspace.Gravity = State.gravityOn and State.gravityValue or X.orig.gravity end
@@ -6676,7 +6850,8 @@ end
 -- ============================================================================
 X.fast = { hit = nil, pre = nil, recentPre = nil, ctrl = nil, ctrlT = 0, lastReal = 0, last = 0, method = "none",
     stand = 1, speed = 5, phase = "find", plan = {}, round = {}, best = nil, goodT = 0, trialT = 0, trialTime = 0, trialDmg = 0, stepT = 0, idle = 0,
-    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hits = 0 }
+    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hits = 0,
+    hurtBy = setmetatable({}, { __mode = "k" }), nHit = 0, sendT = -1e9 }
 -- where to stand: height above the mob (never more than your own setting), and how far extra targets may be
 X.stands = {
     { reach = 60 },
@@ -6705,6 +6880,7 @@ function X.hitSpeedHelp(v)
 end
 X.startSpeed = 5
 X.spawned = setmetatable({}, { __mode = "k" }) -- enemies that came out of gifts and chimneys
+X.named = setmetatable({}, { __mode = "k" }) -- 9.2i: hit calls that named each enemy (why an enemy took no damage)
 -- how far above the mob stand i is (without dodging)
 function X.standDist(i)
     local c = X.stands[i] or X.stands[1]
@@ -6900,8 +7076,20 @@ function X.hitList(target, reach, max)
         if m ~= target and enemyOk(m) and hrp and (m.HumanoidRootPart.Position - hrp.Position).Magnitude <= reach then add(m) end
     end
     local mobs = #out
-    for _, t in ipairs(extra) do out[#out + 1] = t end
+    -- 9.2i: extra body parts only while the call stays under Farm > Multi-hit "Body parts per hit call"; every mob keeps its first
+    local budget = math.max(State.hitPairs or math.huge, mobs)
+    for _, t in ipairs(extra) do
+        if #out >= budget then break end
+        out[#out + 1] = t
+    end
     return out, mobs
+end
+-- 9.2i: how many enemies one fast-attack call may name. "Hit every enemy in range" (default on) = Most enemies per hit,
+-- never fewer than the old Multi-target hits setting; off = Multi-target hits alone, as before 9.2i.
+function X.hitCap()
+    local old = math.max(1, State.fastMulti)
+    if State.hitAll then return math.max(old, math.floor(State.hitMaxMobs or old)) end
+    return old
 end
 function X.replayFire(list)
     local f = X.fast
@@ -7497,6 +7685,7 @@ function X.watchDamage(now)
         else
             if hum.Health < hp then
                 lost = lost + hp - math.max(hum.Health, 0)
+                f.hurtBy[m] = now
                 local root = m:FindFirstChild("HumanoidRootPart")
                 if hrp and root then
                     local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
@@ -7517,7 +7706,179 @@ function X.watchDamage(now)
         f.hits = f.hits + 1
         f.hurtT = now
     end
+    -- 9.2i: damage per second over all enemies, whichever sender runs (fast attack or the storm; the state line shows it)
+    f.dpsAcc = (f.dpsAcc or 0) + lost
+    if now - (f.dpsT or 0) >= 1 then
+        local span = math.clamp(now - (f.dpsT or (now - 1)), 0.5, 3)
+        f.dps = (f.dps or 0) * 0.5 + f.dpsAcc / span * 0.5
+        f.dpsAcc, f.dpsT = 0, now
+    end
+    X.bwFeed(now, lost)
     return lost
+end
+-- 9.2i: enemies that lost HP within the last 1.5 s, and the damage per second over all of them
+function X.hitSummary(now)
+    local f, n = X.fast, 0
+    for _, t in pairs(f.hurtBy) do if now - t <= 1.5 then n = n + 1 end end -- weak keys: dead mobs drop out by themselves
+    return n, (now - f.hurtT < 3) and (f.dps or 0) or 0
+end
+-- 9.2i: why an enemy took no damage at all, logged once per kind (folder + name). "Kind": the user's 9.2h log showed
+-- Workspace.ChimneyElves.Elf coming out of a chimney and taking no damage for 10 s. Whether the server counts hits only
+-- on workspace.Enemies, or that Elf is no enemy, cannot be told from here: the line says what the hub saw.
+X.deadKinds = {}
+function X.enemyKind(m)
+    return (m.Parent and m.Parent:GetFullName() or "?") .. "." .. X.baseName(m.Name)
+end
+function X.noDamageWhy(m, calls, secs)
+    local enemies = Res.Enemies()
+    local hum = m:FindFirstChildOfClass("Humanoid")
+    local parts, attrs = 0, {}
+    for _, c in ipairs(m:GetChildren()) do if c:IsA("BasePart") then parts = parts + 1 end end
+    for k, v in pairs(m:GetAttributes()) do if #attrs < 6 then attrs[#attrs + 1] = k .. "=" .. tostring(v) end end
+    local out = string.format("%s: HP %.0f of %.0f, %d body parts, %d hit calls named it in %.0f s, its HP never went down", m:GetFullName(),
+        hum and hum.Health or -1, hum and hum.MaxHealth or -1, parts, calls, secs)
+    if m:FindFirstChildOfClass("ForceField") then out = out .. "; it has a ForceField (no damage while it lasts)" end
+    if calls == 0 then
+        out = out .. "; no hit call named it: out of the hit range, or no way of hitting was running"
+    elseif not (enemies and m:IsDescendantOf(enemies)) then
+        out = out .. "; it is not in workspace.Enemies, so the server most likely counts hits only on workspace.Enemies, or it is no enemy at all (cannot be checked from the client)"
+    else
+        out = out .. "; it is in workspace.Enemies, the server ignored these hits"
+    end
+    if #attrs > 0 then out = out .. "; attributes " .. table.concat(attrs, ", ") end
+    return out
+end
+function X.noDamageKind(m, kind, calls, secs)
+    local first = not X.deadKinds[kind]
+    X.deadKinds[kind] = true
+    if first then
+        Log.add("christmas", "no damage: " .. X.noDamageWhy(m, calls, secs) .. string.format(". More of these get %d s from now on.", Config.ChristmasEvent.DeadKindTry))
+    end
+end
+-- ----------------------------------------------------------------------------
+-- 9.2i "Best measured" weapon (Farm > Weapon). While a farm hits, each owned type of Config.BestWeapon.Types is held in
+-- turn; its damage per second per enemy is read from HP drops (X.watchDamage feeds X.bwFeed). The best one is farmed
+-- with and measured again every State.bestEvery minutes. A test only runs while hit calls go out and fast attack is
+-- not testing its own ways; the storm keeps its calls per frame meanwhile.
+-- ----------------------------------------------------------------------------
+X.bw = { phase = "idle", cur = nil, list = {}, idx = 0, t = 0, dmg = 0, switchT = 0, startT = 0, nextT = 0, lastT = 0, rates = {}, res = {}, rounds = 0, restarts = 0 }
+X.weaponChoices = { "Melee", "Sword", "Devil Fruit", "Gun", "Best measured" }
+function X.bwOwned()
+    local out = {}
+    for _, wt in ipairs(Config.BestWeapon.Types) do
+        local tool = toolsOfType(wt)[1]
+        if tool and X.stormWeaponOk(tool) then out[#out + 1] = wt end
+    end
+    return out
+end
+-- the type to hold now; activeWeaponType asks this while "Weapon" is "Best measured"
+function X.bwType()
+    local B, now = X.bw, os.clock()
+    local storming = State.storm and X.storm.conn
+    local due = B.phase == "idle" and now >= B.nextT and (farmActive() or X.focus) and (X.fast.phase == "use" or storming)
+    B.dueT = due and (B.dueT or now) or nil
+    -- fast attack has climbed to the speed you picked (or its cap): tests pause the climb (X.bwFeed)
+    local forced = not storming and X.forcedSpeed()
+    local top = not forced or forced <= X.startSpeed or X.fast.speed >= forced
+    -- and the pace held for 3 s; or the round has waited 60 s for both (a pace that never settles must not stop it)
+    if due and ((top and B.paceT and now - B.paceT >= 3) or now - B.dueT > 60) then
+        B.dueT = nil
+        local list = X.bwOwned()
+        if #list <= 1 then
+            B.cur, B.nextT = list[1] or B.cur, now + 60 -- nothing to compare: look again in a minute
+        else
+            B.phase, B.list, B.idx, B.res = "measure", list, 0, {}
+            X.storm.winMobs = -1 -- the storm's own measuring starts afresh
+            Log.add("info", "best weapon: measuring " .. table.concat(list, ", ") .. string.format(" (%d s each)", Config.BestWeapon.TrialSeconds))
+            X.bwNext(now)
+        end
+    end
+    if B.phase == "measure" and B.list[B.idx] then return B.list[B.idx] end
+    if B.cur and toolsOfType(B.cur)[1] then return B.cur end
+    return X.bwOwned()[1] or "Melee"
+end
+function X.bwNext(now)
+    local B = X.bw
+    B.idx = B.idx + 1
+    B.t, B.dmg, B.switchT, B.startT, B.restarts = 0, 0, now, now, 0
+    if B.idx > #B.list then X.bwDone(now) end
+end
+function X.bwDone(now)
+    local B = X.bw
+    local best, bestRate, parts = nil, nil, {}
+    for _, wt in ipairs(B.list) do
+        local r = B.res[wt]
+        parts[#parts + 1] = wt .. " " .. (r and string.format("%.0f", r) or "not measured")
+        if r and (not bestRate or r > bestRate) then best, bestRate = wt, r end
+    end
+    B.phase, B.rounds, B.rates = "idle", B.rounds + 1, B.res
+    B.calmUntil = now + 2.5 -- the switch back to the best weapon
+    X.storm.winMobs = -1
+    if best and bestRate > 0 then
+        B.cur = best
+        B.nextT = now + math.max(1, State.bestEvery) * 60
+        Log.add("ok", string.format("best weapon: %s | damage/s per enemy: %s | measured again in %d min", best, table.concat(parts, ", "), math.max(1, State.bestEvery)))
+    else
+        -- nothing did damage: the farm was probably not hitting at all, so no type is judged; again in a minute
+        B.nextT = now + 60
+        Log.add("warn", "best weapon: no type did damage (" .. table.concat(parts, ", ") .. "), keeping " .. tostring(B.cur or "the first owned") .. "; again in 1 min")
+    end
+end
+-- fed by X.watchDamage on every frame a sender runs
+function X.bwFeed(now, lost)
+    local B, f, cfg = X.bw, X.fast, Config.BestWeapon
+    local dt = math.min(now - B.lastT, 0.1)
+    B.lastT = now
+    -- one pace per test (God mode beats, storm calls a frame, fast attack's speed): God mode climbing from 10 to 20
+    -- beats a second during the first test made that weapon look weaker (sim). A change starts the test again.
+    local storming = State.storm and X.storm.conn
+    local pace = storming and (State.hitSpeed == "God mode" and string.format("god %.1f", X.god.rate or 0) or ("storm " .. X.storm.level))
+        or ("fast " .. tostring(f.speed))
+    if pace ~= B.pace then
+        B.pace, B.paceT = pace, now
+        if B.phase == "measure" and B.t > 0 and B.restarts < 3 then B.t, B.dmg, B.restarts = 0, 0, B.restarts + 1 end
+    end
+    -- while weapons are tested and for a moment after the round, fast attack's damage-rate checks wait: a weaker
+    -- weapon under test must not read as "hits at this speed stopped counting" (X.speedRamp would call X.capSpeed and
+    -- slow down for 20 s or more), and no faster speed is probed with it (X.probeFaster). Its no-damage check stays.
+    local calm = now < (B.calmUntil or 0)
+    if B.phase == "measure" or calm then f.fw, f.usedT = nil, now end
+    if calm then f.idle, X.storm.hurtT, X.god.hurtT = 0, now, now end
+    if B.phase ~= "measure" then return end
+    if State.weaponType ~= "Best measured" then B.phase = "idle" return end
+    local wt = B.list[B.idx]
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    local waiting = not (tool and tool.ToolTip == TipOf[wt])
+    if waiting then B.switchT = now end -- not in hand yet: the settle time starts once it is
+    -- a type without damage must not make fast attack, the storm or God mode slow down before it is given up
+    if now - B.switchT < cfg.Settle + cfg.ZeroCut + 0.3 then
+        f.idle, X.storm.hurtT, X.god.hurtT = 0, now, now
+    end
+    if waiting or now - B.switchT < cfg.Settle or now - f.sendT > 0.25 or not (storming or f.phase == "use") then
+        if now - B.startT > cfg.Timeout then X.bwNext(now) end -- could not be measured: skipped
+        return
+    end
+    B.t = B.t + dt
+    B.dmg = B.dmg + lost / math.max(f.nHit or 1, 1)
+    if B.t >= cfg.TrialSeconds or (B.t >= cfg.ZeroCut and B.dmg <= 0) then
+        B.res[wt] = B.dmg / math.max(B.t, 0.1)
+        X.bwNext(now)
+    end
+end
+function X.bwStatus()
+    local B, parts = X.bw, {}
+    for _, wt in ipairs(Config.BestWeapon.Types) do
+        if B.rates[wt] then parts[#parts + 1] = string.format("%s %.0f", wt, B.rates[wt]) end
+    end
+    if State.weaponType ~= "Best measured" then return "Best weapon: off (Weapon is " .. tostring(State.weaponType) .. ")" end
+    return string.format("Best weapon: %s | damage/s per enemy: %s | %s", X.bwText(), #parts > 0 and table.concat(parts, ", ") or "none yet",
+        B.phase == "measure" and "measuring" or string.format("next test in %d s", math.max(0, math.ceil(B.nextT - os.clock()))))
+end
+function X.bwText()
+    local B = X.bw
+    if B.phase == "measure" then return string.format("testing %s (%d/%d)", tostring(B.list[B.idx]), B.idx, #B.list) end
+    return "best " .. tostring(B.cur or "not measured yet")
 end
 -- ----------------------------------------------------------------------------
 -- No hit cooldown: clears what blocks the next hit on this client. Which objects exist is probed, never assumed:
@@ -7580,7 +7941,8 @@ function X.quickSwing()
 end
 function X.sendHit(target, reach)
     local f, now, hrp = X.fast, os.clock(), getHRP()
-    local list, mobs = X.hitList(target, reach, math.max(1, State.fastMulti))
+    local cap = X.hitCap()
+    local list, mobs = X.hitList(target, reach, cap)
     -- the same yardstick for every way: how many enemies are around, not how many this way tried to hit. "Around" is
     -- the reach of this place: standing close, a mob that respawns 40 studs away must not halve the measured damage.
     if not f.aroundT or now - f.aroundT > 0.2 or f.aroundStand ~= f.stand then
@@ -7591,9 +7953,11 @@ function X.sendHit(target, reach)
         end
         f.aroundT, f.aroundStand, f.around = now, f.stand, around
     end
-    f.targets = math.clamp(math.max(f.around or #f.near, mobs), 1, math.max(1, State.fastMulti))
+    f.targets = math.clamp(math.max(f.around or #f.near, mobs), 1, cap)
+    f.nHit, f.sendT = mobs, now
     for i = 1, mobs do
         local m = list[i].model
+        X.named[m] = (X.named[m] or 0) + 1
         local hum = m:FindFirstChildOfClass("Humanoid")
         if hum and f.seenHP[m] == nil then f.seenHP[m] = hum.Health end
         f.sentT[m] = now
@@ -7630,12 +7994,6 @@ function X.attackStep(target)
     local dt = math.min(now - f.stepT, 0.1)
     f.stepT = now
     local lost = X.watchDamage(now)
-    f.dpsAcc = (f.dpsAcc or 0) + lost
-    if now - (f.dpsT or 0) >= 1 then
-        local span = math.clamp(now - (f.dpsT or (now - 1)), 0.5, 3)
-        f.dps = (f.dps or 0) * 0.5 + f.dpsAcc / span * 0.5
-        f.dpsAcc, f.dpsT = 0, now
-    end
     local root = target:FindFirstChild("HumanoidRootPart")
     local dist = root and (root.Position - hrp.Position).Magnitude or math.huge
     if f.method == "none" then
@@ -7938,6 +8296,11 @@ function X.stormLevel(now)
     local cap = math.clamp(math.floor(State.stormCalls), 1, 6)
     if not State.stormAuto then S.level = cap return cap end
     if S.level > cap then S.level = cap end
+    -- 9.2i: while weapons are measured (X.bw) the damage changes with the weapon, not with the calls: the level stays
+    if X.bw.phase == "measure" then
+        S.winDmg, S.winT = 0, 0
+        return S.level
+    end
     if S.winT >= 1 then
         local L, rate = S.level, S.winDmg / S.winT
         S.rates[L] = rate
@@ -7992,8 +8355,10 @@ end
 function X.stormTargets(hrp, range)
     local cfg, f, now, me = Config.HitKey, X.fast, os.clock(), hrp.Position
     local pairsOut, recs, seen, mobs, extra = {}, {}, {}, 0, {}
+    -- 9.2i: Farm > Multi-hit "Most enemies per hit" (default Config.HitKey.StormMaxMobs)
+    local maxMobs = math.max(1, math.floor(State.hitMaxMobs or cfg.StormMaxMobs))
     local function add(m)
-        if seen[m] or mobs >= cfg.StormMaxMobs or not enemyOk(m) then return end
+        if seen[m] or mobs >= maxMobs or not enemyOk(m) then return end
         seen[m] = true
         local root = m.HumanoidRootPart
         if (root.Position - me).Magnitude > range then return end
@@ -8015,12 +8380,16 @@ function X.stormTargets(hrp, range)
         if hum and f.seenHP[m] == nil then f.seenHP[m] = hum.Health end
         f.sentT[m] = now
     end
-    if Farm.target then add(Farm.target) end -- the farm's target first: its head is the one the hit is aimed at
+    -- the target first: its head is the one the hit is aimed at. 9.2i: an enemy you fight outside the farm (gift and
+    -- chimney enemies, X.focus) comes before the farm's target; 9.2h aimed at whatever Enemies mob came first.
+    if X.focus then add(X.focus) end
+    if Farm.target then add(Farm.target) end
     local folder = Res.Enemies()
     for _, m in ipairs(folder and folder:GetChildren() or {}) do add(m) end
     for m in pairs(X.spawned) do add(m) end
-    -- the other parts, one per mob in turn, while the call stays under Config.HitKey.StormPairsPerCall
-    local budget, k, any = cfg.StormPairsPerCall or math.huge, 1, true
+    -- the other parts, one per mob in turn, while the call stays under Farm > Multi-hit "Body parts per hit call"
+    -- (State.hitPairs, default Config.HitKey.StormPairsPerCall)
+    local budget, k, any = State.hitPairs or cfg.StormPairsPerCall or math.huge, 1, true
     while any and #pairsOut < budget do
         any = false
         for _, more in ipairs(extra) do
@@ -8108,6 +8477,8 @@ function X.stormFrame()
     local driven = State.goal ~= nil
     if god and not X.godGate(now, lost, true, not driven or X.fast.stand >= #X.stands) then S.state = "hitting" return end
     local calls = god and 1 or X.stormLevel(now)
+    X.fast.nHit, X.fast.sendT = mobs, now
+    for _, r in ipairs(recs) do X.named[r.model] = (X.named[r.model] or 0) + calls end
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
         local hitId = string.sub(tostring(LocalPlayer.UserId), 2, 4) .. string.sub(tostring(coroutine.running()), 11, 15)
@@ -8116,6 +8487,17 @@ function X.stormFrame()
         S.sent, S.secSent = S.sent + 1, S.secSent + 1
     end
     if State.stormClick and X.clickRemote() then X.clickAttack(recs) end
+    -- 9.2i: the first target took no damage from 2 s of hit calls, from close by (the stand moved in), or nothing
+    -- landed at all where you stand yourself: the game's own swing as well, until it dies or another target comes
+    -- first. For an enemy the server hurts only from the game's own combat (one outside workspace.Enemies, maybe);
+    -- 9.2h never swung with the storm on. A target that takes no damage leaves no hit budget to share.
+    local main = recs[1].model
+    if S.main ~= main then S.main, S.mainT, S.swingFor = main, now, nil end
+    if now - math.max(X.fast.hurtBy[main] or -1e9, S.mainT) > 2 and (X.fast.stand >= 4 or (not driven and now - S.hurtT > 2)) then S.swingFor = main end
+    if S.swingFor == main and now - (S.swingT or 0) > 0.35 then
+        S.swingT, S.swings = now, (S.swings or 0) + 1
+        attackOnce()
+    end
     if State.hitSpeed == "God mode" then
         X.godPart1(char, tool)
         X.godPart3(char, hrp, tool)
@@ -8160,18 +8542,23 @@ function X.godPart1(char, tool)
     if not h or tool.ToolTip == "Gun" then return end
     local others, base = {}, nil
     local me = char:GetPivot().Position
-    local function scan(folder)
-        for _, m in ipairs(folder and folder:GetChildren() or {}) do
-            if #others >= 60 then return end
-            local head = m:FindFirstChild("Head")
-            local hum = m:FindFirstChild("Humanoid")
-            if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
-                others[#others + 1] = { m, head }
-                base = head
-            end
+    local most = math.max(60, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
+    local function one(m)
+        if #others >= most then return end
+        local head = m:FindFirstChild("Head")
+        local hum = m:FindFirstChild("Humanoid")
+        if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
+            others[#others + 1] = { m, head }
+            base = head
         end
     end
-    scan(Res.Enemies())
+    local function scan(folder)
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do one(m) end
+    end
+    local enemies = Res.Enemies()
+    scan(enemies)
+    -- 9.2i: enemies that came out of gifts and chimneys outside workspace.Enemies too (9.2h left them out of parts 1 and 3)
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= enemies then one(m) end end
     if State.godPlayers then scan(Workspace:FindFirstChild("Characters")) end
     if #others == 0 then return end
     local click = tool:FindFirstChild(Config.HitKey.ClickRemote)
@@ -8191,14 +8578,15 @@ function X.godPart3(char, hrp, tool)
     local G = X.god
     local a, h = X.netRemotes()
     if not h then return end
-    local mobs = {}
-    for _, m in ipairs(Res.Enemies() and Res.Enemies():GetChildren() or {}) do
+    local mobs, most = {}, math.max(40, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
+    local function one(m)
+        if #mobs >= most then return end
         local r, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChild("Humanoid")
-        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then
-            mobs[#mobs + 1] = m
-            if #mobs >= 40 then break end
-        end
+        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then mobs[#mobs + 1] = m end
     end
+    local enemies = Res.Enemies()
+    for _, m in ipairs(enemies and enemies:GetChildren() or {}) do one(m) end
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= enemies then one(m) end end
     if #mobs == 0 then return end
     if os.clock() - G.cuT > 10 then
         G.cuT, G.cu = os.clock(), nil
@@ -8250,8 +8638,8 @@ end
 function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
-    return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, (X.standoff()), S.mobs, S.parts, State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+    return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit (hurt now: %d) | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
+        S.state, (X.standoff()), S.mobs, S.parts, (X.hitSummary(os.clock())), State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
         .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",
@@ -8327,6 +8715,10 @@ X.selfTest["hitting"] = function(report, opts)
         or "hookmetamethod: no (copied hit and remote logger are off; hit storm, God mode, net and keyed hits do not need it)")
     report("info", string.format("storm range %d studs, hit speed %s, storm %s, fast attack %s", State.stormRange, tostring(State.hitSpeed),
         State.storm and "on" or "off", State.fastAttack and "on" or "off"))
+    -- 9.2i
+    report("info", string.format("multi-hit: every enemy in range %s, up to %d enemies and %d body parts per call (hit range %d studs) | weapon %s | %s",
+        State.hitAll and "on" or "off", X.hitCap(), State.hitPairs, State.fastHitbox, tostring(State.weaponType),
+        State.weaponType == "Best measured" and X.bwStatus() or "skills on bosses and crowds " .. (State.farmSkills and "on" or "off")))
     if not opts.live then
         report("info", "live hit test skipped: it needs permission to send hit calls")
         return
@@ -12713,7 +13105,12 @@ end)()
 local farmTab = win.Tab("Farm")
 farmTab.Section("Target")
 farmTab.Dropdown("Mob", listEnemyNames(), nil, function(v) State.mob = v end, listEnemyNames)
-farmTab.Dropdown("Weapon", WeaponTypes, State.weaponType, function(v) State.weaponType = v end)
+farmTab.Dropdown("Weapon", X.weaponChoices, State.weaponType, function(v)
+    State.weaponType = v
+    if v == "Best measured" then X.bw.nextT = 0 end -- 9.2i: measure at the next fight
+end)
+farmTab.Slider("Best weapon: measure again every", 1, 60, State.bestEvery, function(v) State.bestEvery = v end, 1, " min")
+UI.bwLbl = farmTab.Label("Best weapon: pick \"Best measured\" under Weapon")
 -- how fast hits are sent. Auto measures and keeps the fastest speed the server still counts; the others are a ceiling the
 -- hub climbs to step by step (X.speedRamp).
 farmTab.Dropdown("Hit speed", X.hitSpeedNames, State.hitSpeed, function(v)
@@ -12828,6 +13225,19 @@ farmTab.Toggle("Bring every kind of mob", false, function(v) State.bringAll = v 
     end
     farmTab.Slider("Skill cycle interval", 0.5, 10, State.skillEvery, function(v) State.skillEvery = v end, 0.1, " s")
     farmTab.Slider("Key hold time", 0.05, 1, State.skillHold, function(v) State.skillHold = v end, 0.05, " s")
+    -- 9.2i (X.fsk): skills only where they pay off, as they come off cooldown, aimed at the target
+    farmTab.Toggle("Skills on bosses and crowds", State.farmSkills, function(v)
+        State.farmSkills = v
+        if v then
+            if not X.vim then notify("Skills", "VirtualInputManager is not available in this executor: no skills.", "err") end
+            startLoop("farmSkills", 0.1, X.fskTick)
+        else
+            stopLoop("farmSkills")
+            X.fsk.why = "off"
+        end
+    end, "While a farm hits a boss (max HP at least Bosses > Boss minimum max HP) or a group, the held weapon's skill keys go off when ready, aimed at the target. Never during Christmas priority jobs or sea fights")
+    farmTab.Slider("Skills: group of at least", 2, 15, State.skillCrowd, function(v) State.skillCrowd = v end, 1, " mobs")
+    UI.fskLbl = farmTab.Label("Skills: off")
     farmTab.Section("Kill aura")
     farmTab.Toggle("Kill aura", false, function(v)
         State.aura = v
@@ -12868,6 +13278,12 @@ farmTab.Toggle("Bring every kind of mob", false, function(v) State.bringAll = v 
     X.loadWay()
     farmTab.Slider("Hit range", 20, 120, State.fastHitbox, function(v) State.fastHitbox = v end, 5, " st")
     farmTab.Slider("Multi-target hits", 1, 20, State.fastMulti, function(v) State.fastMulti = v end, 1, " mobs")
+    -- 9.2i: the range is "Hit range" above (fast attack) and "Storm range" below (hit storm)
+    farmTab.Section("Multi-hit")
+    farmTab.Toggle("Hit every enemy in range", State.hitAll, function(v) State.hitAll = v end,
+        "Each hit call names every live enemy within Hit range (fast attack) or Storm range (hit storm), up to the number below. Off: fast attack uses Multi-target hits")
+    farmTab.Slider("Most enemies per hit", 1, 60, State.hitMaxMobs, function(v) State.hitMaxMobs = v end, 1, " mobs")
+    farmTab.Slider("Body parts per hit call", 10, 240, State.hitPairs, function(v) State.hitPairs = v end, 10, " parts")
     farmTab.Section("Hit storm")
     farmTab.Toggle("Hit storm", State.storm == true, function(v) X.setStorm(v) end, "Every frame: one hit on every body part of every mob in range (vihieufarm style, no measuring)")
     farmTab.Slider("Storm calls per frame", 1, 6, State.stormCalls, function(v) State.stormCalls = v end, 1, "x")
@@ -13083,10 +13499,11 @@ end)()
     end)
 
     farmTab.Button("Equip selected weapon type", function()
-        local available = toolsOfType(State.weaponType)
+        local wtype = State.weaponType == "Best measured" and X.bwType() or State.weaponType
+        local available = toolsOfType(wtype)
         local hum = getHum()
         if not (hum and available[1]) then
-            notify("Farm", "No " .. tostring(State.weaponType) .. " tool is available.", "err")
+            notify("Farm", "No " .. tostring(wtype) .. " tool is available.", "err")
             return
         end
         local ok = pcall(function() hum:EquipTool(available[1]) end)
@@ -16203,6 +16620,9 @@ local christmasTab = win.Tab("Christmas")
             presentState.serial = (presentState.serial or 0) + 1
             local hp, hurtT, t0 = hum.Health, os.clock(), os.clock()
             local stopped = false
+            -- 9.2i: a kind (folder + name) that already took no damage at all gets a short try (X.noDamageKind)
+            local hp0, named0, kind = hum.Health, X.named[m] or 0, X.enemyKind(m)
+            local limit = X.deadKinds[kind] and Config.ChristmasEvent.DeadKindTry or 10
             X.focus = m
             setGoal("event" .. presentState.serial, function()
                 return enemyOk(m) and hoverCF(m.HumanoidRootPart) or nil
@@ -16218,9 +16638,12 @@ local christmasTab = win.Tab("Christmas")
                 if hum.Health < hp then hp, hurtT = hum.Health, os.clock() end
                 -- flying there or saving your life does not count as "cannot be hurt"
                 if X.guard.flee or not me or (me.Position - m.HumanoidRootPart.Position).Magnitude > 60 then hurtT = os.clock() end
-                if os.clock() - hurtT > 10 or os.clock() - t0 > 120 then
+                if os.clock() - hurtT > limit or os.clock() - t0 > 120 then
                     noDamage[m] = os.clock() + 60
-                    Log.add("christmas", "left " .. m.Name .. " alone: " .. (os.clock() - t0 > 120 and "2 minutes were not enough" or "no damage for 10 s"))
+                    local long = os.clock() - t0 > 120
+                    Log.add("christmas", "left " .. m.Name .. " alone: " .. (long and "2 minutes were not enough" or string.format("no damage for %d s", limit)))
+                    -- 9.2i: why, as far as the hub can see it (user's log, 9.2h: Workspace.ChimneyElves.Elf took no damage)
+                    if not long and hum.Health >= hp0 then X.noDamageKind(m, kind, (X.named[m] or 0) - named0, os.clock() - t0) end
                     break
                 end
                 task.wait()
@@ -18153,8 +18576,11 @@ end)()
         local d = root and (root.Position - hrp.Position).Magnitude or 0
         local way = WAY[f.method] or tostring(f.method)
         if f.phase == "find" then way = way .. " (testing)" elseif f.phase == "tune" then way = way .. " (tuning)" end
-        local dps = now - f.hurtT < 3 and (f.dps or 0) or 0
-        local out = string.format("%s | %s | %.0f studs | %.0f dmg/s", X.baseName(t.Name), way, d, dps)
+        -- 9.2i: the storm sends the hits while it is on (fast attack waits), and the damage counts every enemy hurt
+        if State.storm and X.storm.conn then way = State.hitSpeed == "God mode" and "God mode" or "hit storm" end
+        if State.weaponType == "Best measured" then way = way .. ", " .. X.bwText() end
+        local n, dps = X.hitSummary(now)
+        local out = string.format("%s | %s | %.0f studs | hitting %d %s, %.0f damage/s", X.baseName(t.Name), way, d, n, n == 1 and "enemy" or "enemies", dps)
         local why
         if g.flee then why = "low HP: healing high up"
         elseif g.dodge then why = "losing HP: hitting from higher up"
@@ -19711,6 +20137,8 @@ function X.uiTick()
     -- [labels: sea]
 
     -- [labels: hitting and farm]
+    if X.seen(UI.fskLbl) then UI.fskLbl.Set(X.fskStatus()) end
+    if X.seen(UI.bwLbl) then UI.bwLbl.Set(X.bwStatus()) end
 
     -- [labels: christmas]
     if X.seen(UI.xmasPrioLbl) and X.xmasPriority then UI.xmasPrioLbl.Set(X.xmasPriority.text()) end
