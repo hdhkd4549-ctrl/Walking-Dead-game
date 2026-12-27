@@ -17513,7 +17513,7 @@ farmTab.Toggle("Bring every kind of mob", State.bringAll, function(v) State.brin
     farmTab.Toggle("Storm: weapon click remote", true, function(v) State.stormClick = v end, "Fruits with LeftClickRemote also fire it at each mob")
     UI.stormLbl = farmTab.Label("Hit storm: off")
     farmTab.Section("Freeze mobs")
-    farmTab.Toggle("Freeze mobs", false, function(v) X.setFreezeMobs(v) end, "Mobs you simulate stand still where they are (or where Bring mobs put them)")
+    farmTab.Toggle("Freeze mobs", false, function(v) X.setFreezeMobs(v) end, "Mobs you simulate stand still where they are (or where Bring mobs put them). While a farm runs, the ones that were not brought may walk to you")
     farmTab.Slider("Freeze radius", 30, 400, State.freezeRadius, function(v) State.freezeRadius = v end, 10, " st")
     UI.freezeLbl = farmTab.Label("Freeze mobs: off")
     UI.fastLbl = farmTab.Label("Fast attack: idle")
