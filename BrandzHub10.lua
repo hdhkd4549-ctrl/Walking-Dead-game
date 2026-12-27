@@ -10287,7 +10287,7 @@ end
 -- frame after every 20 s of good hits (2 to 23 s lost each time) and forgot which pace had been too fast. Now:
 --   * it starts with the pace and the stand known to count: fast attack's (this session's or the saved one), else the
 --     storm's own from last time, else 8 a second from your Height; with one call a frame only where that was seen to count;
---   * nothing lands from there: closer, down to 8 studs over the target (1.2 s each), then half the pace, then closer again;
+--   * nothing lands from there: closer, down to 8 studs over the target (0.8 s each), then half the pace, then closer again;
 --   * faster only as a measured try of about a second: 3 times the pace, or 1.25 times once that failed. Kept when the
 --     damage per enemy rises by 60 % of the extra calls, else back at once, and the next try waits twice as long (30 s up
 --     to 16 min);
@@ -10346,9 +10346,9 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
         if now - T.t > lag then T.secs, T.dmg = T.secs + dt, T.dmg + per end
         local got = T.secs >= T.need and T.dmg / T.secs or nil
         if now - math.max(P.hurtT, T.t) > lag + 0.4 or (got and got < T.ref * (1 + (T.step - 1) * 0.6)) then
-            -- 3 times was too much: 1.25 times is tried in 10 s; that too much as well: twice the wait each time
+            -- 3 times was too much: 1.25 times is tried after 30 s; that too much as well: twice the wait each time
             S.tryGap = T.step > 1.5 and (S.tryGap or 30) or math.min((S.tryGap or 30) * 2, 960)
-            S.tryStep, S.tryAt = 1.25, now + (T.step > 1.5 and 10 or S.tryGap)
+            S.tryStep, S.tryAt = 1.25, now + S.tryGap
             P.rate, P.try, P.changeT, P.cutT, P.refT, P.refD = T.from, nil, now, now, 0, 0
             P.hurtT = now + 0.6 + lag -- the server may ignore hits for a moment after too many: not this pace's fault
         elseif got then
@@ -10436,7 +10436,9 @@ function X.stormStand(now, dt, lost, landedHere)
     elseif P and lost <= 0 and ((landedHere and now - P.changeT < 3) or (not landedHere and not P.halved and f.stand >= 3 and f.stand < #X.stands)) then
         return -- 9.2n: from here the pace is halved first (X.stormPace)
     end
-    if still > (S.standFor > 10 and 5 or landedHere and 2 or 1.2) and moved > 1.2 and f.stand < #X.stands then
+    -- 9.2n: nothing at all has landed from here: 0.6 s and the way of a hit are enough to see that (0.8 s, it was 1.2)
+    local first = X.hitLag(now) + 0.6
+    if still > (S.standFor > 10 and 5 or landedHere and 2 or first) and moved > (landedHere and 1.2 or first) and f.stand < #X.stands then
         if S.standFor > 10 then S.upGap, S.upAt = 60, now + 10 end -- it was a good place: back there soon
         f.stand, S.standT, S.hurtT = f.stand + 1, now, now
         Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff())))
