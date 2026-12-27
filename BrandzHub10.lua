@@ -8484,7 +8484,9 @@ function X.standoff()
     local height = math.min(State.height, c.stand or State.height)
     -- 9.2l: never above the distance the server was shown to ignore (X.mh)
     local cap = X.mh and X.mh.cut and math.max(X.mh.cut - 3, 4) or math.huge
-    if c.stand then return math.min(height, cap), c.side end
+    -- 9.2n: a stand nearer than that distance stays as it is: 7 studs instead of 8 landed no more hits and put you into the
+    -- enemies' reach (sim)
+    if c.stand then return (cap < math.huge and c.stand < X.mh.cut) and height or math.min(height, cap), c.side end
     -- highest stand: still in hit range, so losing HP only means going up a little and hitting on
     return math.min(height + X.guard.lift + (X.guard.dodge and 10 or 0), math.max(height, 45), cap), false
 end
@@ -10331,7 +10333,7 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
     end
     if now - P.seenT > 0.5 then
         P.hurtT = math.max(P.hurtT, now) -- targets just came: give the hits time to land
-        if P.try then P.try.t, P.try.secs, P.try.dmg = now, 0, 0 end
+        if P.try then P.try.t = now end -- what was measured on the group before still counts
     end
     P.seenT = now
     local T, per = P.try, lost / math.max(S.mobs, 1)
