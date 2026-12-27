@@ -7294,7 +7294,7 @@ end
 -- with and measured again every State.bestEvery minutes. A test only runs while hit calls go out and fast attack is
 -- not testing its own ways; the storm keeps its calls per frame meanwhile.
 -- ----------------------------------------------------------------------------
-X.bw = { phase = "idle", cur = nil, list = {}, idx = 0, t = 0, dmg = 0, switchT = 0, startT = 0, nextT = 0, lastT = 0, rates = {}, res = {}, rounds = 0 }
+X.bw = { phase = "idle", cur = nil, list = {}, idx = 0, t = 0, dmg = 0, switchT = 0, startT = 0, nextT = 0, lastT = 0, rates = {}, res = {}, rounds = 0, restarts = 0 }
 X.weaponChoices = { "Melee", "Sword", "Devil Fruit", "Gun", "Best measured" }
 function X.bwOwned()
     local out = {}
@@ -7307,7 +7307,8 @@ end
 -- the type to hold now; activeWeaponType asks this while "Weapon" is "Best measured"
 function X.bwType()
     local B, now = X.bw, os.clock()
-    if B.phase == "idle" and now >= B.nextT and (farmActive() or X.focus) and (X.fast.phase == "use" or (State.storm and X.storm.conn)) then
+    if B.phase == "idle" and now >= B.nextT and (farmActive() or X.focus) and (X.fast.phase == "use" or (State.storm and X.storm.conn))
+        and B.paceT and now - B.paceT >= 3 then
         local list = X.bwOwned()
         if #list <= 1 then
             B.cur, B.nextT = list[1] or B.cur, now + 60 -- nothing to compare: look again in a minute
@@ -7325,7 +7326,7 @@ end
 function X.bwNext(now)
     local B = X.bw
     B.idx = B.idx + 1
-    B.t, B.dmg, B.switchT, B.startT = 0, 0, now, now
+    B.t, B.dmg, B.switchT, B.startT, B.restarts = 0, 0, now, now, 0
     if B.idx > #B.list then X.bwDone(now) end
 end
 function X.bwDone(now)
@@ -7353,6 +7354,15 @@ function X.bwFeed(now, lost)
     local B, f, cfg = X.bw, X.fast, Config.BestWeapon
     local dt = math.min(now - B.lastT, 0.1)
     B.lastT = now
+    -- one pace per test (God mode beats, storm calls a frame, fast attack's speed): God mode climbing from 10 to 20
+    -- beats a second during the first test made that weapon look weaker (sim). A change starts the test again.
+    local storming = State.storm and X.storm.conn
+    local pace = storming and (State.hitSpeed == "God mode" and string.format("god %.1f", X.god.rate or 0) or ("storm " .. X.storm.level))
+        or ("fast " .. tostring(f.speed))
+    if pace ~= B.pace then
+        B.pace, B.paceT = pace, now
+        if B.phase == "measure" and B.t > 0 and B.restarts < 3 then B.t, B.dmg, B.restarts = 0, 0, B.restarts + 1 end
+    end
     if B.phase ~= "measure" then return end
     if State.weaponType ~= "Best measured" then B.phase = "idle" return end
     local wt = B.list[B.idx]
@@ -7364,7 +7374,6 @@ function X.bwFeed(now, lost)
     if now - B.switchT < cfg.Settle + cfg.ZeroCut + 0.3 then
         f.idle, X.storm.hurtT, X.god.hurtT = 0, now, now
     end
-    local storming = State.storm and X.storm.conn
     if waiting or now - B.switchT < cfg.Settle or now - f.sendT > 0.25 or not (storming or f.phase == "use") then
         if now - B.startT > cfg.Timeout then X.bwNext(now) end -- could not be measured: skipped
         return
@@ -7997,13 +8006,13 @@ function X.stormFrame()
         S.sent, S.secSent = S.sent + 1, S.secSent + 1
     end
     if State.stormClick and X.clickRemote() then X.clickAttack(recs) end
-    -- 9.2i: the first target took no damage from 2 s of hit calls, from close by (the stand moved in) or where you
-    -- stand yourself: the game's own swing as well, until it dies or another target comes first. For an enemy the
-    -- server hurts only from the game's own combat (one outside workspace.Enemies, maybe); 9.2h never swung with the
-    -- storm on. A target that takes no damage leaves no hit budget to share.
+    -- 9.2i: the first target took no damage from 2 s of hit calls, from close by (the stand moved in), or nothing
+    -- landed at all where you stand yourself: the game's own swing as well, until it dies or another target comes
+    -- first. For an enemy the server hurts only from the game's own combat (one outside workspace.Enemies, maybe);
+    -- 9.2h never swung with the storm on. A target that takes no damage leaves no hit budget to share.
     local main = recs[1].model
     if S.main ~= main then S.main, S.mainT, S.swingFor = main, now, nil end
-    if now - math.max(X.fast.hurtBy[main] or -1e9, S.mainT) > 2 and (X.fast.stand >= 4 or not driven) then S.swingFor = main end
+    if now - math.max(X.fast.hurtBy[main] or -1e9, S.mainT) > 2 and (X.fast.stand >= 4 or (not driven and now - S.hurtT > 2)) then S.swingFor = main end
     if S.swingFor == main and now - (S.swingT or 0) > 0.35 then
         S.swingT, S.swings = now, (S.swings or 0) + 1
         attackOnce()
