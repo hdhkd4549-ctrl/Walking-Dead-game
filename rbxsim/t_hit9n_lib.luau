@@ -46,7 +46,7 @@ function B.fresh(H, saved)
     local K = X.pk
     if K then
         K.homes, K.t, K.fetch, K.carry, K.nextT, K.n, K.got, K.okT, K.noFor, K.miss, K.off = {}, -1e9, nil, nil, 0, 0, 0, 0, 0, 0, 30
-        K.bad, K.badN, K.ok, K.badT, K.spotFor, K.midAt, K.on, K.probe, K.probeT = nil, 0, nil, nil, nil, nil, nil, nil, nil
+        K.bad, K.badN, K.ok, K.badT, K.spotFor, K.midAt, K.on, K.probe, K.probeT, K.at, K.atFor = nil, 0, nil, nil, nil, nil, nil, nil, nil, nil, nil
         table.clear(K.offT)
     end
     for _, k in ipairs({ "pullOK", "pullGlide", "pullBadT", "pullWait", "targetPulled", "ghost", "ghosts" }) do Farm[k] = nil end

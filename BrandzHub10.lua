@@ -3263,7 +3263,7 @@ end
 X.pk = { homes = {}, t = -1e9, fetch = nil, nextT = 0, offT = setmetatable({}, { __mode = "k" }), tripT = setmetatable({}, { __mode = "k" }), n = 0, got = 0, okT = 0, miss = 0, off = 30 }
 do
 local K = X.pk
--- one hit group is wanted: several enemies a call, no boss and no raid
+-- one hit group is wanted: several enemies a call, whichever dies first, no raid
 function X.campOn()
     return State.hitAll and (State.storm or State.fastAttack) and State.targetPriority ~= "Lowest HP" and State.targetPriority ~= "Highest HP" and not State.raidMode or false
 end
@@ -3278,7 +3278,7 @@ function X.homeOf(m)
     return r.home
 end
 -- the places of the last minute, twice a second; two within 10 studs are one. rec.nearer: it is coming by itself
-local function look(now)
+function X.campLook(now)
     if now - K.t < 0.5 then return end
     K.t = now
     local me = getHRP()
@@ -3304,7 +3304,7 @@ local function look(now)
 end
 -- the middle of the camp around pos: the place of an enemy, never a point in the air or in a wall. nil: fewer than 3
 function X.campMid(pos, name, now)
-    look(now)
+    X.campLook(now)
     if K.midAt == pos and K.midName == name and now - K.midT < 0.5 then return K.mid end
     K.midAt, K.midName, K.midT, K.mid = pos, name, now, nil
     local most = math.min(State.bringRadius, 120)
@@ -3340,8 +3340,8 @@ function X.pullFailed(m, home, spot, back, now)
     if m == K.probe then K.probe = nil end
     if now - (K.tripT[m] or -1e9) < 8 then K.offT[m] = now + 60 end
     if (K.ok or 0) >= d then K.ok = nil end
-    K.badN = (K.bad and now - K.badT > 6 and K.badN < 2) and 1 or (K.badN or 0) + 1
-    K.bad, K.badT = math.min(K.bad or math.huge, d), now
+    if K.bad and now - K.badT > 6 and K.badN < 2 then K.bad, K.badN = nil, 0 end -- a single one long ago
+    K.bad, K.badN, K.badT = math.min(K.bad or math.huge, d), (K.badN or 0) + 1, now
     if K.badN == 2 then
         K.probeT = now + 60
         Log.add("farm", string.format("bring: %s was put back from %.0f studs away from its own place (the server keeps it near its spawn): only what may stand together is pulled now, at most %.0f studs",
@@ -3351,9 +3351,8 @@ end
 -- the enemy that may be pulled past the limit: one a minute. Stays it 3 s, the limit was wrong or is gone
 function X.pullProbe(m, now)
     if K.probe == m then return true end
-    if K.probe and K.probe.Parent and now - K.probeT < 60 then return false end
     if now < (K.probeT or 0) then return false end
-    K.probe, K.probeT = m, now
+    K.probe, K.probeT = m, now + 60
     return true
 end
 -- with a limit: the place in this camp (or between two of its places) round which most enemies may stand, the target's own
@@ -3381,6 +3380,19 @@ function X.campSpot(target, home, limit, now)
     end
     K.spotFor, K.spotT, K.spot = target, now, best
     return best
+end
+-- the place where the target and the others are gathered. It stays the same while the pack stands there, whichever of them is
+-- the target; nil: this kind has no camp here (a boss)
+function X.groupSpot(target, root, limit, now)
+    local home, at = X.homeOf(target) or root.Position, K.at
+    if at and (K.atFor == target or (root.Position - at).Magnitude <= 20) and (not limit or (at - home).Magnitude <= limit) then
+        K.atFor = target
+        return at
+    end
+    at = X.campMid(home, X.baseName(target.Name), now)
+    if at and limit then at = X.campSpot(target, home, limit, now) end
+    K.at, K.atFor = at, target
+    return at
 end
 -- the spot for an enemy whose own place is home: spot, or as near to it as the server allows; nil: too far from center then
 function X.nearSpot(spot, home, center, limit)
@@ -3449,7 +3461,7 @@ function X.fetchPick(away, target, me, now)
     local best, bd
     for _, m in ipairs(away) do
         local r, p = X.foe(m)
-        if r and not r.nearer and now > (K.offT[m] or 0) and r.hum.Health / rate > 4 then
+        if r and not r.nearer and now > (K.offT[m] or 0) and now > (Farm.blacklist[m] or 0) and r.hum.Health / rate > 4 then
             local d = (p - me).Magnitude
             if not bd or d < bd then best, bd = m, d end
         end
@@ -3460,6 +3472,7 @@ end
 function X.fetchRoot(now)
     local F = K.fetch
     if not F then return nil end
+    if X.guard.flee then K.fetch = nil return nil end
     local rec = X.foe(F.m)
     if rec and not Farm.pulled[F.m] and now < F.till then return rec.root end
     K.fetch, K.nextT = nil, now + 0.5
@@ -3536,15 +3549,19 @@ local function bringMobs(mobName, target)
     local high, beside = X.standoff()
     local over = X.packCenter(target) or center.Position -- where you hover: over the target or between the enemies
     local gone = Vector3.new(over.X - me.X, 0, over.Z - me.Z).Magnitude > 25 + ((beside or State.hoverMode == "Behind") and high or 0)
+    X.campLook(now)
     if not gone then K.carry = nil elseif not K.fetch and not K.carry then return end
     -- the target as well goes to the middle of its camp, once pulls are seen to count (never a boss: no camp of its kind)
     local count = X.pullsCount(me, now, dt)
     if Farm.pullBad then return end
-    local limit, thome = X.pullLimit(now), X.homeOf(target) or center.Position
-    local mid = X.campOn() and count and not X.leashed(target, now) and isMine(target, troot)
-        and X.campMid(thome, X.baseName(target.Name), now) or nil
-    if mid and limit then mid = X.campSpot(target, thome, limit, now) end
-    local own = mid and put(target, troot, mid, center.Rotation)
+    local limit = X.pullLimit(now)
+    local mid = X.campOn() and count and not X.leashed(target, now) and isMine(target, troot) and X.groupSpot(target, troot, limit, now) or nil
+    local own
+    if mid then
+        -- at most 20 studs ahead of you: farther away it would stop being yours, and come back
+        local v = Vector3.new(mid.X - me.X, 0, mid.Z - me.Z)
+        own = put(target, troot, v.Magnitude > 20 and Vector3.new(me.X, mid.Y, me.Z) + v.Unit * 20 or mid, center.Rotation)
+    end
     if own then
         Farm.targetPulled = own -- X.stuckTarget: no damage there and it goes back to its real place
         center = CFrame.new(own.set) * center.Rotation
@@ -3568,7 +3585,7 @@ local function bringMobs(mobName, target)
             if not mine or X.leashed(m, now) then
                 if d <= 120 and d > 12 and not X.leashed(m, now) then away[#away + 1] = m end
             elseif gone and m == going then
-                if put(m, r, me + Vector3.new(3, -high, 0), center.Rotation) then K.carry = m end
+                if put(m, r, me + Vector3.new(3, State.hoverMode == "Below" and high or -high, 0), center.Rotation) then K.carry = m end
             elseif d < State.bringRadius and (n < X.guard.pullMax or d < 5) and (not gone or Farm.pulled[m]) then
                 -- 9.2l: its own spot on a small ring round the target (9.2k stacked every mob on the target's CFrame)
                 n = n + 1

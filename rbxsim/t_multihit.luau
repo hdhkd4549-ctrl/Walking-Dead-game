@@ -126,6 +126,7 @@ local function packTest(H, set, check, arena, push, label, freeze)
     SIM.rules.range = 35
     if X.hold then X.hold.told, X.hold.leash = {}, setmetatable({}, { __mode = "k" }) end -- the leash line is once per kind
     if X.pk then X.pk.bad, X.pk.badN, X.pk.ok, X.pk.probe = nil, 0, nil, nil end -- 9.2n: the limit seen in the test before
+    H.Farm.pullGlide, H.Farm.pullBad = nil, nil
     local st, off = rules(push)
     local pack = {}
     for i = 0, 5 do
@@ -234,7 +235,7 @@ addTest({ name = "multi-hit: names only enemies within the distance that counts 
     SIM.placePlayer(Vector3.new(0, 35, 0))
     SIM.run(0.2)
     local M = X.mh
-    M.cut, M.cutB, M.gap, M.pS, M.pH, M.probeUntil, M.winT = nil, nil, 20, nil, nil, -1e9, -1e9
+    M.cut, M.cutB, M.gap, M.pS, M.pH, M.probeUntil, M.winT, M.probeAt = nil, nil, 20, nil, nil, -1e9, -1e9, 0
     local rec = watchHits()
     set("Farm/Bring mobs", true)
     set("Farm/Bring every kind of mob", true)
