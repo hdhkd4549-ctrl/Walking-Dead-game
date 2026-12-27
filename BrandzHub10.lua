@@ -6102,6 +6102,22 @@ function X.bdriveStep(seat, target, dt)
             B.trial and string.format(" (a %d s try)", SE.DriveTrial) or "", flatT.Magnitude))
     end
     bdApply(B.way, steer)
+    -- every 12 s: the boat moving, but not nearer the goal, means the controls do not steer like a car (they may go
+    -- where the camera looks): said once a minute, so the next log tells which (my thresholds)
+    local G = B.prog
+    if not G or G.to ~= target then
+        B.prog = { t = now, p = pos, d = flatT.Magnitude, to = target }
+    elseif now - G.t >= 12 then
+        local moved = Vector3.new(pos.X - G.p.X, 0, pos.Z - G.p.Z).Magnitude
+        local nearer = G.d - flatT.Magnitude
+        B.progText = string.format("%.0f studs moved, %.0f nearer the goal in %.0f s", moved, nearer, now - G.t)
+        if moved > 100 and nearer < moved * 0.3 and now - (B.progWarnT or -1e9) > 60 then
+            B.progWarnT = now
+            Log.add("sea", "game controls: the boat moves but not toward the goal (" .. B.progText .. ", turn sign " .. B.sign
+                .. "): these controls may not steer like a car; send this log")
+        end
+        B.prog = { t = now, p = pos, d = flatT.Magnitude, to = target }
+    end
     local T = B.trial
     if T and now - T.t0 >= SE.DriveTrial then
         local moved = Vector3.new(pos.X - T.p0.X, 0, pos.Z - T.p0.Z).Magnitude
@@ -6143,7 +6159,7 @@ function X.bdriveStatus()
     return string.format("sail with: %s | game controls: %s, way %s, works %s, turn sign %d | boat input calls seen %d; idle %s; forward %d, left %d, right %d; last forward %s",
         tostring(State.sailWith), B.active and "on" or "off", tostring(B.way and BD_NAME[B.way] or "none"),
         tostring(B.works and BD_NAME[B.works] or "not known yet"), B.sign, B.capN, hex(B.idle), #B.fwd, #B.left, #B.right, hex(B.fwd[#B.fwd]))
-        .. " | " .. B.log
+        .. " | " .. B.log .. (B.progText and (" | last 12 s: " .. B.progText) or "")
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -19874,6 +19890,7 @@ local christmasTab = win.Tab("Christmas")
                 local opts, slow = scanScreen(santa)
                 if slow then
                     V.talkGap = math.min(V.talkGap * 2, V2.TalkGapMax)
+                    V.tooFastT = os.clock()
                     steps[#steps + 1] = string.format("the game said \"%s\": one talk every %d s from now on", slow, V.talkGap)
                     return finish(false)
                 end
@@ -19923,10 +19940,22 @@ local christmasTab = win.Tab("Christmas")
                 local talked = C.v2talkSanta(run, santa, steps)
                 if talked == nil then return nil end
                 if (C.v2gifts() or 0) > 0 then return C.v2gifts(), table.concat(steps, ", ") end
-                local rep = C.replay("santa", santa.inst)
-                if rep then
-                    steps[#steps + 1] = "sent the learned call " .. rep.short
-                    if not still(1, run) then return nil end
+                -- 9.2l: the learned Santa call is most likely the talk itself (it names him): sent right after the hub's own
+                -- talk it is a second talk within a second, the "talking too fast" the user saw. Only another call goes
+                -- (a dialogue answer the learner saw give gifts), and never after the game said too fast this visit.
+                local lr = C.learned and C.learned("santa")
+                local lrName = lr and lr.remote and lr.remote.Name
+                local talkName = V2.TalkRemote[#V2.TalkRemote]
+                if lr and (lrName == talkName or (lrName == V2.SantaRemote[#V2.SantaRemote] and lr.tpl and lr.tpl[1] == V2.SantaStatus)) then
+                    steps[#steps + 1] = "the learned Santa call is the talk itself (" .. tostring(lr.short) .. "): not sent again"
+                elseif lr and talked == false and C.v2.tooFastT and os.clock() - C.v2.tooFastT < 30 then
+                    steps[#steps + 1] = "the learned Santa call waits: the game said too fast"
+                else
+                    local rep = C.replay("santa", santa.inst)
+                    if rep then
+                        steps[#steps + 1] = "sent the learned call " .. rep.short
+                        if not still(1, run) then return nil end
+                    end
                 end
             end
             for _, sk in ipairs(v2sacks()) do
@@ -20581,6 +20610,7 @@ local christmasTab = win.Tab("Christmas")
             end
             return true
         end
+        function C.learned(job) return L.best[job] end
         function C.replay(job, target)
             local r, char = L.best[job], LocalPlayer.Character
             if not (r and r.tpl and r.remote.Parent and typeof(target) == "Instance" and target.Parent and char) then return nil end
