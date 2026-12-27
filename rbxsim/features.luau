@@ -71,15 +71,19 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     local oc = H.X.oc
     local wasOn = oc.on
     oc.on = true
+    -- 9.2j, the user's rule: "at level 10 ... the level 150 enemies, kill them till it's level 40", then normal quests
     check("level 10 farms level 150 mobs", H.X.ocBoostLevel(10) == 150)
     check("level 9 is not boosted", H.X.ocBoostLevel(9) == nil)
-    check("level 149 still boosted", H.X.ocBoostLevel(149) == 150)
-    check("level 150 back to normal quests", H.X.ocBoostLevel(150) == nil)
+    check("level 39 still boosted", H.X.ocBoostLevel(39) == 150)
+    check("level 40 back to normal quests (the user's rule)", H.X.ocBoostLevel(40) == nil and H.State.ocBoostUntil == 40, tostring(H.State.ocBoostUntil))
+    set("One Click/Farm the level 150 mobs until level", 60)
+    check("the until-level slider moves the end", H.X.ocBoostLevel(59) == 150 and H.X.ocBoostLevel(60) == nil, tostring(H.State.ocBoostUntil))
+    set("One Click/Farm the level 150 mobs until level", 40)
     set("One Click/From level 10: farm the level 150 mobs", false)
-    check("switch off: no boost", H.X.ocBoostLevel(50) == nil)
+    check("switch off: no boost", H.X.ocBoostLevel(20) == nil)
     set("One Click/From level 10: farm the level 150 mobs", true)
     oc.on = false
-    check("no boost while One Click is off", H.X.ocBoostLevel(50) == nil)
+    check("no boost while One Click is off", H.X.ocBoostLevel(20) == nil)
     oc.on = wasOn
 
     say("\n== teleport and reset (island trips only)")

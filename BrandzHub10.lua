@@ -515,9 +515,11 @@ local Config = {
     },
     MaxNormalLevel = 2800,
     -- One Click early boost, asked by the user (Dec 2026): from level 10, farm the mobs of the level 150 quest (without
-    -- taking that quest, it is above your level) until you are level 150. That those kills level faster is the user's
-    -- experience, not measured here. The mob is whatever QuestDB.pick(150) returns on this build.
-    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 150 },
+    -- taking that quest, it is above your level). 9.2j, the user's rule: "at level 10 ... go to the level 150 enemies, kill
+    -- them till it's level 40. After that, it will go to the place it needs to grind normally" (One Click > "until level"
+    -- slider, default UntilLevel). That those kills level faster is the user's experience, not measured here. The mob is
+    -- whatever QuestDB.pick(150) returns from the game's quest data (in Sea 1 the Skylands' sky bandits, recalled).
+    OneClickBoost = { FromLevel = 10, MobLevel = 150, UntilLevel = 40 },
     -- Teleport and reset, as vihieufarm's BTP() does it (read Dec 2026; vihieufarm defines it but never calls it): set
     -- Humanoid.Health = 0 and put the root on the target every 0.5 s until the new character stands within 2000 studs.
     -- The user reports that you then respawn on the island you died over (islands only). Not measured here.
@@ -19335,7 +19337,7 @@ end)()
     function X.ocBoostLevel(level)
         local B = Config.OneClickBoost
         if not (OC.on and State.ocBoost and level) then return nil end
-        if level >= B.FromLevel and level < B.UntilLevel then return B.MobLevel end
+        if level >= B.FromLevel and level < (State.ocBoostUntil or B.UntilLevel) then return B.MobLevel end
         return nil
     end
     function X.ocBoostQuest(level)
@@ -19344,7 +19346,8 @@ end)()
         local q = QuestDB.pick(lv)
         if q and q.mob and q ~= OC.boostTold then
             OC.boostTold = q
-            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d.", level, q.mob, lv, Config.OneClickBoost.UntilLevel), "ok")
+            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d, then quests for your level.", level, q.mob, lv,
+                State.ocBoostUntil or Config.OneClickBoost.UntilLevel), "ok")
         end
         return q
     end
@@ -19357,7 +19360,10 @@ end)()
     tab.Section("Level farm")
     tab.BigButton("Auto farm to max", "Quests • right sea • no hit cooldown", function() OC.tapMax() end, "trend")
     tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v) State.ocBoost = v end,
-        "Until level " .. Config.OneClickBoost.UntilLevel .. ", without their quest; then quests for your level as usual")
+        "The level " .. Config.OneClickBoost.MobLevel .. " quest's mobs (Sea 1: the Skylands), without their quest, until the level below; then quests for your level as usual")
+    State.ocBoostUntil = State.ocBoostUntil or Config.OneClickBoost.UntilLevel
+    tab.Slider("Farm the level " .. Config.OneClickBoost.MobLevel .. " mobs until level", Config.OneClickBoost.FromLevel + 5, Config.OneClickBoost.MobLevel,
+        State.ocBoostUntil, function(v) State.ocBoostUntil = math.floor(v) end, 1, "")
     local status = tab.Label("Auto farm to max: OFF")
     local stats = tab.Label("Level: ? | Points: ?")
     -- the real state of the farm decides, never a remembered flag: other features can stop the farm too
