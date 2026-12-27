@@ -10485,17 +10485,34 @@ function X.stormWeaponOk(tool)
     if wt ~= nil then return cfg.WeaponTypes[wt] == true end
     return tool.ToolTip ~= "Gun"
 end
--- the live enemies in range, and which one the calls aim at: X.focus (gift and chimney fights), the farm's target, else the first
+-- the live enemies in range, which one the calls aim at: X.focus (gift and chimney fights), the farm's target, else the first,
+-- and how far the nearest one is
 function X.stormCount(hrp, range, now)
-    local me, n, first = hrp.Position, 0, nil
+    local me, n, first, near = hrp.Position, 0, nil, math.huge
     for _, m in ipairs(X.foeList(now, X.storm.mobs == 0 and 0.04 or nil)) do -- nobody around: look more often, the next ones may come any moment
         local r, p = X.foe(m)
-        if r and (p - me).Magnitude <= range then
-            n = n + 1
+        local d = r and (p - me).Magnitude
+        if d and d <= range then
+            n, near = n + 1, math.min(near, d)
             if m == X.focus or (m == Farm.target and first ~= X.focus) or not first then first = m end
         end
     end
-    return n, first
+    return n, first, near
+end
+-- still on the way (or held up on it): no enemy is as near as this stand wants it, and the target is farther than from the
+-- spot over the middle of the group (X.packCenter). The storm names what is within 60 studs from there already; those misses
+-- made it give up a good stand and a good pace on every flight in (sim). At most 4 s at a time: whatever keeps you away for
+-- longer must not stop the search for a place where hits land.
+function X.stormFlying(hrp, dt)
+    local S, want, away = X.storm, (X.standoff()), false
+    if State.goal ~= nil and (S.near or 0) > want + 8 then
+        local t, pk = X.focus or Farm.target, X.pack
+        local _, at = X.foe(t)
+        local off = at and X.fast.stand == 1 and pk and pk.target == t and pk.at and (pk.at - at).Magnitude or 0
+        away = not at or (at - hrp.Position).Magnitude > math.sqrt(want * want + off * off) + 8
+    end
+    S.flyFor = away and (S.flyFor or 0) + dt or 0
+    return away and S.flyFor <= 4
 end
 -- pairs = { {model, part}, ... } for RegisterHit; recs = { {model=, part=}, ... } for the hub's own senders
 function X.stormTargets(hrp, range)
@@ -10603,7 +10620,7 @@ function X.stormFrame()
     local reach = X.mhReach(State.stormRange)
     if now - (S.countT or -1e9) >= (S.mobs == 0 and 0.04 or 0.1) then
         S.countT = now
-        S.mobs, S.first = X.stormCount(hrp, reach, now)
+        S.mobs, S.first, S.near = X.stormCount(hrp, reach, now)
     end
     local mobs = S.mobs
     if mobs == 0 then
@@ -10628,11 +10645,7 @@ function X.stormFrame()
     end
     local god = State.hitSpeed == "God mode"
     local driven = State.goal ~= nil
-    -- 9.2n: still on the way: farther from the target than the stand and 8 studs. The storm names what is within its range
-    -- (60 studs) from there already, and those misses made it give up a good stand and a good pace on every flight in (sim)
-    local aim, aimPos = X.foe(X.focus or Farm.target)
-    if not aim then aim, aimPos = X.foe(S.first) end
-    local flying = driven and aim ~= nil and (aimPos - hrp.Position).Magnitude > X.standoff() + 8
+    local flying = X.stormFlying(hrp, dt) -- 9.2n
     X.stormStand(now, dt, callLost, landedHere, flying) -- 9.2k: the calls' damage; a landing swing says nothing about the stand
     -- 9.2k: seconds without damage before the pace may slow down (nil: not yet, the stand moves first)
     local quiet = (not driven or X.fast.stand >= #X.stands) and 0.8 or (landedHere and 1.2) or nil
