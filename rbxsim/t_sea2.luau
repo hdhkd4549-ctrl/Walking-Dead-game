@@ -4,7 +4,7 @@
 -- seat call when you sit in your boat by hand and boarding sends it again; Start logs every step; a seated boat that
 -- does not move gets its own log line. The real game's seat call, joystick and boat ownership are not known here.
 SIM.extraTests = SIM.extraTests or {}
-local START = "Sea/Start: get a boat, board it and sail (one tap)"
+local START = "Sea/Start: fly to the sea events and fight (one tap)"
 local LEARN = "Sea/Learn boat seat (sit in your boat by hand once)"
 local SEA3 = 7449423635
 
@@ -50,6 +50,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2k danger zone Lv 6 on the Start ca
     local place0, zone0 = game.PlaceId, State.seaZone
     game.PlaceId = SEA3
     check("danger zone: Lv 6 by default (vihieufarm's last zone)", zone0 == "Lv 6", tostring(zone0))
+    set("Sea/How to get there", "Sail the boat") -- 9.2n: the boat way's card; the flying one is in t_seafly9n.luau
     local off = X.seaFlowStatus()
     check("Start card (off): names the zone it sails to", off:find("Sails to: danger zone Lv 6 (Sea 3)", 1, true) ~= nil, off)
     set("Sea/Danger zone (Sea 3)", "Lv 3")
@@ -60,6 +61,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2k danger zone Lv 6 on the Start ca
     local to, what = X.seaSailGoal(SIM.char.HumanoidRootPart)
     State.seaStart = false
     check("Start's sail goal in the Third Sea: danger zone Lv 6", to == Config.SeaEvent.Zones["Lv 6"] and what == "danger zone Lv 6", tostring(what))
+    set("Sea/How to get there", "Fly me there (no boat)")
     game.PlaceId = place0
 end })
 
@@ -258,6 +260,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2k Start step log", fn = function(H
     -- the first boarding tries do not seat you (invented), so step 3 and its tries show in the log
     SIM.rules.touchSeats, SIM.rules.serverSeat = false, false
     SIM.placePlayer(Vector3.new(2600, 30, 2900))
+    set("Sea/How to get there", "Sail the boat") -- 9.2n: the four steps are the boat way's
     local mark = #SIM.hubLog
     set(START, true)
     local t0, seen3 = SIM.now, nil
@@ -271,6 +274,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2k Start step log", fn = function(H
     local helper = workspace:FindFirstChild("BrandzSailHelper")
     local helperOk = helper ~= nil and helper.Anchored == true and helper.CanCollide == false and helper.Transparency == 1
     set(START, false)
+    set("Sea/How to get there", "Fly me there (no boat)")
     SIM.run(0.6)
     -- each line, and the lines it must come after (lines from different loops may come in either order otherwise)
     local want = {
@@ -345,6 +349,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2k seated boat that does not move",
         if hrp and SIM.seatOf() == seat then hrp.CFrame = seat.CFrame * CFrame.new(0, 2, 0) end
     end
     table.insert(SIM.postFrame, holdBack)
+    set("Sea/How to get there", "Sail the boat") -- 9.2n
     local mark = #SIM.hubLog
     set("Sea/Auto sea event", true)
     local ahead = 0
@@ -354,6 +359,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2k seated boat that does not move",
         if h then ahead = math.max(ahead, (flat(h.Position) - flat(pin.Position)).Magnitude) end
     end
     set("Sea/Auto sea event", false)
+    set("Sea/How to get there", "Fly me there (no boat)")
     for i = #SIM.postFrame, 1, -1 do
         if SIM.postFrame[i] == holdBack then table.remove(SIM.postFrame, i) end
     end

@@ -89,6 +89,7 @@ local function playerModule()
 end
 local function sail(H, set, seconds, b, to)
     local d0 = (flat(b:GetPivot().Position) - flat(to)).Magnitude
+    set("Sea/How to get there", "Sail the boat") -- 9.2n: the second choice now
     set("Sea/Auto sea event", true)
     SIM.run(seconds)
     local d1 = (flat(b:GetPivot().Position) - flat(to)).Magnitude
@@ -290,5 +291,6 @@ table.insert(SIM.extraTests, { name = "sea 9.2l boat the server owns: the game's
     end
 
     X.bdrive.sign, X.bdrive.works, X.bdrive.tried = 1, nil, {}
+    set("Sea/How to get there", "Fly me there (no boat)")
     game.PlaceId = place0
 end })

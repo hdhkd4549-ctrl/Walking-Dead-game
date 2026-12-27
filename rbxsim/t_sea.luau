@@ -161,6 +161,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2h", fn = function(H, reg, set, che
     -- switching Auto sea event off on the way to the dealer stops the flight
     SIM.placePlayer(Vector3.new(0, 20, 0))
     B.t = 0
+    set("Sea/How to get there", "Sail the boat") -- 9.2n: only the boat way buys
     State.seaAuto = true
     X.getBoat(false)
     SIM.run(0.5)
@@ -226,6 +227,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2h", fn = function(H, reg, set, che
         string.format("%.1f deg from where it looked", angle(cam.CFrame.LookVector, look0)))
     set("Sea/Auto sea beast", false)
 
+    set("Sea/How to get there", "Fly me there (no boat)")
     -- 5. one driver at a time
     set("Sea/Auto sea event", true)
     set("Sea/Boat fly", true)

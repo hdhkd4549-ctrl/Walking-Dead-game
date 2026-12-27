@@ -232,6 +232,8 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     for i = before + 1, #SIM.hubLog do if SIM.hubLog[i]:find("First Sea") then warned = true end end
     check("Sea 1 (new place id): auto sea event says there are no sea events here", warned)
     check("Sea 1: and buys nothing", #SIM.boatsBought == 0)
+    -- 9.2n: from here on the boat way ("Sail the boat", the second choice now); flying there is in t_seafly9n.luau
+    set("Sea/How to get there", "Sail the boat")
     -- Sea 3, a marine without a boat: fly to the dealer, buy the marine version, sit
     game.PlaceId = 7449423635
     local team = Instance.new("Team")
@@ -270,6 +272,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     if not oseat then
         check("sea fights need the bought boat from above", false)
         set("Sea/Auto sea event", false)
+        set("Sea/How to get there", "Fly me there (no boat)")
         game.PlaceId = place0
         return
     end
@@ -321,7 +324,8 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     bhp.Value = 0
     SIM.run(0.6)
     beast:Destroy()
-    -- an enemy boat: stand at its Engine, vihieufarm's spot
+    -- an enemy boat: stand at its Engine, vihieufarm's spot. 9.2n: that spot is under the water; with "Stay above the sea"
+    -- on (the default) the hub stands as far over the boat, with it off at the old spot
     local eb = Instance.new("Model")
     eb.Name = "FishBoat"
     local engine = Instance.new("Part")
@@ -337,13 +341,21 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     ebhp.Parent = eb
     eb.Parent = workspace.Enemies
     SIM.run(4)
-    local want = (engine.CFrame * CFrame.new(H.Config.SeaEvent.BoatOffset.FishBoat)).Position
-    me = SIM.char.HumanoidRootPart.Position
-    check("enemy boat (FishBoat): stands at its Engine spot", (me - want).Magnitude < 10, string.format("%.1f studs off | %s", (me - want).Magnitude, H.X.seaStatus()))
+    local off, safe0 = H.Config.SeaEvent.BoatOffset.FishBoat, H.State.waterSafe
+    for _, safe in ipairs({ true, false }) do
+        H.State.waterSafe = safe
+        SIM.run(2)
+        local want = (engine.CFrame * CFrame.new(off.X, safe and -off.Y or off.Y, off.Z)).Position
+        me = SIM.char.HumanoidRootPart.Position
+        check("enemy boat (FishBoat): stands " .. (safe and "over its Engine, out of the water (Stay above the sea on)" or "at vihieufarm's Engine spot (Stay above the sea off)"),
+            (me - want).Magnitude < 10 and (not safe or me.Y > 5), string.format("%.1f studs off, Y %.0f | %s", (me - want).Magnitude, me.Y, H.X.seaStatus()))
+    end
+    H.State.waterSafe = safe0
     eb:Destroy()
     SIM.run(4)
     check("nothing left: back on your boat", SIM.seatOf() == oseat, H.X.seaStatus())
     set("Sea/Auto sea event", false)
+    set("Sea/How to get there", "Fly me there (no boat)")
     -- the aim rewrite itself (the sim has no namecall hook, so the hook's function is called directly)
     do
         local tool = SIM.tools.combat

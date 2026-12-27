@@ -105,6 +105,7 @@ local function setup(H, set, reg, place, at, way)
     H.X.rbEndTrip("test")
     H.X.rb.snaps, H.X.rb.pauseUntil, H.X.rb.learned = {}, 0, nil
     if reg(WAY) then set(WAY, way or FLY) end
+    if H.X.flyOut then H.X.flyOut.told = nil end -- "once per session": another test file may have flown before
     set("Sea/Danger zone (Sea 3)", "Lv 6")
     SIM.placePlayer(at)
     SIM.rules.playerGravity = true
@@ -365,4 +366,192 @@ add("hand-driven boat input without a velocity reading", function(H, reg, set, c
     forget()
     mod:Destroy()
     X.pm.controls, X.pm.t = nil, -1e9
+end)
+
+-- (f) the boat way is the second choice and runs as before; switching live both ways
+add("Sail the boat, and switching while Start is on", function(H, reg, set, check)
+    local X, State, Sea = H.X, H.State, H.Sea
+    local boat0, dealerPos0 = State.seaBoatName, SIM.boatDealerPos
+    setup(H, set, reg, SEA3, V3(2600, 30, 2900), SAIL)
+    local START = startKey(H)
+    local dealer = SIM.addBoatDealer(V3(2600, 10, 2600))
+    State.seaBoatName = "PirateSloop"
+    local B = X.boatBuy
+    B.t, B.pauseUntil, B.fails, B.adopted = -1e9, 0, 0, nil
+    local n0, W = #SIM.boatsBought, watch()
+    set(START, true)
+    local sailing, t = runUntil(function() return X.seaFlow.step == 4 and SIM.seatOf() ~= nil and Sea.sailTo ~= nil end, 40)
+    check("Sail the boat: buys, boards and sails, as before", sailing and #SIM.boatsBought == n0 + 1 and X.seaFlowStatus():find("^Step 4 of 4: sailing to danger zone Lv 6") ~= nil,
+        string.format("%.0f s | %s", t, X.seaFlowStatus()))
+    local mark = #SIM.hubLog
+    set(WAY, FLY)
+    local up = runUntil(function() return SIM.seatOf() == nil and pos().Y > 90 end, 10)
+    check("switched to flying at sea: off the boat, up and on the way, the sail mover is gone", up and Sea.sailTo == nil and workspace:FindFirstChild("BrandzSailHelper") == nil
+        and X.seaFlowStatus():find("^Flying to danger zone Lv 6") ~= nil and W.wet() == 0, string.format("%s, %d wet frames", X.seaFlowStatus(), W.wet()))
+    set(WAY, SAIL)
+    SIM.run(0.3)
+    local ended = X.flyOut.phase == "off" and not (State.goal and State.goal.key == "zonefly")
+    local back = runUntil(function() return SIM.seatOf() ~= nil and Sea.sailTo ~= nil end, 30)
+    check("switched back to the boat: the flight ends, you are on your boat again and it sails", ended and back and #SIM.boatsBought == n0 + 1,
+        X.flyOut.phase .. " | " .. X.seaFlowStatus())
+    check("Fly me there with a purchase under way: it stops, nothing is bought", (function()
+        set(START, false)
+        SIM.stand()
+        clearBoats()
+        B.adopted = nil
+        SIM.placePlayer(V3(0, 13, 0))
+        set(START, true)
+        runUntil(function() return B.busy end, 5)
+        local was = B.busy
+        set(WAY, FLY)
+        SIM.run(2)
+        return was and not B.busy and #SIM.boatsBought == n0 + 1 and X.flyOut.phase == "fly"
+    end)(), tostring(B.last) .. " | " .. X.seaFlowStatus())
+    set(START, false)
+    W.stop()
+    dealer:Destroy()
+    SIM.boatDealerPos, State.seaBoatName = dealerPos0, boat0
+    B.t, B.pauseUntil, B.fails, B.adopted = -1e9, 0, 0, nil
+end)
+
+-- a boat the server holds: Boat fly and Auto drive say it, a boat that goes gets no such text
+add("Boat fly and Auto drive on a boat the server holds", function(H, reg, set, check)
+    local X, State = H.X, H.State
+    setup(H, set, reg, SEA3, V3(3000, 20, 3000))
+    local b, seat = owned(V3(3000, 2, 3000))
+    SIM.sit(seat)
+    SIM.rules.boatServerOwned = true
+    X.held.win, X.held.text, X.held.popT, X.held.logT = nil, nil, -1e9, -1e9
+    local pin = pinBoat(b, seat)
+    local mark = #SIM.hubLog
+    set("Sea/Keep flying forward (phones)", true)
+    set("Sea/Boat fly", true)
+    SIM.run(7)
+    local fly, n = X.boatFlyStatus(), logCount(mark, "^%[warn%] Boat fly: the game's server moves the boats")
+    set("Sea/Boat fly", false)
+    set("Sea/Auto drive", true)
+    SIM.run(7)
+    local drive = X.driveStatus()
+    check("Boat fly, held boat: says the server moves the boats and names Start, once", fly:find("does not go", 1, true) ~= nil and fly:find("Sea > Start flies YOU", 1, true) ~= nil and n == 1, n .. " | " .. fly)
+    check("Auto drive, held boat: its own line says so too", drive:find("does not go", 1, true) ~= nil and drive:find("Sea > Start flies YOU", 1, true) ~= nil, drive)
+    pin.stop()
+    SIM.rules.boatServerOwned = nil
+    SIM.run(7)
+    check("a boat that does go: the text is gone", X.driveStatus():find("^Auto drive: driving") ~= nil, X.driveStatus())
+    set(startKey(H), true)
+    SIM.run(3)
+    check("Start switches Auto drive off and flies", State.autoDrive == false and X.flyOut.phase == "fly", X.seaFlowStatus())
+    set("Sea/Auto drive", true)
+    SIM.run(0.5)
+    check("Auto drive switches Start off", State.autoDrive and not State.seaStart and not State.seaAuto and X.flyOut.phase == "off")
+    set("Sea/Auto drive", false)
+    set("Sea/Keep flying forward (phones)", false)
+end)
+
+-- what can go wrong on the way: held in place, another zone, death, another job, no sea events here
+add("on the way: held, another zone, death, another job", function(H, reg, set, check)
+    local X, State, Config = H.X, H.State, H.Config
+    local START, F = startKey(H), X.flyOut
+    setup(H, set, reg, SEA3, V3(2000, 20, 9000))
+    local mark = #SIM.hubLog
+    set(START, true)
+    SIM.run(3)
+    local at = pos()
+    local hold = function() root().CFrame = CFrame.new(at) end
+    table.insert(SIM.postFrame, hold)
+    SIM.run(12)
+    local l = logFind(mark, "no progress for 10 s") or ""
+    check("held in place on the way: after 10 s the Console says it, with position, goal, speed and what holds you",
+        l:find("^%[warn%]") ~= nil and l:find("you are at %(") ~= nil and l:find("studs/s, measured %d") ~= nil and l:find("What holds you: ") ~= nil and X.seaFlowStatus():find("do not get on") ~= nil, l .. " | " .. X.seaFlowStatus())
+    untilOff(SIM.postFrame, hold)
+    local d0 = (flat(pos()) - flat(F.to)).Magnitude
+    local on = runUntil(function() return (flat(pos()) - flat(F.to)).Magnitude < d0 - 1500 end, 40)
+    check("let go: it gets on by itself and the card says so", on and X.seaFlowStatus():find("^Flying to danger zone Lv 6") ~= nil, X.seaFlowStatus())
+    -- another zone on the way
+    set("Sea/Danger zone (Sea 3)", "Lv 1")
+    SIM.run(1)
+    check("another zone picked on the way: it turns there at once", F.to == Config.SeaEvent.Zones["Lv 1"] and State.goal ~= nil and State.goal.key == "zonefly" and logFind(mark, "you chose another place: flying to danger zone Lv 1") ~= nil,
+        X.seaFlowStatus())
+    -- death: back to life, on the way again
+    H.X.rb.snaps, H.X.rb.pauseUntil, H.X.rb.learned = {}, 0, nil
+    hum().Health = 0
+    SIM.run(0.5)
+    local dead = X.seaFlowStatus()
+    local again = runUntil(function() return F.phase == "fly" and pos().Y > 90 end, 15)
+    check("you die on the way: said, and it flies there again once you are back", dead:find("^You died") ~= nil and again and logFind(mark, "back alive, flying to danger zone Lv 1") ~= nil, dead .. " | " .. X.seaFlowStatus())
+    -- another job has the wheel, then lets go
+    local P = X.xmasPriority
+    if P then
+        -- held every frame: the hub's own loop takes the wheel back from a job that is not running
+        local take = function() P.owner = "chimney delivery" end
+        table.insert(SIM.postFrame, take)
+        SIM.run(1)
+        local waits, key = X.seaFlowStatus(), State.goal and State.goal.key
+        untilOff(SIM.postFrame, take)
+        P.owner = nil
+        SIM.run(1)
+        check("a Christmas job has the wheel: the flight waits, names it and goes on after it", waits:find("chimney delivery", 1, true) ~= nil and key ~= "zonefly" and F.phase == "fly", waits .. " | " .. X.seaFlowStatus())
+    end
+    -- Sea diagnose: way, last flight, stand-up
+    local lines = {}
+    X.seaProbe(function(kind, text) lines[#lines + 1] = kind .. "  " .. text end)
+    local all = table.concat(lines, "\n")
+    check("Sea diagnose: the way chosen, the last flight with its numbers, the stand-ups", all:find("how to get there: Fly me there", 1, true) ~= nil
+        and all:find("last flight: from %(.- to danger zone Lv %d at %(.-, %d+ studs | .- after %d+ s, .- studs/s on average, .- pull%-back%(s%) | stand%-up: ") ~= nil and all:find("standing up before a flight: needed %d+ time%(s%), worked %d+") ~= nil,
+        all:match("[^\n]*last flight[^\n]*"))
+    -- unloading takes the goal away
+    X.seaUnloaded = nil
+    X.seaUnload()
+    check("unload: the flight's goal is cleared", State.goal == nil, tostring(State.goal and State.goal.key))
+    X.seaUnloaded = nil
+    set(START, false)
+    -- the First Sea has no sea events
+    setup(H, set, reg, SEA1, V3(0, 13, 0))
+    set(START, true)
+    SIM.run(1)
+    check("First Sea: stays on the ground and says why", pos().Y < 20 and State.goal == nil and X.seaFlowStatus():find("^This is the First Sea") ~= nil, X.seaFlowStatus())
+    set(START, false)
+    -- the Second Sea has no danger zones: straight out
+    setup(H, set, reg, SEA2, V3(0, 13, 0))
+    set(START, true)
+    SIM.run(5)
+    check("Second Sea: flies straight out to sea", F.phase == "fly" and (flat(pos())).Magnitude > 1000 and X.seaFlowStatus():find("studs out to sea", 1, true) ~= nil, X.seaFlowStatus())
+    set(START, false)
+end)
+
+-- Auto sea event with saved spots (one round at each, then the next), and a settings file with the old label
+add("saved spots in turn, settings saved before", function(H, reg, set, check)
+    local X, State, Config = H.X, H.State, H.Config
+    local pg = { game:GetService("CoreGui"), game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui") }
+    local function press(label)
+        for _, g in ipairs(pg) do
+            for _, d in ipairs(g:GetDescendants()) do
+                if d:IsA("TextLabel") and d.Text == label then
+                    for _, c in ipairs(d.Parent:GetDescendants()) do if c:IsA("TextButton") then SIM.fire(c, "MouseButton1Click") return true end end
+                end
+            end
+        end
+        return false
+    end
+    setup(H, set, reg, SEA2, V3(3000, 80, 9000))
+    X.addSpot("fly9n A", V3(3000, 10, 9500), true)
+    X.addSpot("fly9n B", V3(5500, 10, 9500), true)
+    set("Sea/Auto sea event", true)
+    local a = runUntil(function() return X.flyOut.at and X.flyOut.what == "patrol spot 1/2" end, 10)
+    local b, t = runUntil(function() return X.flyOut.at and X.flyOut.what == "patrol spot 2/2" end, 120)
+    check("Auto sea event with saved spots: flies to the first, looks round it, then the next", a and b, string.format("%s, next after %.0f s | %s", tostring(a), t, X.seaStatus()))
+    set("Sea/Auto sea event", false)
+    for _, n in ipairs({ "fly9n A", "fly9n B" }) do
+        set("Teleport/Spot", n)
+        press("Delete selected spot")
+    end
+    check("test's own spots are gone again", not X.spotsJson():find("fly9n", 1, true), X.spotsJson())
+    -- a file saved by 9.2m holds Start under its old label
+    setup(H, set, reg, SEA3, V3(2000, 20, 9000))
+    local file0 = SIM.fs[Config.SettingsFile]
+    SIM.fs[Config.SettingsFile] = [[{"autoload":false,"values":{"Sea/Start: get a boat, board it and sail (one tap)":true}}]]
+    X.loadSettings()
+    SIM.run(0.5)
+    check("settings saved before 9.2n: Start's old label still switches Start on", State.seaStart == true and X.flyOut.phase == "fly", X.seaFlowStatus())
+    SIM.fs[Config.SettingsFile] = file0
 end)

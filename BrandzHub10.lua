@@ -6380,7 +6380,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
             elseif State.seaBuyBoat then
                 X.getBoat()
             else
-                notifyOnce("noseat", "Auto drive", "You have no boat: tap Sea > Start, or Sea > Buy boat now (or turn on Buy a boat when you have none).", "err")
+                notifyOnce("noseat", "Auto drive", "You have no boat: tap Sea > Buy boat now (or turn on Buy a boat when you have none).", "err")
             end
         end
         return
@@ -6458,7 +6458,10 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         if State.driveMethod == "Sail" then
             -- vihieufarm's way: move with the boat (root on the seat weld), straight at the target
             local m0 = X.sail.moved
-            X.sailMove(target or (seat.Position + flatLook * 200), State.driveSpeed * mult, dt)
+            local there = X.sailMove(target or (seat.Position + flatLook * 200), State.driveSpeed * mult, dt)
+            -- 9.2n: Hold heading: with the boat held back the helper part stopped 200 studs ahead for good and nothing was
+            -- tried any more, also once the boat was free. It starts again from you.
+            if there and not target then X.sail.helperSeat = nil end
             X.boatHeld("Auto drive", seat, desired * (X.sail.moved - m0)) -- 9.2n: says so when the server puts it back
             return
         end
@@ -17347,7 +17350,7 @@ seaTab.Label("The boat speed the velocity push starts from")
     seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end, nil, "Writes boats, seats, the dealer and the sea state to the Console")
     seaTab.Button("Sit on my boat", function()
         local own = X.myBoat()
-        if not X.boatSeatOf(own) then notify("Boats", "You have no boat (Sea > Start or Buy boat now gets one).", "err") return end
+        if not X.boatSeatOf(own) then notify("Boats", "You have no boat (Sea > Buy boat now gets one).", "err") return end
         task.spawn(function()
             local t0 = os.clock()
             while os.clock() - t0 < 40 and not State.unloaded do

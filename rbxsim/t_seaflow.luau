@@ -1,12 +1,12 @@
 -- 9.2i sea checks: boats whose driver seat is a Part named VehicleSeat (the real game, the user's Sea diagnose), and
--- Sea > Start (one tap): no boat > buy > board > sail > fight > stop
+-- Sea > Start (one tap) with "Sail the boat" picked (9.2n: flying is the default): no boat > buy > board > sail > fight > stop
 SIM.extraTests = SIM.extraTests or {}
 table.insert(SIM.extraTests, { name = "sea 9.2i seat Parts and Start", fn = function(H, reg, set, check, arena, threadErrors)
     local X, State, Sea = H.X, H.State, H.Sea
     local lp = game:GetService("Players").LocalPlayer
     local cam = workspace.CurrentCamera
     local place0, team0, boatName0 = game.PlaceId, lp.Team, State.seaBoatName
-    local START = "Sea/Start: get a boat, board it and sail (one tap)"
+    local START = "Sea/Start: fly to the sea events and fight (one tap)"
     local function clearBoats()
         for _, b in ipairs(workspace:FindFirstChild("Boats") and workspace.Boats:GetChildren() or {}) do b:Destroy() end
     end
@@ -119,6 +119,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2i seat Parts and Start", fn = func
     check("Auto drive, no boat: flies to the dealer to buy one and stops when switched off", flying and last:find("^flying to") ~= nil and not B.busy,
         last .. " -> " .. tostring(B.last))
 
+    set("Sea/How to get there", "Sail the boat")
     -- 4. Start, no boat: step 2 buys at the dealer, step 3 boards, step 4 sails; then a shark; then off
     clearBoats()
     B.t, B.pauseUntil, B.fails, B.adopted = -1e9, 0, 0, nil
@@ -215,6 +216,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2i seat Parts and Start", fn = func
         tostring(B.last))
 
     -- put the world back
+    set("Sea/How to get there", "Fly me there (no boat)")
     SIM.stand()
     clearBoats()
     B.t, B.pauseUntil, B.fails, B.adopted = -1e9, 0, 0, nil
