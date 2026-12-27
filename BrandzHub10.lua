@@ -16778,9 +16778,9 @@ local christmasTab = win.Tab("Christmas")
                     else
                         notify("Chimneys", "Santa has no prompt the hub can use: talk to him and take the gifts. Deliveries start in 8 seconds.", "ok")
                         deliverStatus.Set("Chimneys: accept the gifts from Santa now")
-                        local heard0 = C.learn.n
+                        local heard0 = C.learn.added
                         if not hold(8, run) then return end
-                        heard = C.learn.n - heard0
+                        heard = C.learn.added - heard0
                     end
                 end
                 -- a tool that showed up while at Santa is what he handed over, whatever its name
@@ -16888,7 +16888,8 @@ local christmasTab = win.Tab("Christmas")
         -- CE.LearnSeconds after you reach Santa, a chimney, a chimney room or a present, or after your gift tools or Candy
         -- change (the calls of the 3 s before count too), is logged and saved to CE.LearnFile. The best call per job is
         -- sent by the chimney round: to Santa when he has no prompt, at each chimney, to each present of a chimney room.
-        local L = { on = false, calls = {}, recent = {}, shapes = {}, best = {}, n = 0, untilT = 0, replays = 0, t0 = os.clock() }
+        -- n: calls seen in a window; added: calls written to the list (a call the game repeats is written 3 times at most)
+        local L = { on = false, calls = {}, recent = {}, shapes = {}, best = {}, n = 0, added = 0, untilT = 0, replays = 0, t0 = os.clock() }
         C.learn, X.xmasLearn, X.xmasC = L, L, C
         local function wordy(v, depth)
             if type(v) == "string" then return nameHas(v, CE.LearnWords) end
@@ -16968,6 +16969,7 @@ local christmasTab = win.Tab("Christmas")
             r.short = path .. ":" .. c.method .. "(" .. table.concat(parts, ", ") .. ")"
             if #L.calls >= 80 then table.remove(L.calls, 1) end
             L.calls[#L.calls + 1] = r
+            L.added = L.added + 1
             L.dirty = true
             Log.add("christmas", string.format("learn [%s] %s", r.ctx, r.short))
             -- a gift tool seen just before this record (the hook hands calls over a moment late) counts for it
@@ -17100,7 +17102,7 @@ local christmasTab = win.Tab("Christmas")
             end
         end, "Needs hookmetamethod (Delta). Logs and saves what the game sends when you talk to Santa, use a chimney or pick up a present by hand; the chimney round sends it again")
         christmasTab.Button("Forget learned Christmas calls", function()
-            L.calls, L.recent, L.shapes, L.best, L.n, L.change = {}, {}, {}, {}, 0, nil
+            L.calls, L.recent, L.shapes, L.best, L.n, L.added, L.change = {}, {}, {}, {}, 0, 0, nil
             notify("Learn Christmas calls", "Forgotten.", "ok")
         end)
         -- sends the learned call of a job ("santa", "chimney" or "present") with target in place of the object it named.
