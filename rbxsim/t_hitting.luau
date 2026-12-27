@@ -449,6 +449,27 @@ addTest({ name = "best measured weapon (9.2i)", fn = function(H, reg, set, check
     check("best weapon: the state line names it", X.stateText():find("best Melee", 1, true) ~= nil, X.stateText())
     set("Farm/Auto farm nearest (any mob)", false)
     set("Farm/Hit storm", false)
+    -- fast attack at a picked speed (X.speedRamp checks each step): a weaker weapon under test must not read as
+    -- "hits at this speed stopped counting", which slows down for 20 s or more (X.capSpeed)
+    SIM.rules.weaponDmg = { Melee = 10, Sword = 40, ["Demon Fruit"] = 25 }
+    local hs0 = State.hitSpeed
+    arena(3, 1e7)
+    set("Farm/Hit speed", "Fast")
+    set("Farm/Weapon", "Best measured")
+    set("Farm/Auto farm nearest (any mob)", true)
+    local caps0, m1, r0 = X.fast.caps or 0, #SIM.hubLog, X.bw.rounds
+    X.bw.nextT = 0
+    t0 = SIM.now
+    while SIM.now - t0 < 90 and X.bw.rounds < r0 + 1 do SIM.run(0.5) end
+    SIM.run(3)
+    local capped
+    for i = m1 + 1, #SIM.hubLog do if string.find(SIM.hubLog[i], "stopped counting", 1, true) then capped = SIM.hubLog[i] end end
+    check("best weapon with fast attack at Fast: measured at the picked speed, no false speed cap", X.bw.rounds > r0 and X.bw.cur == "Sword"
+        and (X.fast.caps or 0) == caps0 and not capped and X.fast.speed == X.speedModes.Fast,
+        string.format("%d round(s) in %.0f s, best %s, speed %s, caps %d -> %d, %s | %s", X.bw.rounds - r0, SIM.now - t0, tostring(X.bw.cur),
+            tostring(X.speedNames[X.fast.speed]), caps0, X.fast.caps or 0, tostring(capped), X.bwStatus()))
+    set("Farm/Auto farm nearest (any mob)", false)
+    set("Farm/Hit speed", hs0)
     set("Farm/Weapon", "Melee")
     SIM.rules.weaponDmg = nil
     fruit:Destroy()

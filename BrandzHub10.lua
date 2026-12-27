@@ -7307,8 +7307,15 @@ end
 -- the type to hold now; activeWeaponType asks this while "Weapon" is "Best measured"
 function X.bwType()
     local B, now = X.bw, os.clock()
-    if B.phase == "idle" and now >= B.nextT and (farmActive() or X.focus) and (X.fast.phase == "use" or (State.storm and X.storm.conn))
-        and B.paceT and now - B.paceT >= 3 then
+    local storming = State.storm and X.storm.conn
+    local due = B.phase == "idle" and now >= B.nextT and (farmActive() or X.focus) and (X.fast.phase == "use" or storming)
+    B.dueT = due and (B.dueT or now) or nil
+    -- fast attack has climbed to the speed you picked (or its cap): tests pause the climb (X.bwFeed)
+    local forced = not storming and X.forcedSpeed()
+    local top = not forced or forced <= X.startSpeed or X.fast.speed >= forced
+    -- and the pace held for 3 s; or the round has waited 60 s for both (a pace that never settles must not stop it)
+    if due and ((top and B.paceT and now - B.paceT >= 3) or now - B.dueT > 60) then
+        B.dueT = nil
         local list = X.bwOwned()
         if #list <= 1 then
             B.cur, B.nextT = list[1] or B.cur, now + 60 -- nothing to compare: look again in a minute
@@ -7338,6 +7345,7 @@ function X.bwDone(now)
         if r and (not bestRate or r > bestRate) then best, bestRate = wt, r end
     end
     B.phase, B.rounds, B.rates = "idle", B.rounds + 1, B.res
+    B.calmUntil = now + 2.5 -- the switch back to the best weapon
     X.storm.winMobs = -1
     if best and bestRate > 0 then
         B.cur = best
@@ -7363,6 +7371,12 @@ function X.bwFeed(now, lost)
         B.pace, B.paceT = pace, now
         if B.phase == "measure" and B.t > 0 and B.restarts < 3 then B.t, B.dmg, B.restarts = 0, 0, B.restarts + 1 end
     end
+    -- while weapons are tested and for a moment after the round, fast attack's damage-rate checks wait: a weaker
+    -- weapon under test must not read as "hits at this speed stopped counting" (X.speedRamp would call X.capSpeed and
+    -- slow down for 20 s or more), and no faster speed is probed with it (X.probeFaster). Its no-damage check stays.
+    local calm = now < (B.calmUntil or 0)
+    if B.phase == "measure" or calm then f.fw, f.usedT = nil, now end
+    if calm then f.idle, X.storm.hurtT, X.god.hurtT = 0, now, now end
     if B.phase ~= "measure" then return end
     if State.weaponType ~= "Best measured" then B.phase = "idle" return end
     local wt = B.list[B.idx]
