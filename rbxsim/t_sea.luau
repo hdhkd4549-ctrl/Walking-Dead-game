@@ -19,12 +19,7 @@ table.insert(SIM.extraTests, { name = "sea 9.2h", fn = function(H, reg, set, che
     local function clearBoats()
         for _, b in ipairs(workspace:FindFirstChild("Boats") and workspace.Boats:GetChildren() or {}) do b:Destroy() end
     end
-    local function stand()
-        local h = SIM.char.Humanoid
-        local s = D(h).seatPart
-        if s then D(s).occupant = nil end
-        D(h).seatPart = nil
-    end
+    local function stand() SIM.stand() end -- 9.2i: also off a seat Part (Sit and its weld)
     local function angle(a, b) return math.deg(math.acos(math.clamp(a.Unit:Dot(b.Unit), -1, 1))) end
     local function owned(pos, value, class)
         local b, seat = SIM.spawnBoat(pos)
@@ -83,15 +78,15 @@ table.insert(SIM.extraTests, { name = "sea 9.2h", fn = function(H, reg, set, che
     local r3 = X.sitOnBoat(b1)
     SIM.run(0.4)
     check("sea: in someone else's boat it stands up first instead of carrying that boat off",
-        r3 == false and SIM.char.Humanoid.SeatPart ~= s3 and (b3:GetPivot().Position - p3).Magnitude < 1,
-        tostring(r3) .. " | seat " .. tostring(SIM.char.Humanoid.SeatPart))
+        r3 == false and SIM.seatOf() ~= s3 and (b3:GetPivot().Position - p3).Magnitude < 1,
+        tostring(r3) .. " | seat " .. tostring(SIM.seatOf()))
     local t0, sat = SIM.now, false
     while SIM.now - t0 < 8 do
         if X.sitOnBoat(b1) then sat = true break end
         SIM.run(0.25)
     end
-    check("sea: then it boards your own boat", sat and SIM.char.Humanoid.SeatPart ~= nil and SIM.char.Humanoid.SeatPart:IsDescendantOf(b1),
-        tostring(SIM.char.Humanoid.SeatPart and SIM.char.Humanoid.SeatPart:GetFullName()))
+    check("sea: then it boards your own boat", sat and SIM.seatOf() ~= nil and SIM.seatOf():IsDescendantOf(b1),
+        tostring(SIM.seatOf() and SIM.seatOf():GetFullName()))
     b3:Destroy()
 
     -- 3. purchases: a new boat whose Owner value is in a format the hub does not know is taken, not bought again
@@ -268,8 +263,8 @@ table.insert(SIM.extraTests, { name = "sea 9.2h", fn = function(H, reg, set, che
     SIM.realPrint("  info  " .. tostring(text:match("[^\n]*aim test[^\n]*")))
 
     -- 7. unload pieces: boat collisions and the camera come back (X.seaUnload runs once; armed again for the real unload)
-    local hh = SIM.char.Humanoid
-    if not (hh.SeatPart and hh.SeatPart:IsDescendantOf(b4)) then stand() SIM.sit(s4) end
+    local cur = SIM.seatOf()
+    if not (cur and cur:IsDescendantOf(b4)) then stand() SIM.sit(s4) end
     local last = os.clock()
     for _ = 1, 10 do
         SIM.run(1 / 30)

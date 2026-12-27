@@ -646,6 +646,10 @@ end
 SIM.sig = sig
 function SIM.fire(inst, name, ...) local s = D(inst)._sig[name] if s then s:Fire(...) end end
 
+-- 9.2i: properties only a Seat / VehicleSeat has; reading or writing them on another part errors as in Roblox
+-- ('Occupant is not a valid member of Part "Workspace.Boats.Beast Hunter.VehicleSeat"', the user's in-game log)
+SIM.seatOnly = { Occupant = true, Throttle = true, ThrottleFloat = true, Steer = true, SteerFloat = true, MaxSpeed = true,
+    Torque = true, TurnSpeed = true, Disabled = true, HeadsUpDisplay = true }
 local propOverMethod = { Humanoid = { Sit = true } } -- Humanoid.Sit is a property, Seat:Sit() a method
 InstMt.__index = function(inst, k)
     local d = D(inst)
@@ -665,6 +669,9 @@ InstMt.__index = function(inst, k)
     if v ~= nil then return v end
     if eventNames[k] then return sig(inst, k) end
     for _, ch in ipairs(d._children) do if D(ch).Name == k then return ch end end
+    if SIM.seatOnly[k] and isA(cls, "BasePart") and not (isA(cls, "Seat") or isA(cls, "VehicleSeat")) then
+        error(k .. " is not a valid member of " .. cls .. ' "' .. methods.GetFullName(inst) .. '"', 2)
+    end
     return nil
 end
 local function setParent(inst, parent)
@@ -713,6 +720,10 @@ InstMt.__newindex = function(inst, k, v)
     local d = D(inst)
     if k == "Parent" then setParent(inst, v) return end
     if readOnly[k] then error(k .. " is read-only", 2) end
+    local cls = d.ClassName
+    if SIM.seatOnly[k] and isA(cls, "BasePart") and not (isA(cls, "Seat") or isA(cls, "VehicleSeat")) then
+        error(k .. " is not a valid member of " .. cls .. ' "' .. methods.GetFullName(inst) .. '"', 2)
+    end
     local setter0 = SIM.setters[d.ClassName]
     -- a name that is a method on one class can be a property on another (Seat:Sit() vs Humanoid.Sit)
     if methods[k] and not (setter0 and setter0[k]) then error("cannot assign to method " .. k, 2) end
@@ -1067,6 +1078,10 @@ classGetters.VehicleSeat = {
 }
 classGetters.Seat = classGetters.VehicleSeat
 function methods.Sit(seat, hum)
+    local cls = D(seat).ClassName
+    if not (isA(cls, "Seat") or isA(cls, "VehicleSeat")) then
+        error("Sit is not a valid member of " .. cls .. ' "' .. methods.GetFullName(seat) .. '"', 2)
+    end
     D(hum).seatPart = seat
     D(seat).occupant = hum
     local ch = D(hum).Parent
@@ -1117,6 +1132,7 @@ SIM.setters.Humanoid = {
             d.seatPart = nil
             if D(sp).occupant == inst then D(sp).occupant = nil end
         end
+        if not v and SIM.standUp then SIM.standUp(inst) end
     end,
 }
 SIM.setters.Player = {
