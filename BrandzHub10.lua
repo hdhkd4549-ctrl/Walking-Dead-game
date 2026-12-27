@@ -2957,6 +2957,7 @@ end
 -- that contain it, without the ones that name another quest's mob. 9.2m took every name that contains it, and "Bandit" is
 -- also inside Desert, Snow and Sky Bandit: an empty first camp sent you to their islands ("it just starts flying you to no where").
 function QuestDB.spawnsOf(mob)
+    mob = X.baseName(mob)
     local exact, like = {}, {}
     local spawns = Res.EnemySpawns()
     for _, sp in ipairs(spawns and spawns:GetChildren() or {}) do
@@ -3449,7 +3450,7 @@ function Farm.placesFor(mobName)
     end
     if #out > 0 then return out, false, n > 0 and "spawn points" or "seen here before" end
     -- 9.2n: never seen and not loaded from here: the camp in the First Sea table
-    local f = mobName and QuestDB.fallback(QuestDB.byMob[mobName])
+    local f = mobName and QuestDB.fallback(QuestDB.byMob[X.baseName(mobName)])
     if f then return { f.camp }, false, "First Sea table" end
     -- nothing known yet: look on every island of this sea
     local names = {}
@@ -3676,8 +3677,9 @@ end
 -- GuideModule.Data.NPCList: recalled layout (key or .Position = place, .Levels = required levels). Only used when it matches.
 function QuestDB.guideFor(q)
     if QuestDB.guide == nil then
-        QuestDB.guide = false
         local m = ReplicatedStorage:FindFirstChild("GuideModule")
+        if not m then return nil end -- 9.2n: it may come later (9.2m looked once per session)
+        QuestDB.guide = false
         local ok, data = pcall(function() return m and m:IsA("ModuleScript") and require(m) or nil end)
         local list = ok and type(data) == "table" and type(data.Data) == "table" and data.Data.NPCList
         if type(list) == "table" then
@@ -4023,7 +4025,7 @@ function QuestDB.take(q, run)
     end
     -- asked at a known giver, but no window can confirm it: assume it worked and ask again after the kills
     local function assumed()
-        if not (QuestDB.blind and note.asked > 0) then return false end
+        if not (QuestDB.blind and note.asked > 0 and alive()) then return false end
         -- 9.2n: and say so once, with the answer: on such a build a refusal looks the same
         Farm.why("blind:" .. key, string.format("quest %s asked at %s, the server answered \"%s\", but no quest window shows it. Farming %s as if it were taken, asking again after %s kills",
             name, tostring(note.tried[#note.tried]), string.sub(tostring(note.answer), 1, 80), q.mob, tostring(q.count or 8)))
@@ -4064,6 +4066,10 @@ function QuestDB.failText(q, note)
     local name = string.format("quest %s #%s (%s, from level %.0f)", q.quest, tostring(q.index), q.mob, q.minLevel or 0)
     local tried = note and #note.tried > 0 and table.concat(note.tried, "; ") or "nothing yet"
     local answer = "\"" .. string.sub(tostring(note and note.answer), 1, 80) .. "\""
+    if note and note.died then
+        QuestDB.short = "you died on the way to its giver"
+        return string.format("you died %d times on the way to the giver of %s", note.died, name)
+    end
     if note and note.asked > 0 and not note.noNpc then
         QuestDB.short = "the server refused it, answer " .. answer
         return string.format("%s was refused, the server answered %s. Asked at: %s", name, answer, tried)
@@ -4170,7 +4176,7 @@ function QuestDB.keep(q)
             QuestDB.accepted = QuestDB.accepted + 1
             QuestDB.gotKey, QuestDB.gotKills, QuestDB.gotT = key, Farm.killsBy[X.baseName(q.mob)] or 0, os.clock()
             Farm.qRetry, Farm.qRetryKey = 0, nil
-            QuestDB.fails[key], QuestDB.fell, QuestDB.reason = nil, 0, nil
+            QuestDB.fails[key], QuestDB.fell, QuestDB.reason, QuestDB.diedOnWay = nil, 0, nil, 0
             X.questHistory[#X.questHistory + 1] = os.date("%H:%M:%S") .. " " .. key .. " accepted"
             return
         end
@@ -4178,9 +4184,13 @@ function QuestDB.keep(q)
         local hum = getHum()
         if ok and not (hum and hum.Health > 0) then
             QuestDB.diedOnWay = (QuestDB.diedOnWay or 0) + 1
-            Log.add("quest", key .. ": you died on the way to its giver, going again after the respawn")
-            Farm.qRetry = 0
-            return
+            if QuestDB.diedOnWay < 3 then
+                Log.add("quest", key .. ": you died on the way to its giver, going again after the respawn")
+                Farm.qRetry = 0
+                return
+            end
+            -- a way that kills every time: the same as two refusals
+            run.note, QuestDB.diedOnWay, QuestDB.fails[key] = { asked = 0, tried = {}, died = QuestDB.diedOnWay }, 0, 1
         end
         if ok and (State.raidMode or not State.levelFarm) then return end -- another mode took over
         QuestDB.failed(q, key, run.note)
@@ -4302,6 +4312,12 @@ local function farmTick()
         end
         mobName = boostQ and boostQ.mob or nil
         Farm.boost = boostQ
+        -- 9.2n: a quest attempt that was under way when the boost began (level 10, or the next try) would keep flying you back
+        -- to its giver while the farm wants to go to the Skylands: it ends here
+        if boostQ and Farm.qRun then
+            Farm.qRun = nil
+            clearGoal("quest")
+        end
         if quest then
             quest = QuestDB.holdOpen(quest) or quest
             mobName = quest.mob
@@ -15411,6 +15427,7 @@ end, "Bosses work if they spawn in workspace.Enemies")
 local levelToggle
 levelToggle = farmTab.Toggle("Auto farm by level", false, function(v)
     if v then
+        QuestDB.reason = nil -- 9.2n: of an earlier run
         if QuestDB.count() == 0 then QuestDB.rebuild() end -- 9.2n: the game's module may have come after the hub started
         if QuestDB.count() == 0 then
             notify("Auto farm by level", "No quest data: " .. QuestDB.whyEmpty() .. ", and Config.Quests is empty. See Misc > Resolver status.", "warn")
@@ -21728,7 +21745,7 @@ end)()
     function X.ocBoostLevel(level)
         local B = Config.OneClickBoost
         if not (OC.on and State.ocBoost and level) then return nil end
-        -- 9.2n: those mobs were too strong (X.ocBoostWatch): the quests for the level until RetryLevels later
+        -- 9.2n: those mobs were too strong (X.ocBoostWatch), or never there: the quests for the level until RetryLevels later
         if OC.boostOff and level < OC.boostOff.untilLevel then return nil end
         if level >= B.FromLevel and level < (State.ocBoostUntil or B.UntilLevel) then return B.MobLevel end
         return nil
@@ -21738,24 +21755,26 @@ end)()
     -- level, One Click does the quests for the level instead, says so once, and tries again RetryLevels levels later.
     function X.ocBoostWatch(level, q)
         local B, now, mob = Config.OneClickBoost, os.clock(), X.baseName(q.mob)
-        local kills = (Farm.killsBy[mob] or 0) + (Farm.kills or 0)
+        -- two counters (deaths seen, own targets that died): either one is a kill
+        local seen, own = Farm.killsBy[mob] or 0, Farm.kills or 0
         local t = OC.trial
         if not t or t.mob ~= mob then
-            OC.trial = { mob = mob, level = level, kills = kills, deaths = OC.deaths or 0, t = now, last = now, near = 0, total = 0 }
+            OC.trial = { mob = mob, level = level, seen = seen, own = own, seen0 = seen, own0 = own, deaths = OC.deaths or 0, t = now, last = now, near = 0 }
             return false
         end
-        if now - t.last < 0.5 then return false end
-        local dt = math.min(now - t.last, 2)
+        local gap = now - t.last
+        if gap < 0.5 then return false end
         t.last = now
-        if level > t.level or kills > t.kills then
+        if gap > 5 then t.t = t.t + gap end -- a respawn or another mode in between does not count
+        if level > t.level or seen > t.seen or own > t.own then
             if level > t.level then t.deaths = OC.deaths or 0 end
-            t.total = t.total + math.max(kills - t.kills, 0)
-            t.level, t.kills, t.t, t.near = level, kills, now, 0
+            t.level, t.t, t.near = level, now, 0
         end
+        t.seen, t.own = seen, own
         local hrp, tg = getHRP(), Farm.target
         local root = tg and tg.Parent and tg:FindFirstChild("HumanoidRootPart")
         local at = root and root.Position or (Farm.pt and Farm.pt.pos)
-        if hrp and at and (hrp.Position - at).Magnitude < 200 then t.near = t.near + dt end
+        if hrp and at and (hrp.Position - at).Magnitude < 200 then t.near = t.near + math.min(gap, 2) end
         local why
         local died = (OC.deaths or 0) - t.deaths
         if died > B.MaxDeaths then why = string.format("you died %d times at %s without a level", died, mob)
@@ -21767,7 +21786,7 @@ end)()
         Farm.target, Farm.pt = nil, nil
         clearGoal("hover")
         clearGoal("spawn")
-        notify("One Click", string.format("Level %.0f: %s: the level %.0f mobs are too strong for now. Doing the quests for your level instead%s.", level, why,
+        notify("One Click", string.format("Level %.0f: %s: the level %.0f mobs do not work for you right now. Doing the quests for your level instead%s.", level, why,
             q.minLevel or B.MobLevel, again < last and string.format(", next try at level %.0f", again) or ""), "warn")
         return true
     end
@@ -21804,7 +21823,7 @@ end)()
         local q, t = QuestDB.pick(B.MobLevel - (tonumber(State.questOffset) or 0)), OC.trial
         if not (q and t) then return "off, no mobs above your own quest are known here" end
         return string.format("ON until level %d: %s (level %.0f), without a quest on purpose | %d kills, %d deaths, %.0f s beside them since the last kill or level", last, q.mob, q.minLevel or 0,
-            t.total, (OC.deaths or 0) - t.deaths, t.near)
+            math.max((Farm.killsBy[t.mob] or 0) - t.seen0, (Farm.kills or 0) - t.own0, 0), (OC.deaths or 0) - t.deaths, t.near)
     end
     local function setReg(key, v)
         local e = X.regFind(key)
@@ -21814,7 +21833,10 @@ end)()
     end
     tab.Section("Level farm")
     tab.BigButton("Auto farm to max", "Quests • right sea • no hit cooldown", function() OC.tapMax() end, "trend")
-    tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v) State.ocBoost = v end,
+    tab.Toggle("From level " .. Config.OneClickBoost.FromLevel .. ": farm the level " .. Config.OneClickBoost.MobLevel .. " mobs", true, function(v)
+            State.ocBoost = v
+            OC.trial, OC.boostOff, OC.boostTold = nil, nil, nil -- 9.2n: switched on again = a new try
+        end,
         "The level " .. Config.OneClickBoost.MobLevel .. " quest's mobs (Sea 1: the Skylands), without their quest, until the level below; then quests for your level as usual")
     State.ocBoostUntil = State.ocBoostUntil or Config.OneClickBoost.UntilLevel
     tab.Slider("Farm the level " .. Config.OneClickBoost.MobLevel .. " mobs until level", Config.OneClickBoost.FromLevel + 5, Config.OneClickBoost.MobLevel,

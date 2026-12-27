@@ -259,7 +259,9 @@ function W.fresh(level, team, at)
     local X, State, Farm = H.X, H.State, H.Farm
     local Q, OC = X.questDB, X.oc
     local lp = game:GetService("Players").LocalPlayer
-    if OC.on then SIM.spawnThread(OC.tapMax) SIM.run(0.5) end
+    -- One Click off: a tap while its farm is already off starts it again, so tap until it is off
+    for _ = 1, 3 do if OC.on then SIM.spawnThread(OC.tapMax) SIM.run(1) end end
+    assert(not OC.on, "One Click did not stop")
     W.set("Farm/Auto farm by level", false)
     W.set("Farm/Auto farm nearest (any mob)", false)
     SIM.run(0.3)
@@ -285,7 +287,7 @@ function W.fresh(level, team, at)
     Q.remoteTries, Q.remoteOk, Q.accepted, Q.asked, Q.last = nil, nil, 0, 0, "nothing asked yet"
     Farm.qRun, Farm.qRetry, Farm.qFails, Farm.pt, Farm.target = nil, 0, 0, nil, nil
     Farm.spots, Farm.seen, Farm.killsBy, Farm.blacklist = {}, {}, {}, {}
-    Farm.noQuestT, Farm.noSpotT, Farm.boost = nil, nil, nil
+    Farm.noQuestT, Farm.noSpotT, Farm.boost, Farm.noBring = nil, nil, nil, nil
     Farm.wet.cells = {}
     -- 9.2n's own memory
     Q.fails, Q.picked, Q.reason, Q.short, Q.fell, Q.diedOnWay = {}, {}, nil, nil, 0, nil
@@ -293,6 +295,7 @@ function W.fresh(level, team, at)
     Farm.menuT, Farm.teamT, Farm.teamTries, Farm.teamAnswer, Farm.deaths = nil, nil, nil, nil, 0
     OC.boostTold, OC.trial, OC.boostOff, OC.deaths = nil, nil, nil, 0
     X.guard.flee, X.guard.dodge, X.guard.lift, X.guard.noFlee = false, false, 0, 0
+    X.guard.pullMax, X.guard.pullT = 30, 0 -- after a death fewer mobs are pulled for some minutes: not for the next test
     SIM.level.Value = level
     if at then
         SIM.placePlayer(at)
@@ -493,6 +496,8 @@ run("low level: spawn points, table and guide (9.2n)", function(H, reg, set, che
     odd.CFrame = CFrame.new(-1460, 40, 30)
     local mp = Farm.placesFor("Monkey")
     check("spawn points: an unknown name form is still found by the mob's name", #mp == 1 and (mp[1] - odd.Position).Magnitude < 1, #mp .. " places")
+    mp = Farm.placesFor("Monkey [Lv. 14]")
+    check("spawn points: a mob name with its level tag finds them too", #mp == 1 and (mp[1] - odd.Position).Magnitude < 1, #mp .. " places")
     only:Destroy()
     W.sp.Parent = W.wo
 
@@ -531,7 +536,7 @@ run("low level: spawn points, table and guide (9.2n)", function(H, reg, set, che
     Q.givers["JungleQuest:1"] = V(1000, 20, 1700)
     farmOn(set)
     local t = W.till(80, function() return W.took("JungleQuest:1") ~= nil end)
-    local _, first = nil, srv.starts[1]
+    SIM.run(2) -- the hub sees the quest window a moment later
     W.say("a wrong learned giver")
     check("giver order: a learned giver that is wrong is tried, then the table's island", t ~= nil, tostring(Farm.status))
     check("giver order: what worked is remembered in its place", t ~= nil and Q.givers["JungleQuest:1"] and (Q.givers["JungleQuest:1"] - QUESTS.JungleQuest.npc).Magnitude < 30, tostring(Q.givers["JungleQuest:1"]))
@@ -560,8 +565,8 @@ run("low level: One Click's boost and what happens when it does not work (9.2n)"
     t = W.till(260, function() return W.took("JungleQuest:1") ~= nil and (srv.kills.Monkey or 0) >= 1 end)
     W.say("boost without a kill")
     check("boost without a kill: it changes to the quest for level 12", t ~= nil, (t and string.format("%.0f s", t) or "not within 260 s") .. " | " .. tostring(Farm.status))
-    local line = W.log("Sky Bandit") and W.log("quests for your level")
-    check("boost without a kill: it says so in plain words", line ~= nil and string.find(line, "One Click", 1, true) ~= nil, tostring(line))
+    local line = W.log("no kill of Sky Bandit")
+    check("boost without a kill: it says so in plain words", line ~= nil and line:find("Doing the quests for your level instead, next try at level 17", 1, true) ~= nil, tostring(line))
     SIM.run(20)
     check("boost without a kill: it says it once", W.count("no kill") == 1, W.count("no kill") .. " lines")
     check("boost without a kill: it stays with the quest", X.ocBoostLevel(12) == nil and W.path():sub(-6) == "Jungle", W.path())
@@ -569,10 +574,14 @@ run("low level: One Click's boost and what happens when it does not work (9.2n)"
     srv.hp["Sky Bandit"] = nil
     srv.boostExp = 1
     local m2 = #SIM.hubLog
+    -- the level comes while a quest attempt is under way, before its flight: it must not take him back to its giver
+    Q.remoteTries, Q.remoteOk = 0, nil
+    local under = W.till(90, function() return Farm.qRun ~= nil and tostring(Farm.status):find("from here", 1, true) ~= nil end)
     SIM.level.Value = retry
     t = W.till(90, function() return (srv.kills["Sky Bandit"] or 0) >= 1 end)
     W.say("boost tried again")
-    check("boost: tried again after " .. tostring(B.RetryLevels) .. " levels", B.RetryLevels ~= nil and t ~= nil and W.log("again", m2) ~= nil, tostring(W.log("One Click", m2)))
+    check("boost: tried again after " .. tostring(B.RetryLevels) .. " levels, also in the middle of a quest attempt", B.RetryLevels ~= nil and under ~= nil and t ~= nil and W.log("again", m2) ~= nil,
+        (t and string.format("%.0f s", t) or "not within 90 s") .. " | " .. tostring(W.log("One Click", m2)))
 
     -- 3. he dies there again and again
     W.fresh(12, "Pirates", SPAWN.pirate)
@@ -582,7 +591,7 @@ run("low level: One Click's boost and what happens when it does not work (9.2n)"
     t = W.till(200, function() return W.took("JungleQuest:1") ~= nil end)
     W.say("boost that kills")
     check("boost that kills: after a few deaths it does the quest for level 12", t ~= nil and SIM.deaths - d0 <= 5, string.format("%d deaths, %s", SIM.deaths - d0, tostring(Farm.status)))
-    check("boost that kills: it says how often he died", W.log("died") ~= nil, tostring(W.log("One Click", W.mark)))
+    check("boost that kills: it says how often he died", W.log("you died 3 times at Sky Bandit without a level") ~= nil, tostring(W.log("died")))
     srv.deadly = nil
 
     -- 4. the rule's own edges are as before
@@ -745,7 +754,7 @@ run("low level: no team, deaths, no quest window (9.2n)", function(H, reg, set, 
     -- 3. dying on the way to the giver is no refusal
     W.fresh(12, "Pirates", SPAWN.pirate)
     farmOn(set)
-    for _ = 1, 3 do
+    for _ = 1, 2 do
         SIM.run(2.5)
         SIM.char.Humanoid.Health = 0
         SIM.run(1.6)
@@ -753,6 +762,31 @@ run("low level: no team, deaths, no quest window (9.2n)", function(H, reg, set, 
     t = W.till(60, function() return W.took("JungleQuest:1") ~= nil end)
     W.say("deaths on the way")
     check("death on the way: not counted as a refused quest", t ~= nil and next(Q.pauseUntil) == nil, tostring(Farm.status))
+    -- but a way that kills every time must not go on for ever
+    W.fresh(12, "Pirates", SPAWN.pirate)
+    farmOn(set)
+    local dead = 0
+    t = W.till(120, function()
+        local hum, root = SIM.char:FindFirstChild("Humanoid"), SIM.char:FindFirstChild("HumanoidRootPart")
+        if hum and root and hum.Health > 0 and (root.Position - SPAWN.pirate).Magnitude > 900 then
+            hum.Health = 0
+            dead = dead + 1
+        end
+        return W.took("BanditQuest1:1") ~= nil
+    end)
+    W.say("a way that kills")
+    local said = W.log("you died 3 times on the way to the giver of quest JungleQuest #1")
+    check("a way that kills every time: after 3 deaths a lower quest, and it is said", t ~= nil and dead == 3 and said ~= nil and said:find("[warn]", 1, true) ~= nil, dead .. " deaths, " .. tostring(said))
+
+    -- switched off while it asks, on a build without a quest window: nothing is assumed or said after that
+    W.fresh(12, "Pirates", SPAWN.pirate)
+    W.setGui("none")
+    farmOn(set)
+    t = W.till(60, function() return W.asks("JungleQuest:1") >= 2 end)
+    set("Farm/Auto farm by level", false)
+    local mark = #SIM.hubLog
+    SIM.run(3)
+    check("switched off while it asks: no word about a quest afterwards", t ~= nil and W.log("no quest window shows it", mark) == nil and not tostring(Farm.status):find("asked at", 1, true), tostring(Farm.status))
 
     -- 4. a build where nothing on screen shows the quest: taken, farmed, and dropped before the next one
     W.fresh(12, "Pirates", SPAWN.pirate)
