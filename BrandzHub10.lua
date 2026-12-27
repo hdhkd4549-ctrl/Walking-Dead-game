@@ -18603,7 +18603,13 @@ end)()
         if OC.on and OC.startLevel and lv and os.clock() - OC.startT > 60 then
             rate = string.format(" | %.0f levels/hour", (lv - OC.startLevel) / ((os.clock() - OC.startT) / 3600))
         end
-        if OC.on and not farming() and not OC.moving and os.clock() - OC.startT > 2 then
+        -- 9.2i: a Christmas priority job that paused One Click's farm is not "another feature": One Click waits for it.
+        -- Switching off here left the job's end to turn the farm back on without One Click (the user's Delta log:
+        -- One Click stopped, then "Auto farm: Pick a mob first").
+        local held = X.xmasPriority and X.xmasPriority.holds and X.xmasPriority.holds(OC.farms)
+        if OC.on and held then
+            status.Set("Auto farm to max: paused while " .. tostring(X.xmasPriority.owner or "a priority job") .. " runs")
+        elseif OC.on and not farming() and not OC.moving and os.clock() - (OC.startT or 0) > 2 then
             OC.on, OC.run = false, nil
             status.Set("Auto farm to max: OFF (another feature took over, tap to start again)")
         elseif OC.on and farming() then
