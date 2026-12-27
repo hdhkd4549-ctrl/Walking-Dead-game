@@ -10447,6 +10447,13 @@ function X.standDist(i)
     local c = X.stands[i] or X.stands[1]
     return math.min(State.height, c.stand or State.height)
 end
+-- 9.2n: whether stand i lies within the distance hits were learned to count at (X.mh.cut). One beyond it is not worth a try:
+-- X.standoff holds you lower anyway, so the try "worked" without going up, and the storm ended on the highest stand. When the
+-- distance was then forgotten, that was 25 studs, where nothing landed (sim, after a flight back from the quest giver)
+function X.standOpen(i)
+    local cut = X.mh and X.mh.cut
+    return not cut or math.min(State.height, X.stands[i].stand or State.height) < cut
+end
 function X.standoff()
     local c = X.stands[X.fast.stand]
     local height = math.min(State.height, c.stand or State.height)
@@ -11133,7 +11140,7 @@ function X.recheck(now)
     for _, m in ipairs(X.hitMethods()) do
         if m ~= b.method then f.plan[#f.plan + 1] = { method = m, stand = b.stand, speed = speedFor(m, trialSpeed(X.startSpeed)) } end
     end
-    if b.stand > 1 then f.plan[#f.plan + 1] = vary(b, { stand = b.stand - 1 }) end
+    if b.stand > 1 and X.standOpen(b.stand - 1) then f.plan[#f.plan + 1] = vary(b, { stand = b.stand - 1 }) end
     setWay(f, table.remove(f.plan, 1), now)
 end
 local function top(list)
@@ -12270,7 +12277,7 @@ function X.paceCap()
     if sp and sp.pace > 0 then return math.max(2, (w.fine or 1) * 0.95 / sp.pace), true end
     return 0.95 / X.speeds[X.startSpeed].pace, false
 end
-function X.stormPace(now, dt, lost, quiet, perBeat, blind)
+function X.stormPace(now, dt, lost, quiet, perBeat, blind, flying)
     local S, measuring = X.storm, X.bw.phase == "measure"
     if not State.stormAuto then S.pace = nil return true end
     local P, lag = S.pace, X.hitLag(now)
@@ -12307,8 +12314,9 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
     P.seenT = now
     local T, per = P.try, lost / math.max(S.mobs, 1)
     local still = now - (quiet and P.hurtT or math.max(P.hurtT, S.standT or -1e9))
-    if measuring or blind then
-        -- the damage changes with the weapon under test, or cannot be told from the swing's: the pace stays
+    if measuring or blind or flying then
+        -- the damage changes with the weapon under test, or cannot be told from the swing's, or you are not there yet: the
+        -- pace stays
         if T then P.rate, P.try, P.changeT = T.from, nil, now end
         P.hurtT, P.refT, P.refD = now, 0, 0
     elseif T then
@@ -12338,12 +12346,19 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
                 P.changeT, P.hurtT, S.hurtT = now, now, now
                 S.tryStep, S.tryAt = 2, now
             end
-        elseif now - P.cutT > 1.5 then
+        elseif now - P.cutT > 1.5 and P.rate > 2 then
+            -- (at 2 a second there is nothing left to cut. A "cut" there every 1.5 s started the 3 s after a change of the pace
+            -- again and again, in which X.stormStand waits: it never moved, no hit for the rest of a run in the sim)
             if P.good > 10 then
                 P.back = P.back or P.rate
                 P.rate = math.max(2, P.rate / 2)
             else
-                -- the pace that just stopped counting is not tried again soon
+                -- the pace that just stopped counting is not tried again soon. Once a minute it gets the benefit of the
+                -- doubt (a short pause of the server, hits at a copy of a pulled mob, only an enemy left that cannot be
+                -- hurt): what was in use before the first cut is kept, see below
+                if P.landed then
+                    P.before = now - (P.onceT or -1e9) > 60 and { rate = P.rate, gap = S.tryGap, step = S.tryStep, at = S.tryAt } or nil
+                end
                 P.rate, P.back = math.max(2, P.rate * (P.landed and 0.7 or 0.5)), nil
                 S.tryGap = math.min(math.max((S.tryGap or 0) * 2, 30), 960)
                 S.tryStep, S.tryAt = 1.25, now + S.tryGap
@@ -12355,6 +12370,17 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind)
         P.rate, P.back, P.changeT, P.good, P.landed, P.refT, P.refD = P.back, nil, now, 5, false, 0, 0
     elseif still < 0.6 and now - P.changeT > lag then
         P.good, P.refT, P.refD = P.good + dt, P.refT + dt, P.refD + per
+        local b = P.before
+        if b and P.refT >= 2 and P.landed then
+            -- hits land again for 2 s: straight back to the pace from before the silence, and to its plan for faster tries.
+            -- If the damage stops again within 5 s, it was the pace after all (sim, a pause of 4 s after 6 s of hits: a third
+            -- of the damage for the rest of the fight without this)
+            P.before = nil
+            if b.rate > P.rate then
+                P.back, P.onceT = b.rate, now
+                S.tryGap, S.tryStep, S.tryAt = b.gap, b.step, math.max(b.at, now + 10)
+            end
+        end
         if P.refT > 4 then P.refT, P.refD = P.refT / 2, P.refD / 2 end
         if P.good > 10 and S.okRate ~= P.rate then
             S.okRate = P.rate
@@ -12379,11 +12405,13 @@ end
 -- (X.stands: your height, 16, 8, 5, then 4 beside). While hits land, after 60 s it tries one stand higher again.
 -- 9.2n: a stand that landed hits for 10 s is kept through a pause of 5 s; a higher stand that lands nothing is left again
 -- after about a second (it took 2) and tried again after twice the time (60 s up to 32 min).
-function X.stormStand(now, dt, lost, landedHere)
+-- Nothing seen on the way to a target counts for or against a stand (flying). The stand where hits landed last comes first in
+-- a search, and a search that ends at the closest one without a hit starts again there (else at 8 studs) after 4 s.
+function X.stormStand(now, dt, lost, landedHere, flying)
     local S, f = X.storm, X.fast
     if S.standN ~= f.stand then S.standN, S.standFor = f.stand, 0 end
+    if S.state ~= "hitting" or flying then S.hurtT = now return end
     if lost > 0 then S.hurtT, S.goodStand = now, f.stand end
-    if S.state ~= "hitting" then S.hurtT = now return end
     local still, moved, wait = now - S.hurtT, now - (S.standT or -1e9), X.hitLag(now) + 0.6
     if still < 0.6 then S.standFor = S.standFor + dt end
     if State.goal == nil then return end -- you stand where you want: nothing to move
@@ -12392,7 +12420,7 @@ function X.stormStand(now, dt, lost, landedHere)
             f.stand, S.upGap = S.upFrom, math.min((S.upGap or 60) * 2, 1920)
             S.upFrom, S.standT, S.hurtT, S.upAt = nil, now, now, now + S.upGap
             if S.pace then S.pace.hurtT = now + 0.3 end
-        elseif moved > 1.5 and still < 0.5 then
+        elseif moved > 1.5 and lost > 0 then
             S.upFrom, S.upGap, S.upAt = nil, 60, now + 10 -- it counts from up here as well
         end
         return
@@ -12409,9 +12437,13 @@ function X.stormStand(now, dt, lost, landedHere)
     local first = X.hitLag(now) + 0.6
     if still > (S.standFor > 10 and 5 or landedHere and 2 or first) and moved > (landedHere and 1.2 or first) and f.stand < #X.stands then
         if S.standFor > 10 then S.upGap, S.upAt = 60, now + 10 end -- it was a good place: back there soon
-        f.stand, S.standT, S.hurtT = f.stand + 1, now, now
-        Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff())))
-    elseif lost > 0 and f.stand > 1 and now >= (S.upAt or (S.standT or S.onT or now) + 60) and S.goodStand == f.stand and not (P and (P.try or now - P.changeT < 3)) then
+        f.stand, S.standT, S.hurtT = math.max(f.stand + 1, S.goodStand or 0), now, now
+        if now - (S.closeT or -1e9) > 5 then Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff()))) end
+        S.closeT = now
+    elseif f.stand == #X.stands and still > 4 and moved > 4 then
+        local good = S.goodStand or 3
+        f.stand, S.standT, S.hurtT, S.closeT = good < #X.stands and good or 3, now, now, now
+    elseif lost > 0 and f.stand > 1 and now >= (S.upAt or (S.standT or S.onT or now) + 60) and S.goodStand == f.stand and X.standOpen(f.stand - 1) and not (P and (P.try or now - P.changeT < 3)) then
         S.upFrom, f.stand, S.standT = f.stand, f.stand - 1, now -- higher is safer: try it again
     end
 end
@@ -12422,17 +12454,34 @@ function X.stormWeaponOk(tool)
     if wt ~= nil then return cfg.WeaponTypes[wt] == true end
     return tool.ToolTip ~= "Gun"
 end
--- the live enemies in range, and which one the calls aim at: X.focus (gift and chimney fights), the farm's target, else the first
+-- the live enemies in range, which one the calls aim at: X.focus (gift and chimney fights), the farm's target, else the first,
+-- and how far the nearest one is
 function X.stormCount(hrp, range, now)
-    local me, n, first = hrp.Position, 0, nil
+    local me, n, first, near = hrp.Position, 0, nil, math.huge
     for _, m in ipairs(X.foeList(now, X.storm.mobs == 0 and 0.04 or nil)) do -- nobody around: look more often, the next ones may come any moment
         local r, p = X.foe(m)
-        if r and (p - me).Magnitude <= range then
-            n = n + 1
+        local d = r and (p - me).Magnitude
+        if d and d <= range then
+            n, near = n + 1, math.min(near, d)
             if m == X.focus or (m == Farm.target and first ~= X.focus) or not first then first = m end
         end
     end
-    return n, first
+    return n, first, near
+end
+-- still on the way (or held up on it): no enemy is as near as this stand wants it, and the target is farther than from the
+-- spot over the middle of the group (X.packCenter). The storm names what is within 60 studs from there already; those misses
+-- made it give up a good stand and a good pace on every flight in (sim). At most 4 s at a time: whatever keeps you away for
+-- longer must not stop the search for a place where hits land.
+function X.stormFlying(hrp, dt)
+    local S, want, away = X.storm, (X.standoff()), false
+    if State.goal ~= nil and (S.near or 0) > want + 8 then
+        local t, pk = X.focus or Farm.target, X.pack
+        local _, at = X.foe(t)
+        local off = at and X.fast.stand == 1 and pk and pk.target == t and pk.at and (pk.at - at).Magnitude or 0
+        away = not at or (at - hrp.Position).Magnitude > math.sqrt(want * want + off * off) + 8
+    end
+    S.flyFor = away and (S.flyFor or 0) + dt or 0
+    return away and S.flyFor <= 4
 end
 -- pairs = { {model, part}, ... } for RegisterHit; recs = { {model=, part=}, ... } for the hub's own senders
 function X.stormTargets(hrp, range)
@@ -12540,7 +12589,7 @@ function X.stormFrame()
     local reach = X.mhReach(State.stormRange)
     if now - (S.countT or -1e9) >= (S.mobs == 0 and 0.04 or 0.1) then
         S.countT = now
-        S.mobs, S.first = X.stormCount(hrp, reach, now)
+        S.mobs, S.first, S.near = X.stormCount(hrp, reach, now)
     end
     local mobs = S.mobs
     if mobs == 0 then
@@ -12563,14 +12612,21 @@ function X.stormFrame()
         local kr, ks = X.keyRemotes()
         keyed = kr ~= nil and ks ~= nil
     end
-    X.stormStand(now, dt, callLost, landedHere) -- 9.2k: the calls' damage; a landing swing says nothing about the stand
     local god = State.hitSpeed == "God mode"
     local driven = State.goal ~= nil
+    local flying = X.stormFlying(hrp, dt) -- 9.2n
+    X.stormStand(now, dt, callLost, landedHere, flying) -- 9.2k: the calls' damage; a landing swing says nothing about the stand
     -- 9.2k: seconds without damage before the pace may slow down (nil: not yet, the stand moves first)
     local quiet = (not driven or X.fast.stand >= #X.stands) and 0.8 or (landedHere and 1.2) or nil
+    if flying then
+        quiet, S.callHurtT = nil, now
+    elseif S.flying then
+        X.god.hurtT = now
+    end
+    S.flying = flying
     if god and not X.godGate(now, blind and lost or callLost, true, quiet) then S.state = "hitting" return end
     local calls = god and 1 or X.stormLevel(now)
-    if not god and not X.stormPace(now, dt, callLost, quiet, keyed and 2 or 1, blind) then S.state = "hitting" return end
+    if not god and not X.stormPace(now, dt, callLost, quiet, keyed and 2 or 1, blind, flying) then S.state = "hitting" return end
     -- a call goes out on this frame
     if State.noCooldown then X.clearCooldown(now) end
     local pairsOut, recs
@@ -12645,8 +12701,9 @@ function X.godGate(now, lost, hasTargets, quiet)
                 G.liteT, G.liteUntil = now, now + G.liteHold
             end
             if G.landed or G.raised then G.bad, G.badT = G.rate, now end
+            if G.rate > 4.01 then G.changeT = now end -- 9.2n: at the slowest beat nothing changes: X.stormStand may move
             G.rate, G.cutT, G.holdUntil, G.hurtT, G.cuts = math.max(4, G.rate * 0.5), now, now + 10, now, G.cuts + 1
-            G.landed, G.raised, G.changeT = false, false, now
+            G.landed, G.raised = false, false
         end
     elseif now > G.holdUntil and now - G.upT > 2 and now - G.hurtT < 0.5 then
         -- 9.2k: the beat that stopped counting is not reached again for 60 s (85 % of it at most)
