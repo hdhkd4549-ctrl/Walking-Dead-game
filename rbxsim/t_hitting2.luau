@@ -31,6 +31,7 @@ local function pack(n, hp, center, radius)
 end
 local function freshHits(H)
     local X = H.X
+    if X.hitFresh then X.hitFresh() end -- 9.2n: each test here is another invented server: nothing learned from the one before
     SIM.flood.banUntil, SIM.flood.calls = -1e9, {}
     X.fast.stand = 1
     X.storm.level, X.storm.rates, X.storm.held, X.storm.holdUntil, X.storm.pace = 1, {}, false, 0, nil
