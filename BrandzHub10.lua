@@ -658,7 +658,34 @@ local Config = {
     -- hub's choice; all uncalibrated and unverified.
     -- 9.2j BackMatch (my choice): a jump counts as a pull-back only when it puts you within this many studs of a place you
     -- were at in the last 4 s; any other jump is the game moving you (chimney room, cannon, portal) and changes no speed
-    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json", BackMatch = 30 },
+    -- 9.2n: found faster and remembered. Measured in rbxsim against invented server rules (rbxsim/t_flight9n.luau): 9.2m
+    -- never saw a pull-back of less than 70 studs (at 350) and was pulled 226 times in 6 trips, and its +5 % after every
+    -- clean trip climbed back into the same pull-back again and again. All my choice, unverified in the real game:
+    --   Notice    a jump of more than this many studs back onto your own path counts as a pull-back
+    --   Step      one pull-back is enough now (9.2h wanted 3 in 10 s), unless the connection hung just before
+    --   Soft      the smaller step after a pull-back that came only after Rare s of clean flight; when the slower speed is
+    --             pulled just as soon, it was not the speed and the old one comes back (no more such steps for RareOff s)
+    --   Held      s of clean flight after which a speed counts as one that holds (fall back to it, not to Step)
+    --   Near      the speed that got pulled is the ceiling of the place: rise only to this share of it
+    --   FadeTrip, FadeHour   the ceiling fades by this share per clean trip and per hour, 4 times slower when it was met
+    --             twice, 9 times slower after the third time
+    --   SettleMax after a pull-back wait until the place stops changing (1.5 pings without a jump), at most this many s
+    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json", BackMatch = 30,
+        Notice = 5, Soft = 0.93, Rare = 8, RareOff = 600, Held = 4, Near = 0.94, FadeTrip = 0.02, FadeHour = 0.03, SettleMax = 2.5 },
+    -- 9.2n the flight itself (X.fl; every number is my choice, tuned only in rbxsim, unverified in the real game):
+    --   Ramp       s from standstill to the trip's speed, beginning with Start of it (trips of 150 studs and more; shorter
+    --              ways start at full speed); Brake: studs/s per s before the goal
+    --   Track, Soft   within Track studs of a goal that moves (an enemy, a player) follow it softly, Soft s behind
+    --   Hitch      a frame longer than this (and 4 times the usual one) is a hitch: only 1/30 s of it is flown
+    --   SpikeMs    the ping stat this many ms over its usual value (or 4 times its usual wobble) is a spike
+    --   Frozen     the ping stat unchanged for this many s, although it normally changes far more often, is a stall
+    --   StallMax   hover at most this long for one stall, and about StallShare of the time in all
+    --   NoProgress s without getting closer to the goal before the Console says why
+    -- 9.2n anti-lag (X.al): the map is walked Slice instances or SliceMs ms a frame, new effects are switched off PerTick at
+    -- a time, 10 times a second (my choice)
+    AntiLag = { Slice = 400, SliceMs = 2, PerTick = 150 },
+    Flight = { Ramp = 0.4, Start = 0.25, Brake = 2500, Track = 12, Soft = 0.06, Hitch = 0.25,
+        SpikeMs = 70, Frozen = 0.25, StallMax = 2, StallShare = 0.1, NoProgress = 10 },
     -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
     -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
     -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
@@ -1289,22 +1316,154 @@ end
 -- ============================================================================
 -- Movement: one goal driven from Heartbeat (stepping CFrame toward a target at a fixed speed)
 -- ============================================================================
-local function stepToward(hrp, goalCF, speed, dt)
-    -- 9.2: after a lag spike Heartbeat reports a long frame (0.2-0.5 s). Moving speed * dt then is one 75-190 stud jump,
-    -- which is what the server pulls back. The step is capped at 1/30 s, so the speed stays the same and only the frame is lost.
-    dt = math.min(dt, 1 / 30)
-    local pos = hrp.Position
-    local delta = goalCF.Position - pos
-    local dist = delta.Magnitude
-    if dist <= speed * dt or dist < 1 then
-        hrp.CFrame = goalCF
-        hrp.AssemblyLinearVelocity = Vector3.zero
-        return true
+-- 9.2n (was stepToward): the pace of every flight (Config.Flight). 9.2 to 9.2m capped the step at 1/30 s, so nothing jumped
+-- after a long frame; the price was that below 30 FPS you flew slower than your speed (20 FPS: two thirds of it), and
+-- every trip and every pull-back resumed at full speed from standstill. Now the cap follows the usual frame time.
+--   v      the speed flown right now (it ramps up to the trip's speed, rb.speedNow, and brakes before the goal)
+--   avg    the usual frame time; step: the time flown this frame
+--   spot   the goal you are at (it is followed softly from there)
+--   link   the ping stat: base (usual), dev (its wobble), gap (how often it changes), bad (a stall or spike is on)
+--   watch  whether the trip gets closer to its goal
+X.fl = { v = 0, avg = 1 / 60, step = 1 / 60, spot = nil, t = -1e9, studs = 0, hitches = 0, stalls = 0, hovered = 0, last = nil,
+    link = { next = 0, base = nil, dev = 10, gap = 0.1, changes = 0, changeT = 0, alarms = 0, endT = -1e9, spent = 0, offT = -1e9 },
+    watch = { by = {}, next = 0, quiet = -1e9, warns = 0 } }
+-- every Heartbeat: the usual frame time, this frame's step, hitches
+function X.fl.frame(dt)
+    local fl = X.fl
+    local hitch = dt > math.max(Config.Flight.Hitch, fl.avg * 4)
+    fl.avg = fl.avg + (math.min(dt, 0.1) - fl.avg) * 0.1
+    fl.step = math.min(dt, hitch and 1 / 30 or math.clamp(fl.avg * 1.6, 1 / 30, 1 / 12))
+    if hitch then
+        fl.hitches = fl.hitches + 1
+        fl.link.changeT = os.clock() -- the phone stood still, not the ping stat
     end
-    local rot = goalCF - goalCF.Position
-    hrp.CFrame = CFrame.new(pos + delta.Unit * (speed * dt)) * rot
+end
+-- Does the connection hang? Reads the ping stat 30 times a second on a trip, once a second else. During a stall the
+-- server sees nothing of you and then one long jump, which is what it pulls back, so the driver hovers until it is over.
+-- A stall shorter than the stat's own reaction cannot be noticed; what the stat really does in a stall is not known:
+--   spike    it rises far over its usual value
+--   frozen   it stops changing although it changed all the time before. A stat that then stays that way for StallMax, or
+--            5 times in a row comes back without any spike, simply stands still at times: no more hovering for that.
+function X.fl.linkBad(trip)
+    local fl, cfg, now = X.fl, Config.Flight, os.clock()
+    local L = fl.link
+    if now < L.next then return L.bad ~= nil end
+    local every = trip and 1 / 30 or 1
+    L.next = now + every
+    L.spent = math.max(0, L.spent - every * cfg.StallShare)
+    local ms = X.pingMs and X.pingMs()
+    if not ms then return false end
+    if trip and not L.trip then L.changeT = now end
+    if ms ~= L.ms then
+        if trip and L.trip and not L.bad then L.gap, L.changes = math.max(now - L.changeT, L.gap * 0.95), L.changes + 1 end
+        L.ms, L.changeT = ms, now
+    end
+    L.trip = trip
+    L.base = L.base or ms
+    local spike = ms > L.base + math.max(cfg.SpikeMs, 4 * L.dev)
+    local frozen = trip and L.changes >= 20 and L.alarms < 5 and now - L.changeT > math.max(cfg.Frozen, L.gap * 2)
+    if not spike then
+        L.dev = L.dev + (math.abs(ms - L.base) - L.dev) * 0.05
+        L.base = L.base + (ms - L.base) * 0.05
+    end
+    local bad = L.bad
+    if (spike or frozen) and now > L.offT then
+        L.goodT = nil
+        if not bad then
+            L.bad = { t = now, spike = spike }
+            if trip then fl.stalls = fl.stalls + 1 end
+        elseif now - bad.t > cfg.StallMax or L.spent > cfg.StallShare * 60 then
+            -- it does not go away: this is how the connection is now
+            if L.spent > cfg.StallShare * 60 then L.offT = now + 60 end
+            L.base, L.changes, L.bad, L.endT = ms, 0, nil, now
+        end
+        if spike and L.bad then L.bad.spike = true end
+    elseif bad then
+        L.goodT = L.goodT or now
+        if now - L.goodT >= 0.1 then
+            L.alarms = bad.spike and 0 or L.alarms + 1
+            L.bad, L.goodT, L.endT = nil, nil, now
+        end
+    end
+    return L.bad ~= nil
+end
+-- one frame of flight toward aim at up to v studs/s; returns true on the goal, and where you are now
+function X.fl.fly(g, hrp, pos, aim, final, v)
+    local fl, cfg, now = X.fl, Config.Flight, os.clock()
+    local dt, to = fl.step, aim.Position
+    local dist = (to - pos).Magnitude
+    local p
+    if final and not g.once and fl.spot == g and dist <= cfg.Track then
+        -- at a goal that moves along: follow it softly, so its small jumps do not shake you (when only gravity moved you
+        -- since the last frame, go on from where the hub had you)
+        local last = X.rb.last
+        if last and (pos - last).Magnitude < 0.5 + 300 * dt * dt then pos = last end
+        local k = g.speed > 1000 and 1 or 1 - math.exp(-dt / cfg.Soft)
+        p = (to - pos).Magnitude * (1 - k) < 0.05 and to or pos + (to - pos) * k
+        fl.v = math.min(v, (p - pos).Magnitude / dt)
+    else
+        fl.spot = nil
+        if now - fl.t > 0.3 then fl.v = 0 end -- you stood still
+        local top = final and math.min(v, math.sqrt(2 * cfg.Brake * dist)) or v
+        local start = X.rb.trip and cfg.Start or 1 -- under 150 studs: full speed at once
+        fl.v = math.min(top, math.max(fl.v, v * start) + v / cfg.Ramp * dt)
+        if dist <= fl.v * dt or (final and dist < 1) then
+            p = to
+            if final and not g.once then fl.spot = g end
+        else
+            p = pos + (to - pos) * (fl.v * dt / dist)
+        end
+    end
+    fl.t = now
+    hrp.CFrame = CFrame.new(p) * aim.Rotation
     hrp.AssemblyLinearVelocity = Vector3.zero
-    return false
+    return final and p == to, p
+end
+-- what the driver did this frame (what: "flying", "settling after pull-backs", ...). A goal that gets less than 100
+-- studs closer in Config.Flight.NoProgress s is written to the Console with everything the hub can see that holds you.
+function X.fl.note(g, what, dt, pos, dest)
+    local fl, W, now = X.fl, X.fl.watch, os.clock()
+    W.by[what] = (W.by[what] or 0) + dt
+    if now < W.next then return end
+    W.next = now + 0.5
+    local dist = pos and dest and (dest - pos).Magnitude
+    local again = W.g == g or (W.dest and dest and (dest - W.dest).Magnitude < 100 and now - W.seen < 2)
+    W.g, W.seen = g, now
+    if not again or (dist and (dist <= 30 or not W.best or dist < W.best - 100)) then
+        W.best, W.t, W.dest, W.pos, W.ext, W.pulls = dist, now, dest, pos, 0, X.rb.total
+        table.clear(W.by)
+        return
+    end
+    if now - W.t < Config.Flight.NoProgress or now < W.quiet then return end
+    W.quiet, W.warns = now + 60, W.warns + 1
+    local why = {}
+    local hum, hrp = getHum(), getHRP()
+    if hrp and hrp.Anchored then why[#why + 1] = State.freeze and "Player > Freeze character is on" or "your character is anchored (by the game)" end
+    local seat = hum and X.seatedOn(hum)
+    if seat then why[#why + 1] = "you sit in " .. seat:GetFullName() end
+    local n = X.rb.total - W.pulls
+    if n > 0 then why[#why + 1] = n .. " pull-backs by the server" end
+    for k, t in pairs(W.by) do
+        if k ~= "flying" and t > 1 then why[#why + 1] = string.format("%s for %.0f s", k, t) end
+    end
+    if W.ext > 30 then why[#why + 1] = string.format("something else moved you %.0f studs in that time", W.ext) end
+    if dest and W.dest and (dest - W.dest).Magnitude > 50 then why[#why + 1] = string.format("the goal moved %.0f studs meanwhile", (dest - W.dest).Magnitude) end
+    if State.fly then why[#why + 1] = "Player > Fly is on" end
+    if #why == 0 then why[1] = "nothing the hub can see (it did fly every frame)" end
+    fl.stuck = string.format("hardly closer to the %s goal for %.0f s: you at %s, goal %s, %s studs to go, speed %d; %s", g.key, now - W.t, X.v3s(pos), X.v3s(dest),
+        dist and string.format("%.0f", dist) or "?", math.floor(X.rb.speedNow or g.speed), table.concat(why, "; "))
+    Log.add("warn", "flight: " .. fl.stuck)
+end
+-- Test tab: the flight in one line
+function X.fl.line()
+    local fl, rb = X.fl, X.rb
+    local ping, t = X.pingMs and X.pingMs(), fl.last
+    local v, eff, c = math.min(State.speed, rb.cap or math.huge, rb.learned or math.huge), X.rbCeil()
+    return string.format("Flight: %d FPS, ping %s ms | anti-lag %s | speed %d of your %d, %s | %d pull-backs, %.2f per 1000 studs, %d of them by a stall | %d stalls, hovered %.1f s | %s",
+        math.floor((X.fps or 0) + 0.5), ping and math.floor(ping + 0.5) or "?", X.al and X.al.status() or "off", v, State.speed,
+        c and string.format("ceiling %d (pulled back at %d, met %d time(s))", eff, c.v, c.n) or "no ceiling (never pulled back at this speed here)",
+        rb.total, rb.total / math.max(fl.studs / 1000, 1), rb.blamed, fl.stalls, fl.hovered,
+        t and string.format("last trip %.0f studs in %.1f s, %d pull-backs", t.flown, t.time, t.pulls) or "no trip yet")
 end
 
 -- Water safety for every trip (Config.WaterSafe, Farm > "Stay above the sea")
@@ -1361,14 +1520,23 @@ function X.mv.planeAt(pos)
         pos = hrp and hrp.Position
     end
     local inPart, inTop, anyPart, anyTop
-    for _, p in ipairs(X.mv.planes()) do
-        local ok, top, inside = pcall(function()
-            local t = p.Position.Y + p.Size.Y / 2
-            if not pos then return t, false end
-            local lp = p.CFrame:PointToObjectSpace(pos)
-            return t, math.abs(lp.X) <= p.Size.X / 2 and math.abs(lp.Z) <= p.Size.Z / 2
-        end)
-        if ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
+    -- 9.2n: a flight asks 3 to 4 times a frame, so each plane is measured once a second, not at every question
+    local now = os.clock()
+    W.info = W.info or {}
+    for k, p in ipairs(X.mv.planes()) do
+        local i = W.info[k]
+        if not i or i.p ~= p or now - i.t > 1 or now < i.t then
+            i = i or {}
+            W.info[k] = i
+            i.p, i.t = p, now
+            i.ok = pcall(function() i.cf, i.hx, i.hz, i.top = p.CFrame, p.Size.X / 2, p.Size.Z / 2, p.Position.Y + p.Size.Y / 2 end)
+        end
+        local top, inside = i.top, false
+        if i.ok and pos then
+            local lp = i.cf:PointToObjectSpace(pos)
+            inside = math.abs(lp.X) <= i.hx and math.abs(lp.Z) <= i.hz
+        end
+        if i.ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
             if inside and (not inTop or top > inTop) then inPart, inTop = p, top end
             if not anyTop or top > anyTop then anyPart, anyTop = p, top end
         end
@@ -1440,7 +1608,8 @@ end
 -- the sea), "water" or "none"
 function X.mv.under(pos)
     local cfg, M, now = Config.WaterSafe, X.mv, os.clock()
-    local key = math.floor(pos.X / 16) .. "," .. math.floor(pos.Y / 16) .. "," .. math.floor(pos.Z / 16)
+    -- 9.2n: a number for the 16-stud cell (9.2m joined a new text twice a frame)
+    local key = ((math.floor(pos.X / 16) + 8192) * 16384 + math.floor(pos.Y / 16) + 8192) * 16384 + math.floor(pos.Z / 16) + 8192
     local c = M.probeCache[key]
     if c and now - c.t < 1 then return c.kind, c.y end
     if M.inRoom(pos) then
@@ -1538,6 +1707,8 @@ function X.mv.idle()
         if M.hold then M.release("Stay above the sea is off") end
         return
     end
+    -- 9.2n: nothing to do on most frames (9.2m read the sea level and searched the seats of every boat on each of them)
+    if not ended and not M.hold then return end
     local hrp, hum = getHRP(), getHum()
     if not (hrp and hum) or hum.Health <= 0 or X.tpr.active then M.hold = nil return end
     -- 9.2i: boarding a boat too (X.sitOnBoat holds you on the seat part for the game's touch; this hold pulled you
@@ -1618,6 +1789,10 @@ end
 function X.portal.check(g, hrp, dest)
     local P = X.portal
     if P.busy or not P.usable(g) then return false end
+    -- 9.2n: the list of entrances is searched 5 times a second for a goal (9.2m: every frame of every flight and hover)
+    local now = os.clock()
+    if P.g == g and now >= P.t and now < P.t + 0.2 then return false end
+    P.g, P.t = g, now
     local e = P.pick(hrp.Position, dest)
     if not e or os.clock() < (P.cool[e.name] or 0) then return false end
     g.portalTried = g.portalTried or {}
@@ -2414,15 +2589,18 @@ X.selfTest["teleport"] = function(report, opts)
     end
     T.testTrip(report, math.min(State.tpRespawnWait, 12))
 end
-X.rb = { snaps = {}, pauseUntil = 0, cap = nil, steps = 0, total = 0, learned = nil, trip = nil, clean = 0, places = {} }
--- Called when the server pulls us back. One pull: stand still 0.35 s where the server put you (client and server agree
--- again), then on. 3 pulls within 10 s: Config.AntiSnap.Step slower (15 %), never under Floor (150); each further 3
--- pulls within 10 s step down again. 9.2g went back up after 20 s and was pulled again ("flying at 297 for 20 s, then
--- 350 again"); 9.2h started every trip at 350 again, and the user's Sea 3 log (Dec 2026) then shows almost every long
--- trip pulled back ("16 pull-backs this session", 350 > 297 > 252 on each). 9.2i: the speed that held is kept for the
--- session and per place id (Config.AntiSnap.File): every trip starts at it, and each clean trip (no pull-back, CleanTrip
--- studs or more at that speed) adds Rise (5 %), never above your travel speed. A trip ends on arrival within 150 studs
--- of where it is going, when its goal jumps more than 3000 studs away, or after 30 s without any flight.
+X.rb = { snaps = {}, pauseUntil = 0, cap = nil, steps = 0, total = 0, learned = nil, trip = nil, clean = 0, places = {},
+    ceils = {}, blamed = 0, cleanT = 0, quiet = 0.35, trail = { at = {}, t = {}, i = 0, n = 0 } }
+-- The server pulls you back: stand still where it put you until the place stops changing, then on. 9.2h-9.2m wanted 3
+-- pull-backs in 10 s before flying slower, waited a fixed 0.35 s and forgot what had been pulled; the user's Sea 3 log
+-- (Dec 2026): "16 pull-backs this session", 350 > 297 > 252 on each trip. 9.2n (Config.AntiSnap):
+--   * one pull-back lowers the speed (Step), kept for the session and per place id in the file; never under Floor
+--   * the speed that was pulled is the ceiling of the place: clean trips rise toward Near of it in small steps and stay
+--     there; it fades slowly, and slower each time it is met again
+--   * a pull-back just after a stall of the connection is the connection's doing, not the speed's (3 in 10 s: it is)
+--   * a pull-back after Rare s of clean flight takes a small step; when that does not help, the speed was not the cause
+-- A trip ends on arrival within 150 studs of where it is going, when its goal jumps more than 3000 studs away, or after
+-- 30 s without any flight.
 function X.rbPlace() return tostring(game.PlaceId) end
 if Cap.files then
     pcall(function()
@@ -2431,8 +2609,14 @@ if Cap.files then
         for k, v in pairs(d.places) do
             if isFiniteNum(v) and v >= Config.AntiSnap.Floor then X.rb.places[tostring(k)] = math.floor(v) end
         end
+        for k, c in pairs(type(d.ceil) == "table" and d.ceil or {}) do -- 9.2n; a file from 9.2m has none
+            if type(c) == "table" and isFiniteNum(c.v) and c.v >= Config.AntiSnap.Floor and isFiniteNum(c.t) and isFiniteNum(c.n) then
+                X.rb.ceils[tostring(k)] = { v = math.floor(c.v), t = c.t, n = math.clamp(math.floor(c.n), 1, 4), trips = 0 }
+            end
+        end
     end)
     X.rb.learned = X.rb.places[X.rbPlace()]
+    X.rb.mine = X.rb.learned
     if X.rb.learned then
         Log.add("info", string.format("anti snap-back: trips here start at %d, the speed that held last time on this place (%s)", X.rb.learned, Config.AntiSnap.File))
     end
@@ -2440,7 +2624,25 @@ end
 function X.rbSave()
     local rb = X.rb
     rb.places[X.rbPlace()] = rb.learned
-    if Cap.files then pcall(function() writefile(Config.AntiSnap.File, HttpService:JSONEncode({ places = rb.places })) end) end
+    if Cap.files then pcall(function() writefile(Config.AntiSnap.File, HttpService:JSONEncode({ places = rb.places, ceil = rb.ceils })) end) end
+end
+function X.rbLearn(v)
+    local rb = X.rb
+    rb.learned, rb.mine = v, v
+    X.rbSave()
+end
+-- the kept speed was set by something else: what was learned around the old one no longer holds
+function X.rbCheck()
+    local rb = X.rb
+    if rb.learned == rb.mine then return end
+    rb.mine, rb.held, rb.rare, rb.rareOff = rb.learned, nil, nil, nil
+    rb.ceils[X.rbPlace()] = nil
+end
+-- the ceiling of this place as it is now, faded (nil: none)
+function X.rbCeil()
+    local c, cfg = X.rb.ceils[X.rbPlace()], Config.AntiSnap
+    if not c then return nil end
+    return math.floor(c.v * (1 + (cfg.FadeTrip * (c.trips or 0) + cfg.FadeHour * math.max(0, os.time() - c.t) / 3600) / c.n ^ 2)), c
 end
 -- your own choice of speed (Misc > Speed) drops what the pull-backs taught
 function X.rbForget(why)
@@ -2449,61 +2651,140 @@ function X.rbForget(why)
         Log.add("info", string.format("anti snap-back: %s, so the learned %d is dropped: trips start at %d", why, rb.learned, State.speed))
     end
     rb.learned, rb.cap, rb.snaps, rb.steps = nil, nil, {}, 0
+    rb.mine, rb.held, rb.rare, rb.rareOff = nil, nil, nil, nil
+    rb.ceils[X.rbPlace()] = nil
     X.rbSave()
 end
 -- 9.2j: a pull-back puts you where you were a moment ago; any other jump (the game moving you into a chimney room, out
 -- of a cannon, through a portal) is no pull-back and must not slow the next trips. The user's 9.2i Christmas session:
 -- "9 pull-backs, 0 clean trips", the learned speed down to 252, while the game itself had moved them into chimney rooms.
+-- 9.2n: the last 6 s of your way, a point every 0.05 s in a fixed ring (9.2m made a new table for each point)
 function X.rbTrail(pos)
-    local rb, now = X.rb, os.clock()
-    rb.trail = rb.trail or {}
-    local tr = rb.trail
-    if #tr == 0 or now - tr[#tr].t >= 0.05 then tr[#tr + 1] = { t = now, pos = pos } end
-    while #tr > 0 and now - tr[1].t > 4 do table.remove(tr, 1) end
+    local tr, now = X.rb.trail, os.clock()
+    if tr.n > 0 and now - tr.t[tr.i] < 0.05 then return end
+    tr.i, tr.n = tr.i % 120 + 1, math.min(tr.n + 1, 120)
+    tr.at[tr.i], tr.t[tr.i] = pos, now
 end
-function X.rbWasHere(pos)
-    local tr, now = X.rb.trail or {}, os.clock()
-    for i = #tr, 1, -1 do
-        local e = tr[i]
-        if now - e.t >= 0.1 and (e.pos - pos).Magnitude <= Config.AntiSnap.BackMatch then return true end
+-- is pos on your own way of the last 6 s? Returns true and how many points back. A jump of `moved` studs may land beside
+-- the way by 30 % of its length, at most BackMatch studs.
+function X.rbWasHere(pos, moved)
+    local tr, now, nextAt = X.rb.trail, os.clock(), X.rb.last
+    local tol = math.clamp((moved or 1e9) * 0.3, 2.5, Config.AntiSnap.BackMatch)
+    for k = 0, tr.n - 1 do
+        local i = (tr.i - 1 - k) % 120 + 1
+        if now - tr.t[i] > 6 then break end
+        local a = tr.at[i]
+        local near = a
+        if nextAt then
+            local seg = nextAt - a
+            local len = seg.Magnitude
+            if len > 0.01 and len < 60 then near = a + seg * math.clamp((pos - a):Dot(seg) / (len * len), 0, 1) end
+        end
+        if (near - pos).Magnitude <= tol then return true, k end
+        nextAt = a
     end
     return false
 end
 function X.rbMovedByGame(dist, pos)
     local rb, now = X.rb, os.clock()
     rb.gameMoves = (rb.gameMoves or 0) + 1
-    rb.trail = {}
+    rb.trail.n = 0
     if now - (rb.gameMoveLog or -1e9) > 10 then
         rb.gameMoveLog = now
         Log.add("info", string.format("anti snap-back: the game moved you %.0f studs to %s, not back to where you were: no pull-back, the speed stays", dist, X.v3s(pos)))
     end
 end
-function X.onSnapBack(g, dist)
+-- 9.2n: something moved you since the last frame (rb.last): the server pulling you back, the game, or only a knock
+function X.rbMoved(g, at, dest, dt)
     local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
-    if now - (rb.snapLog or -1e9) > 3 then
-        rb.snapLog = now
-        local hrp = getHRP()
-        Log.add("info", string.format("anti snap-back: pulled back %.0f studs while flying at %d studs/s, now at %s (pull-back %d this session)",
-            dist or 0, math.floor(rb.speedNow or g.speed or 0), X.v3s(hrp and hrp.Position), rb.total + 1))
+    local d = at - rb.last
+    local moved = d.Magnitude
+    if moved < 1 + 150 * dt * dt then return end -- gravity
+    X.fl.watch.ext = (X.fl.watch.ext or 0) + moved
+    if moved < cfg.Notice + 150 * dt * dt then return end
+    local big = moved > math.max(15, math.min(g.speed, State.speed) * 0.2)
+    local back = rb.dir ~= nil and d.Unit:Dot(rb.dir) < -0.3
+    local trip = rb.trip ~= nil or now - (rb.tripEnd or -1e9) < 1.5
+    if not (trip or (big and back)) then return end
+    local was, k = X.rbWasHere(at, moved)
+    if was then
+        if d:Dot(dest - rb.last) > 0 and not back then return end -- put forward on your own way
+        local tr = rb.trail
+        tr.i, tr.n = (tr.i - 1 - k) % 120 + 1, tr.n - k -- the way after that place never happened for the server
+        X.onSnapBack(g, moved)
+        rb.holdPos = at
+    elseif big and back then
+        X.rbMovedByGame(moved, at)
     end
+end
+-- what a pull-back at v means after `held` s of clean flight: sets the speed for the rest of this trip and the next ones
+-- and returns it in words
+function X.rbJudge(v, held)
+    local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
+    if v < cfg.Floor then return "a slow way, so the travel speed stays" end
+    local L = X.fl.link
+    if L.bad or now - L.endT < 1.5 then
+        rb.linkN = now - (rb.linkT or -1e9) < 10 and rb.linkN + 1 or 1
+        rb.linkT = now
+        if rb.linkN < 3 then
+            rb.blamed = rb.blamed + 1
+            if rb.trip then rb.trip.blamed = rb.trip.blamed + 1 end
+            return "the connection hung just before, so the speed stays"
+        end
+    end
+    local place = X.rbPlace()
+    local rare, r = held >= cfg.Rare, rb.rare
+    if rare and now < (rb.rareOff or -1e9) then
+        if rb.trip then rb.trip.blamed = rb.trip.blamed + 1 end
+        return "such late ones came at a slower speed too, so the speed stays"
+    end
+    if rare and r and now - r.t < cfg.RareOff and v < r.v * 0.99 and held < r.held * 1.5 then
+        rb.rare, rb.rareOff, rb.cap, rb.held = nil, now + cfg.RareOff, nil, nil
+        rb.ceils[place] = r.ceil
+        X.rbLearn(r.v < State.speed and r.v or nil)
+        return string.format("no better than at %d, so it is not the speed: back to %d", r.v, r.v)
+    end
+    -- the ceiling: met again near the known one it counts double (it fades slower); several steps in a row are one time
+    local old, c = X.rbCeil()
+    if rare then rb.rare = { v = v, held = held, t = now, ceil = c and table.clone(c) } end
+    if c and now - (rb.stepT or -1e9) < 8 then
+        c.v, c.t, c.trips = math.min(c.v, v), os.time(), 0
+    else
+        rb.ceils[place] = { v = v, t = os.time(), n = c and v >= old * 0.8 and math.min(c.n + 1, 4) or 1, trips = 0 }
+    end
+    rb.stepT = now
+    if rb.held and rb.held >= v * 0.99 then rb.held = nil end
+    local to = math.floor(v * (rare and cfg.Soft or cfg.Step))
+    if rb.held and rb.held >= v * 0.75 then to = math.max(to, rb.held) end -- a speed that did hold
+    to = math.max(cfg.Floor, to)
+    if to >= v then return "already at the slowest, " .. cfg.Floor end
+    rb.cap, rb.steps = to, rb.steps + 1
+    X.rbLearn(to)
+    notifyOnce("snapback", "Anti snap-back", string.format("The server pulled you back at %d studs/s: flying at %d now, and the next trips here start there. Choose a speed in Misc > Speed to start over.", v, to), "warn")
+    return string.format("%d from now on (step %d)", to, rb.steps)
+end
+function X.onSnapBack(g, dist)
+    local rb, fl, now = X.rb, X.fl, os.clock()
+    X.rbCheck()
+    local v = math.floor(math.min(g.speed, State.speed, rb.cap or math.huge, rb.learned or math.huge))
+    local held, again = rb.cleanT, now - (rb.pullT or -1e9) < 1.5
     local keep = {}
     for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
     keep[#keep + 1] = now
     rb.snaps, rb.total = keep, rb.total + 1
     if rb.trip then rb.trip.pulls = rb.trip.pulls + 1 end
-    rb.pauseUntil = now + 0.35
-    if #keep < 3 then return end
-    rb.snaps = {}
-    local base = rb.cap or math.min(g.speed, State.speed, rb.learned or math.huge)
-    local new = math.max(cfg.Floor, math.floor(base * cfg.Step))
-    if new >= base then return end -- at the floor already: nothing slower to try
-    rb.cap, rb.learned, rb.steps = new, new, rb.steps + 1
-    X.rbSave()
-    local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d from now on (step %d; 3 more pull-backs: %d %% slower again, never under %d).",
-        new, rb.steps, math.floor((1 - cfg.Step) * 100 + 0.5), cfg.Floor)
-    Log.add("warn", "anti snap-back: " .. msg .. string.format(" Rule: the speed that held is kept for this session and this place: every trip starts at it, and each clean trip (no pull-back, %d+ studs) adds %d %%, up to your %d.",
-        cfg.CleanTrip, math.floor(cfg.Rise * 100 + 0.5), State.speed))
-    notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
+    -- settle: 1.5 pings without another jump, twice that when the last pull-back was just before
+    rb.quiet = math.clamp((fl.link.ms or 150) * 0.0015 + 0.05, 0.12, 0.6) * (again and 2 or 1)
+    rb.pauseUntil, rb.settleEnd, rb.pullT, rb.cleanT = now + rb.quiet, now + Config.AntiSnap.SettleMax, now, 0
+    local steps = rb.steps
+    local word = X.rbJudge(v, held)
+    fl.v, fl.spot = 0, nil
+    if rb.steps ~= steps or now - (rb.snapLog or -1e9) > 3 then
+        rb.snapLog = now
+        local hrp = getHRP()
+        Log.add(rb.steps ~= steps and "warn" or "info", string.format("anti snap-back: pulled back %.0f studs at %d studs/s after %.1f s of clean flight, now at %s (pull-back %d this session): %s",
+            dist or 0, v, held, X.v3s(hrp and hrp.Position), rb.total, word))
+    end
 end
 function X.rbStatus()
     local rb, cfg = X.rb, Config.AntiSnap
@@ -2511,32 +2792,54 @@ function X.rbStatus()
     if rb.cap then
         s = string.format("flying at %d this trip (step %d), and the next trips start there", rb.cap, rb.steps)
     elseif rb.learned and rb.learned < State.speed then
-        s = string.format("trips start at %d, the last speed that held (+%d %% per clean trip of %d+ studs, up to your %d)", rb.learned,
+        s = string.format("trips start at %d, the last speed that held (at most +%d %% per clean trip of %d+ studs, up to your %d)", rb.learned,
             math.floor(cfg.Rise * 100 + 0.5), cfg.CleanTrip, State.speed)
     else
         s = "full speed"
     end
+    local eff, c = X.rbCeil()
+    if c then s = s .. string.format(", pulled back at %d (ceiling %d now, met %d time(s))", c.v, eff, c.n) end
     return string.format("%s | %d pull-backs, %d clean trips this session, %d moves by the game (not counted)", s, rb.total, rb.clean, rb.gameMoves or 0)
 end
 function X.rbEndTrip(why)
     local rb, cfg = X.rb, Config.AntiSnap
+    X.rbCheck()
     local t = rb.trip
-    if t and t.pulls == 0 and rb.learned and t.flown >= cfg.CleanTrip and t.top >= rb.learned then
-        local was = rb.learned
-        local up = math.floor(was * (1 + cfg.Rise))
+    if t then
+        X.fl.last = { flown = t.flown, time = os.clock() - t.t, pulls = t.pulls }
+        rb.tripEnd = os.clock()
+    end
+    if t and t.pulls == t.blamed and t.flown >= cfg.CleanTrip then
         rb.clean = rb.clean + 1
-        rb.learned = up < State.speed and up or nil
-        X.rbSave()
-        Log.add("info", string.format("anti snap-back: a clean trip at %d (%.0f studs, no pull-back; %s): %s", was, t.flown, why,
-            rb.learned and string.format("trips start at %d now (+%d %% per clean trip, up to your %d)", rb.learned, math.floor(cfg.Rise * 100 + 0.5), State.speed)
-            or string.format("back to your full %d", State.speed)))
+        local was, place = rb.learned, X.rbPlace()
+        if not (rb.held and rb.held > t.top) then rb.held = t.top end
+        if was and t.top >= was then
+            local up = math.floor(was * (1 + cfg.Rise))
+            local c = rb.ceils[place]
+            if c then
+                c.trips = c.trips + 1
+                local top = math.floor(X.rbCeil() * cfg.Near)
+                if was >= c.v then
+                    rb.ceils[place] = nil -- a clean trip at the speed that was pulled once
+                elseif top < State.speed then
+                    up = was >= top and was or math.min(up, top, was + math.max(math.ceil(was * 0.015), math.floor((top - was) / 3)))
+                end
+            end
+            if up ~= was then
+                X.rbLearn(up < State.speed and up or nil)
+                Log.add("info", string.format("anti snap-back: a clean trip at %d (%.0f studs; %s): trips start at %d now%s", was, t.flown, why, rb.learned or State.speed,
+                    c and string.format(" (pulled back at %d: no faster than %d %% of the ceiling, %d now)", c.v, math.floor(cfg.Near * 100), X.rbCeil() or c.v) or ""))
+            end
+        end
     elseif rb.steps > 0 then
         Log.add("info", string.format("anti snap-back: trip over (%s); the next trips start at %d, the last speed that held", why, rb.learned or State.speed))
     end
     rb.trip, rb.cap, rb.steps, rb.idleT = nil, nil, 0, nil
 end
+-- the speed of this trip (the ramp, the brake and the frame time are X.fl.fly's)
 function X.travelSpeed(g, at, dest)
     local rb = X.rb
+    X.rbCheck()
     local t = rb.trip
     if t and dest then
         if (dest - t.dest).Magnitude > 3000 then
@@ -2548,12 +2851,24 @@ function X.travelSpeed(g, at, dest)
         end
     end
     if not rb.trip and at and dest and (at - dest).Magnitude >= 150 then
-        rb.trip, rb.cap, rb.steps = { dest = dest, flown = 0, pulls = 0, top = 0 }, nil, 0
+        rb.trip, rb.cap, rb.steps, rb.cleanT = { dest = dest, flown = 0, pulls = 0, blamed = 0, top = 0, t = os.clock() }, nil, 0, 0
     end
-    local v = math.min(g.speed, rb.cap or math.huge, rb.learned or math.huge)
+    -- 9.2n: Orbit asks for 100000 studs/s to stay exact on its circle; the way there is a normal flight (9.2m jumped it
+    -- in one frame)
+    local v = math.min(g.speed > 1000 and State.speed or g.speed, rb.cap or math.huge, rb.learned or math.huge)
     if rb.trip and v > rb.trip.top then rb.trip.top = v end
     rb.speedNow = v
     return v
+end
+-- Test tab report (9.2n): the numbers behind the next change of the flight. Nothing is moved.
+X.selfTest = X.selfTest or {}
+X.selfTest["flight"] = function(report)
+    local fl, rb, L = X.fl, X.rb, X.fl.link
+    report("info", fl.line())
+    report("info", "anti snap-back: " .. X.rbStatus())
+    report("info", string.format("frames: usually %.0f ms, %d hitches over %d ms | ping stat: usually %s ms, wobble %.0f, changes every %.2f s at the latest, %d stops without a spike",
+        fl.avg * 1000, fl.hitches, Config.Flight.Hitch * 1000, L.base and string.format("%.0f", L.base) or "?", L.dev, L.gap, L.alarms))
+    report(fl.stuck and "warn" or "info", "trips without progress: " .. (fl.stuck and string.format("%d, the last: %s", fl.watch.warns, fl.stuck) or "none"))
 end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
@@ -2584,90 +2899,109 @@ local function teleportTo(cf, onArrive)
 end
 X.teleportTo = teleportTo
 
+-- the only writer of your character's place while a goal is on (manual fly lets go of it meanwhile, see Player features)
 maid:Give(RunService.Heartbeat:Connect(function(dt)
-    local g = State.goal
+    local g, rb, fl = State.goal, X.rb, X.fl
+    fl.frame(dt)
     if not g then
-        local rb = X.rb
         if rb.trip then
             rb.idleT = rb.idleT or os.clock()
             if os.clock() - rb.idleT > 30 then X.rbEndTrip("no flight for 30 s") end
         end
+        fl.linkBad(false)
         X.mv.idle()
         return
     end
-    X.rb.idleT = nil
+    rb.idleT = nil
     X.mv.hadGoal = true
     if X.mv.hold then X.mv.release("a new trip started") end
     local hrp = getHRP()
-    if not hrp then return end
+    if not hrp then return fl.note(g, "no character", dt) end
     -- 9.2h: a dead body is not flown on (a trip then "arrived" dead and was over before the new character came); the
     -- goal waits for the respawn
     local humNow = getHum()
-    if humNow and humNow.Health <= 0 then return end
+    if humNow and humNow.Health <= 0 then return fl.note(g, "you were dead", dt) end
     local ok, cf = pcall(g.get)
     if not ok or typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then
         State.goal = nil
         return
     end
-    local rb = X.rb
-    if rb.hrp ~= hrp or rb.goal ~= g then rb.hrp, rb.goal, rb.last, rb.dir = hrp, g, nil, nil end
+    if rb.hrp ~= hrp or rb.goal ~= g then rb.hrp, rb.goal, rb.last, rb.dir, rb.holdPos = hrp, g, nil, nil, nil end
     if X.tpr.active then
         rb.last, rb.dir = nil, nil -- the reset moves you: no flying, and that jump is no pull-back
+        fl.v, fl.watch.g = 0, nil
         return
     end
+    local now, at, dest = os.clock(), hrp.Position, cf.Position
     if X.portal.busy then
         -- asking the server for a portal: hold still (over the sea too); when the server moves you, the hold moves along
-        rb.last, rb.dir = nil, nil
-        X.portal.holdPos = X.mv.holdAt(hrp, X.portal.holdPos or hrp.Position, 2)
-        return
+        rb.last, rb.dir, fl.v = nil, nil, 0
+        X.portal.holdPos = X.mv.holdAt(hrp, X.portal.holdPos or at, 2)
+        return fl.note(g, "waiting for a portal", dt, at, dest)
     end
-    -- snap-back detection: the server teleported us backwards since our last step
-    if rb.last and rb.dir then
-        local moved = hrp.Position - rb.last
-        if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then
-            if X.rbWasHere(hrp.Position) then
-                X.onSnapBack(g, moved.Magnitude)
-                rb.holdPos = hrp.Position
-            else
-                X.rbMovedByGame(moved.Magnitude, hrp.Position)
-            end
-        end
-    end
-    if X.portal.check(g, hrp, cf.Position) then return end
+    -- snap-back detection: did something move you since the last step? (not while the last one settles)
+    if rb.last and now >= rb.pauseUntil then X.rbMoved(g, at, dest, dt) end
+    if X.portal.check(g, hrp, dest) then return end
     -- one reset per trip: a failed way is not followed by a second death on the same trip
-    if State.tpReset and X.tpr.islandTrip(g) and not g.tprTried and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
-        local hum = getHum()
-        if hum and hum.Health > 0 and not X.seatedOn(hum) and X.tpr.run(cf.Position, { goal = g }) then return end
+    if State.tpReset and X.tpr.islandTrip(g) and not g.tprTried and now > (X.tpr.cool or 0) and (dest - at).Magnitude > Config.TpReset.MinDistance then
+        if humNow and not X.seatedOn(humNow) and X.tpr.run(dest, { goal = g }) then return end
     end
-    if os.clock() < rb.pauseUntil then
-        -- resync pause: stand still where the server put us, held there (9.2h) so you do not sink toward the sea
-        rb.holdPos = X.mv.holdAt(hrp, rb.holdPos or hrp.Position, 2)
-        rb.last, rb.dir = hrp.Position, nil
-        return
+    -- wait where the server put you until it stops moving you, or until the connection answers again; held there (9.2h),
+    -- so you do not sink toward the sea
+    local settling = now < rb.pauseUntil
+    local far = (dest - at).Magnitude > 150 -- a trip; hops between enemies never wait for the ping
+    local hangs = fl.linkBad(far) and far
+    if settling or hangs then
+        local from = rb.holdPos or at
+        rb.holdPos = X.mv.holdAt(hrp, from, 2)
+        if settling and (rb.holdPos - from).Magnitude > 2 then rb.pauseUntil = math.min(now + rb.quiet, rb.settleEnd or now) end
+        if not settling then
+            fl.hovered = fl.hovered + dt
+            fl.link.spent = fl.link.spent + dt
+        end
+        rb.last, rb.dir = rb.holdPos, nil
+        fl.v, fl.t = 0, now
+        return fl.note(g, settling and "settling after pull-backs" or "waiting for the connection", dt, at, dest)
     end
     rb.holdPos = nil
-    local before = hrp.Position
-    local aim, final = X.mv.safeAim(g, before, cf)
-    local arrived = stepToward(hrp, aim, X.travelSpeed(g, before, cf.Position), dt)
-    if arrived and not final then arrived = false end
-    local after = hrp.Position
-    if rb.trip then rb.trip.flown = rb.trip.flown + (after - before).Magnitude end
-    X.rbTrail(before)
-    rb.last = after
-    rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
+    local aim, final = X.mv.safeAim(g, at, cf)
+    local v = X.travelSpeed(g, at, dest)
+    local arrived, after = fl.fly(g, hrp, at, aim, final, v)
+    local way = (after - at).Magnitude
+    fl.studs = fl.studs + way
+    if rb.trip then
+        rb.trip.flown = rb.trip.flown + way
+        if fl.v >= v * 0.9 then
+            rb.cleanT = rb.cleanT + dt
+            if rb.cleanT > Config.AntiSnap.Held and v > (rb.held or 0) then rb.held = v end
+        end
+    end
+    X.rbTrail(at)
+    rb.last, rb.dir = after, way > 0.01 and (after - at) / way or nil
+    fl.note(g, "flying", dt, at, dest)
     if arrived and g.once then
         State.goal = nil
         if g.onArrive then task.spawn(g.onArrive) end
     end
 end))
 
+X.clip = { t = 0, n = 0, parts = {} } -- 9.2n: your character's parts, listed twice a second instead of every frame
 maid:Give(RunService.Stepped:Connect(function()
     if not (State.noclip or State.goal or State.fly) then return end
     local c = LocalPlayer.Character
     if not c then return end
-    for _, p in ipairs(c:GetChildren()) do
-        if p:IsA("BasePart") then p.CanCollide = false end
+    local N, now = X.clip, os.clock()
+    if N.c ~= c or now - N.t > 0.5 then
+        N.c, N.t, N.n = c, now, 0
+        table.clear(N.parts)
+        for _, p in ipairs(c:GetChildren()) do
+            if p:IsA("BasePart") then
+                N.n = N.n + 1
+                N.parts[N.n] = p
+            end
+        end
     end
+    for i = 1, N.n do N.parts[i].CanCollide = false end
 end))
 
 -- ============================================================================
@@ -4336,7 +4670,10 @@ maid:Give(RunService.Heartbeat:Connect(function()
         hum.UseJumpPower = true
         hum.JumpPower = State.jp
     end
-    if State.fly then
+    -- 9.2n: not while a goal is on: its body movers pulled at you every frame against the driver (two writers of one place)
+    if State.goal then
+        if flyBV then stopFly() end
+    elseif State.fly then
         if not (flyBV and flyBV.Parent == hrp) then
             if flyBV then flyBV:Destroy() end
             if flyBG then flyBG:Destroy() end
@@ -8101,38 +8438,173 @@ function X.refreshBoatESP()
 end
 
 -- Graphics / session
-X.particles = { list = {}, conn = nil }
-function X.setParticles(off)
-    if off then
-        task.spawn(function()
-            local n = 0
-            for _, d in ipairs(Workspace:GetDescendants()) do
-                if d:IsA("ParticleEmitter") and d.Enabled then
-                    X.particles.list[d] = true
-                    d.Enabled = false
-                end
+-- 9.2n anti-lag: effects that cost frames and help nothing. "Disable particle emitters" switches ParticleEmitters off; Misc >
+-- Performance > "Anti-lag (one tap)" also Trail, Beam, Smoke, Fire and Sparkles, the post effects in Lighting, the terrain's
+-- grass, waves and reflections, and it asks for Low graphics and Disable shadows. Of the world only Enabled of those
+-- classes is touched: no part, prompt, humanoid, name or CanCollide, nothing of your character and nothing of the hub
+-- (it makes none of these). 9.2m read the whole map in one frame (GetDescendants) and kept every emitter it ever saw;
+-- now the map is walked in slices (Config.AntiLag), new effects wait in a queue, and what left the world is forgotten.
+State.antiLag = false
+X.al = { list = {}, has = {}, queue = {}, qi = 0, qn = 0, kinds = nil, conn = nil, walk = 0, done = false, seen = 0, at = 0, postT = 0, fx = {},
+    All = { ParticleEmitter = true, Trail = true, Beam = true, Smoke = true, Fire = true, Sparkles = true }, Few = { ParticleEmitter = true } }
+function X.al.hide(d)
+    local A = X.al
+    if not (A.kinds and A.kinds[d.ClassName] and d.Enabled) then return end
+    local c = LocalPlayer.Character
+    if c and d:IsDescendantOf(c) then return end
+    if not A.has[d] then
+        A.has[d] = true
+        A.list[#A.list + 1] = d
+    end
+    d.Enabled = false
+end
+function X.al.startWalk()
+    local A, cfg = X.al, Config.AntiLag
+    A.walk, A.done, A.seen = A.walk + 1, false, 0
+    local me = A.walk
+    task.spawn(function()
+        local stack, n, t0, slice = { Workspace }, 1, os.clock(), 0
+        while n > 0 do
+            local at = stack[n]
+            stack[n] = nil
+            n = n - 1
+            for _, c in ipairs(at:GetChildren()) do
+                A.hide(c)
                 n = n + 1
-                if n % 3000 == 0 then task.wait() end
+                stack[n] = c
+                slice, A.seen = slice + 1, A.seen + 1
+            end
+            if slice >= cfg.Slice or os.clock() - t0 > cfg.SliceMs / 1000 then
+                task.wait()
+                slice, t0 = 0, os.clock()
+                if A.walk ~= me or State.unloaded then return end
+            end
+        end
+        A.done = true
+        Log.add("info", string.format("anti-lag: looked at %d instances, %d effects switched off", A.seen, #A.list))
+    end)
+end
+function X.al.tick()
+    local A = X.al
+    for _ = 1, math.min(A.qn - A.qi, Config.AntiLag.PerTick) do
+        A.qi = A.qi + 1
+        local d = A.queue[A.qi]
+        A.queue[A.qi] = nil
+        if d.Parent then A.hide(d) end
+    end
+    if A.qi >= A.qn then A.qi, A.qn = 0, 0 end
+    -- forget what left the world, with its old value back (the game may use it again)
+    for _ = 1, math.min(#A.list, 60) do
+        A.at = A.at % #A.list + 1
+        local d = A.list[A.at]
+        if d.Parent == nil then
+            A.list[A.at] = A.list[#A.list]
+            A.list[#A.list] = nil
+            A.has[d] = nil
+            d.Enabled = true
+            if #A.list == 0 then break end
+        end
+    end
+    if State.antiLag and os.clock() >= A.postT then
+        A.postT = os.clock() + 2
+        for _, e in ipairs(Lighting:GetChildren()) do -- also the ones the game switches on later
+            if e:IsA("PostEffect") and e.Enabled then
+                if not A.has[e] then
+                    A.has[e] = true
+                    A.fx[#A.fx + 1] = e
+                end
+                e.Enabled = false
+            end
+        end
+    end
+end
+-- which effects are to be off now: all kinds (anti-lag), ParticleEmitters only, or none
+function X.al.refresh()
+    local A = X.al
+    local want = State.antiLag and A.All or State.particlesOff and A.Few or nil
+    if want == A.kinds then return end
+    local was, keep = A.kinds, {}
+    A.kinds, A.walk = want, A.walk + 1
+    for _, d in ipairs(A.list) do
+        if want and want[d.ClassName] then
+            keep[#keep + 1] = d
+        else
+            A.has[d] = nil
+            pcall(function() d.Enabled = true end)
+        end
+    end
+    A.list, A.at = keep, 0
+    if not want then
+        stopLoop("antilag")
+        if A.conn then A.conn:Disconnect() end
+        A.conn, A.queue, A.qi, A.qn = nil, {}, 0, 0
+        return
+    end
+    if not A.conn then
+        A.conn = Workspace.DescendantAdded:Connect(function(d)
+            if A.kinds and A.kinds[d.ClassName] then
+                A.qn = A.qn + 1
+                A.queue[A.qn] = d
             end
         end)
-        if not X.particles.conn then
-            X.particles.conn = Workspace.DescendantAdded:Connect(function(d)
-                if State.particlesOff and d:IsA("ParticleEmitter") then
-                    X.particles.list[d] = true
-                    d.Enabled = false
+    end
+    startLoop("antilag", 0.1, A.tick)
+    if was ~= A.All or not A.done then A.startWalk() end
+end
+-- the terrain's waves, reflections and grass (Decoration is a hidden property), each with its old value
+function X.al.terrain(off)
+    local A, ter = X.al, Workspace:FindFirstChildOfClass("Terrain")
+    if off and ter and not A.ter then
+        A.ter = { inst = ter, water = {} }
+        for _, k in ipairs({ "WaterWaveSize", "WaterWaveSpeed", "WaterReflectance" }) do
+            pcall(function()
+                A.ter.water[k] = ter[k]
+                ter[k] = 0
+            end)
+        end
+        if Cap.hiddenprop and type(gethiddenproperty) == "function" then
+            pcall(function()
+                if gethiddenproperty(ter, "Decoration") == true then
+                    sethiddenproperty(ter, "Decoration", false)
+                    A.ter.grass = true
                 end
             end)
         end
-    else
-        if X.particles.conn then
-            X.particles.conn:Disconnect()
-            X.particles.conn = nil
-        end
-        for d in pairs(X.particles.list) do
-            pcall(function() d.Enabled = true end)
-            X.particles.list[d] = nil
-        end
+    elseif not off and A.ter then
+        for k, v in pairs(A.ter.water) do pcall(function() A.ter.inst[k] = v end) end
+        if A.ter.grass then pcall(function() sethiddenproperty(A.ter.inst, "Decoration", true) end) end
+        A.ter = nil
     end
+end
+-- the one tap. Low graphics and Disable shadows stay on when you switched them on yourself.
+function X.al.set(on)
+    local A = X.al
+    if on == State.antiLag then return end
+    State.antiLag = on
+    A.refresh()
+    setLowGfx(on or State.lowGfx)
+    X.setShadows(on or State.shadowsOff)
+    A.terrain(on)
+    if not on then
+        for _, e in ipairs(A.fx) do
+            A.has[e] = nil
+            if State.lowGfx and Orig.gfx then
+                Orig.gfx.effects[#Orig.gfx.effects + 1] = e -- Low graphics keeps it off and gives it back later
+            else
+                pcall(function() e.Enabled = true end)
+            end
+        end
+        A.fx, A.postT = {}, 0
+    end
+end
+function X.al.status()
+    local A = X.al
+    if not State.antiLag then return State.particlesOff and string.format("off (particles off: %d)", #A.list) or "off" end
+    return string.format("on, %d effects off%s", #A.list + #A.fx, A.done and "" or string.format(" (still looking, %d so far)", A.seen))
+end
+function X.setParticles(off)
+    State.particlesOff = off
+    X.al.refresh()
 end
 function X.setShadows(off)
     if off then
@@ -8162,7 +8634,14 @@ maid:Give(RunService.RenderStepped:Connect(function()
     end
 end))
 function X.pingMs()
-    local ok, v = pcall(function() return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue() end)
+    local ok, v = pcall(function()
+        local item = X.pingItem
+        if not (item and item.Parent) then -- 9.2n: looked up once (the flight reads it 30 times a second)
+            item = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]
+            X.pingItem = item
+        end
+        return item:GetValue()
+    end)
     if ok and type(v) == "number" then return v end
     return nil
 end
@@ -8181,6 +8660,8 @@ function X.cleanup()
     LocalPlayer.CameraMaxZoomDistance = X.orig.zoom
     if X.orig.clock ~= nil then Lighting.ClockTime = X.orig.clock end
     X.setNoFog(false)
+    State.lowGfx, State.shadowsOff = false, false -- unloading: nothing is asked for any more
+    X.al.set(false)
     X.setShadows(false)
     X.setParticles(false)
     X.setSpectate(false)
@@ -22876,7 +23357,7 @@ miscTab.Toggle("Auto rejoin after disconnect", false, function(v)
 end)
 miscTab.Toggle("Low graphics", false, function(v)
     State.lowGfx = v
-    setLowGfx(v)
+    setLowGfx(v or State.antiLag)
 end, "Quality level 1 and post effects off")
 miscTab.Toggle("Disable 3D rendering (AFK saver)", false, function(v)
     State.no3d = v
@@ -23108,13 +23589,14 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
     local jobTB = miscTab.TextBox("Join JobId", "paste a JobId", function() end)
     miscTab.Button("Join that server", function() X.joinJob(jobTB.Get()) end)
     miscTab.Section("Performance")
+    miscTab.Toggle("Anti-lag (one tap)", false, function(v) X.al.set(v) end,
+        "Low graphics, no shadows, particles, trails, beams, smoke, fire, screen effects, grass or waves. Off puts everything back")
     miscTab.Toggle("Disable particle emitters", false, function(v)
-        State.particlesOff = v
         X.setParticles(v)
     end)
     miscTab.Toggle("Disable shadows", false, function(v)
         State.shadowsOff = v
-        X.setShadows(v)
+        X.setShadows(v or State.antiLag)
     end)
 end)()
 
@@ -23631,6 +24113,7 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
     tab.Section("Self test")
     UI.testLbl = tab.Label("Test: not run yet. Quick test reads only; full test may move you, hit and kill you once.")
     UI.testBuildLbl = tab.Label("Build: " .. X.build.text)
+    UI.flightLbl = tab.Label(X.fl.line())
     tab.Button("Run quick test (safe, reads only)", function() task.spawn(X.runSelfTest, { live = false }) end)
     tab.Button("Run full test (tap twice)", function() X.testTapFull() end)
     tab.Toggle("Allow buying in the test (spends Beli)", State.testBuy, function(v) State.testBuy = v end, "Full test only: the Sea probe may buy a boat")
@@ -23839,6 +24322,7 @@ function X.uiTick()
     if X.seen(UI.xmasPrioLbl) and X.xmasPriority then UI.xmasPrioLbl.Set(X.xmasPriority.text()) end
 
     -- [labels: self test]
+    if X.seen(UI.flightLbl) then UI.flightLbl.Set(X.fl.line()) end
 
     -- [labels: compatibility]
 
