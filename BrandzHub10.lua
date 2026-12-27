@@ -4372,6 +4372,8 @@ function X.sitOnBoat(boat)
         pcall(firetouchinterest, hrp, seat, 0)
         task.delay(0.1, function() pcall(firetouchinterest, hrp, seat, 1) end)
     end
+    -- a prompt or click detector on the seat part itself, only when it has one (none is known; Sea diagnose lists them)
+    if seat:FindFirstChildWhichIsA("ProximityPrompt", true) or seat:FindFirstChildWhichIsA("ClickDetector", true) then X.interact(seat) end
     if X.isSeat(seat) then
         task.delay(0.2, function()
             local h = getHum()
@@ -14002,6 +14004,14 @@ seaTab.Label("The boat speed the velocity push starts from")
             local seat = X.boatSeatOf(mb)
             local okD, dis = pcall(function() return seat and seat.Disabled end)
             add(seat and not (okD and dis) and "pass" or "fail", "driver seat: " .. (seat and (seat:GetFullName() .. " (" .. seat.ClassName .. ")" .. ((okD and dis) and ", Disabled" or "")) or "none found in your boat"))
+            if seat then -- 9.2i: what the seat part holds says how the game seats you (a weld, a touch, a prompt)
+                local kinds = {}
+                for _, c in ipairs(seat:GetDescendants()) do kinds[c.ClassName] = (kinds[c.ClassName] or 0) + 1 end
+                local parts = {}
+                for k, v in pairs(kinds) do parts[#parts + 1] = k .. " x" .. v end
+                table.sort(parts)
+                add("info", "in the driver seat: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing") .. (X.isSeat(seat) and "" or " | a Part: the hub stands you on it and waits for Humanoid.Sit"))
+            end
         end
         local n = 0
         for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
