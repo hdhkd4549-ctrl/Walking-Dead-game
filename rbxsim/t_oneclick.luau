@@ -66,3 +66,44 @@ table.insert(SIM.extraTests, { name = "one click: stop and the Christmas priorit
     set("Farm/Freeze mobs", false)
     SIM.run(0.5)
 end })
+
+-- 2x XP codes: the server's answers in the user's log, plus an invented success and an empty answer
+table.insert(SIM.extraTests, { name = "one click: 2x XP codes (9.2i)", fn = function(H, reg, set, check, arena, threadErrors)
+    local XC = H.X.xpCodes
+    check("one click: the code bookkeeping is reachable", XC ~= nil and type(XC.try) == "function")
+    if not XC then return end
+    local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+    local r = Instance.new("RemoteFunction")
+    r.Name = "Redeem"
+    r.Parent = remotes
+    local answers = { LIGHTNINGABUSE = "Code must be exactly 12 characters.", EASTEREXP = 'Code "EASTEREXP" already used.',
+        SUB2GAMERROBOT_EXP1 = "Successfully redeemed!" } -- the first two from the user's log; the third invented
+    SIM.D(r).server = function(code) return answers[code] end
+    local C, i0 = XC.codes, #SIM.hubLog + 1
+    local over0 = C.over
+    local goOn = XC.try("LIGHTNINGABUSE", 20)
+    check("2x XP: \"must be exactly 12 characters\" is a refusal: dropped for good, not counted, no 20 min wait",
+        goOn == true and XC.dropped.LIGHTNINGABUSE ~= nil and not C.used.LIGHTNINGABUSE and C.over == over0, tostring(XC.dropped.LIGHTNINGABUSE))
+    check("2x XP: a refused code is never reported as sent or redeemed", logSince(i0, "2x XP code LIGHTNINGABUSE sent") == nil and logSince(i0, "2x XP code LIGHTNINGABUSE redeemed") == nil)
+    XC.try("EASTEREXP", 20)
+    check("2x XP: \"already used\" is a refusal: dropped for good", XC.dropped.EASTEREXP ~= nil and not C.used.EASTEREXP, tostring(XC.dropped.EASTEREXP))
+    local t0 = os.time()
+    goOn = XC.try("SUB2GAMERROBOT_EXP1", 30)
+    check("2x XP: a success answer counts the code as used and waits its minutes", goOn == false and C.used.SUB2GAMERROBOT_EXP1 == true and C.over >= t0 + 30 * 60 - 1,
+        string.format("used %s, wait %d s", tostring(C.used.SUB2GAMERROBOT_EXP1), C.over - t0))
+    local nextC = XC.next()
+    check("2x XP: the next code skips used and dropped ones", nextC == "SUB2CAPTAINMAUI", tostring(nextC))
+    local file = SIM.fs[XC.file]
+    check("2x XP: the dropped codes are saved (" .. XC.file .. ")", type(file) == "string" and file:find("LIGHTNINGABUSE", 1, true) ~= nil and file:find("EASTEREXP", 1, true) ~= nil, tostring(file))
+    -- no answer at all (nil): not used, asked again after the wait, dropped after the second time
+    XC.try("SUB2CAPTAINMAUI", 20)
+    local unclear1 = not C.used.SUB2CAPTAINMAUI and not XC.dropped.SUB2CAPTAINMAUI and C.tries.SUB2CAPTAINMAUI == 1
+    XC.try("SUB2CAPTAINMAUI", 20)
+    check("2x XP: an answer that says neither yes nor no is not counted; asked again, then dropped", unclear1 and XC.dropped.SUB2CAPTAINMAUI ~= nil and not C.used.SUB2CAPTAINMAUI,
+        tostring(XC.dropped.SUB2CAPTAINMAUI))
+    r:Destroy()
+    for k in pairs(C.used) do C.used[k] = nil end
+    for k in pairs(C.tries) do C.tries[k] = nil end
+    for k in pairs(XC.dropped) do XC.dropped[k] = nil end
+    C.over = 0
+end })

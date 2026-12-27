@@ -563,6 +563,17 @@ local Config = {
         { "Sub2Fer999", 20 }, { "Enyu_is_Pro", 20 }, { "Magicbus", 20 }, { "Starcodeheo", 20 }, { "StrawHatMaine", 20 }, { "THEGREATACE", 20 },
         { "SUB2NOOBMASTER123", 20 }, { "Sub2Daigrock", 15 }, { "Sub2OfficialNoobie", 20 }, { "kittgaming", 20 },
     },
+    -- 9.2i: what a Redeem answer means (lower case, plain text). Refused: dropped for good, kept per account in
+    -- XpCodesDroppedFile. "must be exactly" and "already used" are the server's own words in the user's Delta log (Dec 2026:
+    -- 'Code "EASTEREXP" already used.', "Code must be exactly 12 characters.", which 9.2h counted as sent); the other
+    -- refusals are recalled, unverified. Redeemed: recalled words, unverified (no success answer has been seen), and
+    -- only without a word of XpCodeUnsure. Any other answer counts as unclear: the next code waits this code's minutes
+    -- (it may have worked) and this one is asked again then; after XpCodeTries unclear answers it is dropped too.
+    XpCodeRefused = { "must be exactly", "already used", "already redeemed", "invalid", "expired", "not found", "doesn't exist", "does not exist", "not valid" },
+    XpCodeUnsure = { "not", "n't", "fail", "error" },
+    XpCodeRedeemed = { "success", "redeemed", "claimed", "activated" },
+    XpCodeTries = 2,
+    XpCodesDroppedFile = "BFHub_codes_dropped_%s.json",
     -- Lighting.Sky.MoonTextureId asset id(s) shown on a full moon. Unverified; add ids if it never triggers.
     FullMoonTextures = { "9709149431" },
     TempleOfTimePatterns = { "temple of time", "templeoftime" },
@@ -17310,11 +17321,68 @@ end)()
     end
     tab.Toggle("Go to the best sea for my level", true, function(v) OC.autoSea, OC.seaRefused = v, false end, "Sea 2 from level 700, Sea 3 from 1500")
     -- 2x XP: one code at a time, the next one when the time of the last is over. Every code is tried once per account.
-    local codes, codesFile = { used = {}, over = 0 }, "BFHub_codes_" .. tostring(LocalPlayer.UserId) .. ".json"
+    -- 9.2i: a code counts as used only when the answer says it worked; codes the server refuses are dropped for good
+    -- (Config.XpCodeRefused, kept in Config.XpCodesDroppedFile)
+    local codes, codesFile = { used = {}, over = 0, tries = {} }, "BFHub_codes_" .. tostring(LocalPlayer.UserId) .. ".json"
+    local dropped, droppedFile = {}, string.format(Config.XpCodesDroppedFile, tostring(LocalPlayer.UserId))
     if Cap.files then
         local ok, d = pcall(function() return isfile(codesFile) and HttpService:JSONDecode(readfile(codesFile)) or nil end)
         if ok and type(d) == "table" and type(d.used) == "table" and isFiniteNum(d.over) then codes = d end
+        local okD, dd = pcall(function() return isfile(droppedFile) and HttpService:JSONDecode(readfile(droppedFile)) or nil end)
+        if okD and type(dd) == "table" then
+            for k, v in pairs(dd) do if type(k) == "string" then dropped[k] = tostring(v) end end
+        end
     end
+    if type(codes.tries) ~= "table" then codes.tries = {} end
+    local function saveCodes()
+        if not Cap.files then return end
+        pcall(function() writefile(codesFile, HttpService:JSONEncode(codes)) end)
+        pcall(function() writefile(droppedFile, HttpService:JSONEncode(dropped)) end)
+    end
+    -- "redeemed", "refused", "unclear" or "none" (no answer from the server)
+    function X.xpCodeAnswer(ok, res)
+        if not ok then return "none" end
+        local a = string.lower(tostring(res))
+        for _, w in ipairs(Config.XpCodeRefused) do if string.find(a, w, 1, true) then return "refused" end end
+        for _, w in ipairs(Config.XpCodeUnsure) do if string.find(a, w, 1, true) then return "unclear" end end
+        for _, w in ipairs(Config.XpCodeRedeemed) do if string.find(a, w, 1, true) then return "redeemed" end end
+        return "unclear"
+    end
+    -- the next code to ask for: never one that worked or one that was dropped
+    local function nextCode()
+        for _, c in ipairs(Config.XpCodes) do
+            if not codes.used[c[1]] and not dropped[c[1]] then return c[1], c[2] end
+        end
+        return nil
+    end
+    -- asks for one code; true when the next one may be asked at once (the server refused this one)
+    local function tryCode(code, minutes)
+        local ok, res = X.redeem(code)
+        local kind = X.xpCodeAnswer(ok, res)
+        local said = string.sub(tostring(res), 1, 120)
+        Log.add("cmd", "code " .. code .. " -> " .. tostring(ok) .. " / " .. said .. " (" .. kind .. ")")
+        if kind == "redeemed" then
+            codes.used[code], codes.tries[code] = true, nil
+            codes.over = os.time() + minutes * 60
+            notify("One Click", "2x XP code " .. code .. " redeemed (\"" .. said .. "\"), next one in " .. minutes .. " min.", "ok")
+        elseif kind == "refused" then
+            dropped[code], codes.tries[code] = said, nil
+            Log.add("info", "One Click: 2x XP code " .. code .. " refused by the server (\"" .. said .. "\"): dropped for good")
+        elseif kind == "unclear" then
+            local n = (codes.tries[code] or 0) + 1
+            codes.tries[code] = n
+            codes.over = os.time() + minutes * 60
+            if n >= Config.XpCodeTries then dropped[code], codes.tries[code] = string.format("no clear answer %d times: %s", n, said), nil end
+            notify("One Click", string.format("2x XP code %s: the server answered \"%s\", neither yes nor no. The next code waits %d min (this one may have worked)%s.",
+                code, said, minutes, n >= Config.XpCodeTries and "; this one is dropped now" or "; this one is asked again then"), "info")
+        else
+            codes.over = os.time() + 300
+            Log.add("warn", "One Click: 2x XP code " .. code .. ": no answer (" .. said .. "), asked again in 5 min")
+        end
+        saveCodes()
+        return kind == "refused"
+    end
+    X.xpCodes = { codes = codes, dropped = dropped, try = tryCode, next = nextCode, file = droppedFile }
     -- A quest mob that is not in this sea (called by the farm): travel when One Click may, otherwise say it once.
     function X.seaHint(mob)
         local level, here = Res.Level(), Config.Places[game.PlaceId]
@@ -17372,28 +17440,16 @@ end)()
     tab.Toggle("Use 2x XP codes while farming", true, function(v) OC.useCodes = v end, "One code at a time. Each code works only once per account")
     startLoop("oneClickCodes", 5, function()
         if not (OC.on and OC.useCodes and farming()) or os.time() < codes.over then return end
-        for _, c in ipairs(Config.XpCodes) do
-            local code, minutes = c[1], c[2]
-            if not codes.used[code] then
-                codes.used[code] = true
-                local ok, res = X.redeem(code)
-                local answer = string.lower(tostring(res))
-                local refused = not ok or res == false
-                for _, w in ipairs({ "invalid", "expired", "already", "not found", "used", "doesn't", "does not", "error" }) do
-                    if string.find(answer, w, 1, true) then refused = true break end
-                end
-                if not refused then codes.over = os.time() + minutes * 60 end
-                if Cap.files then pcall(function() writefile(codesFile, HttpService:JSONEncode(codes)) end) end
-                Log.add("cmd", "code " .. code .. " -> " .. tostring(ok) .. " / " .. tostring(res))
-                if not refused then
-                    notify("One Click", "2x XP code " .. code .. " sent, next one in " .. minutes .. " min.", "ok")
-                    return
-                end
-                task.wait(1)
-                if not (OC.on and OC.useCodes) then return end
+        while true do
+            local code, minutes = nextCode()
+            if not code then
+                codes.over = os.time() + 3600 -- every code worked or was dropped
+                return
             end
+            if not tryCode(code, minutes) then return end
+            task.wait(1)
+            if not (OC.on and OC.useCodes) then return end
         end
-        codes.over = os.time() + 3600 -- all used
     end)
     -- continue after the move to another sea
     task.spawn(function()
