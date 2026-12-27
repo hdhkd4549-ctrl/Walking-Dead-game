@@ -2507,25 +2507,36 @@ local function bringMobs(mobName, target)
     end
     local canTell = type(isnetworkowner) == "function"
     local center, far, n = target.HumanoidRootPart.CFrame, false, 0
+    if Farm.pulled[target] then X.pullCollide(Farm.pulled[target]) end
     Farm.pulled[target] = nil
+    X.holdStart() -- 9.2l: what is pulled is held every frame (X.holdFrame), not only here
     for _, m in ipairs(folder:GetChildren()) do
-        if m ~= target and (State.bringAll or m.Name == mobName or X.baseName(m.Name) == mobName) and enemyOk(m) and (not canTell or isnetworkowner(m.HumanoidRootPart)) then
+        if m ~= target and (State.bringAll or m.Name == mobName or X.baseName(m.Name) == mobName) and enemyOk(m) and (not canTell or isnetworkowner(m.HumanoidRootPart))
+            and not X.leashed(m, now) then
             local r = m.HumanoidRootPart
             local d = (r.Position - center.Position).Magnitude
             if d < State.bringRadius and (n < X.guard.pullMax or d < 5) then
-                n = n + 1
                 local pull = Farm.pulled[m]
+                local leashed = false
                 -- not where it was put: the server moved it back, so this is its real place
                 if not pull or (r.Position - pull.set).Magnitude > 8 then
+                    local prev = pull
                     pull = { origin = r.Position }
                     Farm.pulled[m] = pull
+                    if prev then leashed = X.pullBack(m, prev, pull, now) end
                 end
-                pull.set = center.Position
-                if (pull.origin - center.Position).Magnitude > 75 then far = true end
-                r.CFrame = center
-                r.CanCollide = false
-                local h = m:FindFirstChildOfClass("Humanoid")
-                if h then h.WalkSpeed = 0 end
+                if not leashed then
+                    n = n + 1
+                    -- 9.2l: its own spot on a small ring round the target (9.2k stacked every mob on the target's CFrame)
+                    pull.set, pull.t = center.Position + X.ringSpot(n), now
+                    if (pull.origin - center.Position).Magnitude > 75 then far = true end
+                    r.CFrame = CFrame.new(pull.set) * center.Rotation
+                    r.AssemblyLinearVelocity = Vector3.zero
+                    r.CanCollide = false
+                    X.pullNoCollide(m, pull)
+                    local h = m:FindFirstChildOfClass("Humanoid")
+                    if h then h.WalkSpeed = 0 end
+                end
             end
         end
     end
@@ -2547,6 +2558,7 @@ function X.unpull(why)
     for m, pull in pairs(Farm.pulled) do
         local r = m.Parent and m:FindFirstChild("HumanoidRootPart")
         if r and pull.origin and isFiniteVec(pull.origin) then pcall(function() r.CFrame = CFrame.new(pull.origin) end) end
+        if X.pullCollide then X.pullCollide(pull) end
         Farm.pulled[m] = nil
     end
 end
@@ -2704,6 +2716,193 @@ end
 -- Farm tick
 -- ============================================================================
 local function farmActive() return State.farmMob or State.levelFarm or State.farmAny or State.farmBoss or State.raidMode end
+
+-- 9.2l multi-hit, from the user's 9.2k report ("multi-hit: the last hit calls named 5 enemies, 0 of them lost HP | by
+-- distance from you: 50+: 5 sent, 0 dmg | bring on (every kind), 4 pulled", the client controlled 5 of 5, and hits counted
+-- only from stand 3, 8 studs over the target). Bring put every pulled mob on the very same CFrame as the target once per
+-- farm step, with only its root non-colliding: on the screen that simulates them, mobs stacked like that push each other
+-- apart between steps (my reading, not seen in the game), and the calls then name them wherever they were pushed to.
+-- Now: each pulled mob gets its own spot on a ring of HoldRing studs round the target, none of its parts collides, and it
+-- is put back on that spot every frame after the physics step (Heartbeat) with no velocity. A mob found away from its spot
+-- was moved by something else (the server keeps it near its spawn): three times within 6 s and it is left alone for 60 s.
+X.hold = { conn = nil, held = 0, back = 0, leashN = 0, leash = setmetatable({}, { __mode = "k" }), told = {}, ring = 3 }
+function X.leashed(m, now)
+    local u = X.hold.leash[m]
+    return u ~= nil and now < u
+end
+function X.ringSpot(i)
+    local H = X.hold
+    if i <= 1 then return Vector3.new(H.ring, 0, 0) end
+    local a = (i - 1) * 2.39996 -- golden angle: neighbours never land on one spot
+    return Vector3.new(math.cos(a) * H.ring, 0, math.sin(a) * H.ring)
+end
+function X.pullNoCollide(m, pull)
+    if pull.cc then return end
+    pull.cc = {}
+    local n = 0
+    for _, prt in ipairs(m:GetDescendants()) do
+        if prt:IsA("BasePart") then
+            n = n + 1
+            if n > 60 then break end
+            if prt.CanCollide then
+                pull.cc[prt] = true
+                prt.CanCollide = false
+            end
+        end
+    end
+end
+function X.pullCollide(pull)
+    if not (pull and pull.cc) then return end
+    for prt in pairs(pull.cc) do
+        if prt.Parent then pcall(function() prt.CanCollide = true end) end
+    end
+    pull.cc = nil
+end
+function X.holdRelease()
+    for _, pull in pairs(Farm.pulled) do X.pullCollide(pull) end
+end
+-- a pulled mob found away from where it was put: counted; three times within 6 s and it stays where the server keeps it
+function X.pullBack(m, prev, pull, now)
+    local H = X.hold
+    H.back = H.back + 1
+    pull.cc = prev.cc
+    pull.backs = (prev.backT and now - prev.backT < 6) and (prev.backs or 0) + 1 or 1
+    pull.backT = now
+    if pull.backs < 3 then return false end
+    H.leash[m], H.leashN = now + 60, H.leashN + 1
+    X.pullCollide(pull)
+    Farm.pulled[m] = nil
+    -- Freeze mobs holds it where the server keeps it from now on, not on its old spot by the target
+    local L = X.frz and X.frz.locks and X.frz.locks[m]
+    local root = m:FindFirstChild("HumanoidRootPart")
+    if L and root then L.cf = root.CFrame end
+    local kind = X.baseName(m.Name)
+    if not H.told[kind] then
+        H.told[kind] = true
+        local hrp = getHRP()
+        local r = m:FindFirstChild("HumanoidRootPart")
+        Log.add("farm", string.format("bring: %s was put back %d times in 6 s (the server keeps it near its spawn, %s studs from you): left where it is for 60 s",
+            kind, pull.backs, (hrp and r) and string.format("%.0f", (r.Position - hrp.Position).Magnitude) or "?"))
+    end
+    return true
+end
+function X.holdFrame()
+    local now, held = os.clock(), 0
+    local on = State.bring and not State.unloaded and not Farm.pullBad and farmActive()
+    local canTell = type(isnetworkowner) == "function"
+    for m, pull in pairs(Farm.pulled) do
+        local r = m.Parent and m:FindFirstChild("HumanoidRootPart")
+        if not (on and r and pull.set and pull.t and now - pull.t < 0.5 and enemyOk(m)) then
+            if pull.cc then X.pullCollide(pull) end
+        elseif (r.Position - pull.set).Magnitude <= 8 and (not canTell or isnetworkowner(r)) then
+            r.CFrame = CFrame.new(pull.set) * r.CFrame.Rotation
+            r.AssemblyLinearVelocity = Vector3.zero
+            r.AssemblyAngularVelocity = Vector3.zero
+            held = held + 1
+        end
+    end
+    X.hold.held = held
+end
+function X.holdStart()
+    local H = X.hold
+    if H.conn then return end
+    H.conn = RunService.Heartbeat:Connect(function()
+        local ok, err = pcall(X.holdFrame)
+        if not ok and err ~= H.lastErr then
+            H.lastErr = err
+            Log.add("warn", "bring hold: " .. tostring(err))
+        end
+    end)
+    maid:Give(H.conn)
+    maid:Give(function() pcall(X.holdRelease) end)
+end
+
+-- 9.2l: how far from you hits count. Per 10-stud band from you: how often the calls named an enemy there (X.fast.sent) and
+-- how often an enemy there lost HP (X.fast.hurtN). A band whose names drew no HP loss, where the nearer bands' rate says at
+-- least 5 should have, is beyond the server's reach: from then on the calls name only enemies nearer than that band
+-- (X.mhReach) and the hover stays inside it (X.standoff). Every 20 s (doubling up to 2 min while nothing changes) the whole
+-- range is named again for 1.5 s; HP lost out there lifts the limit. It starts with the whole range: the user's report
+-- shows hits counting from 8 studs, and an open server must not lose its far hits while the bands fill.
+X.mh = { cut = nil, cutB = nil, s0 = {}, h0 = {}, winT = -1e9, probeUntil = -1e9, probeAt = 0, gap = 20, pS = nil, pH = nil, l0 = nil }
+local function mhCopy(t)
+    local c = {}
+    for k, v in pairs(t) do c[k] = v end
+    return c
+end
+function X.mhJudge(now)
+    local M, f = X.mh, X.fast
+    local nearS, nearH = 0, 0
+    for b = 0, 9 do
+        local sN = (f.sent[b] or 0) - (M.s0[b] or 0)
+        local hN = (f.hurtN[b] or 0) - (M.h0[b] or 0)
+        if nearS >= 20 and nearH > 0 and sN > 0 and hN == 0 and sN * nearH / nearS >= 5 and (not M.cutB or b < M.cutB) then
+            M.cutB, M.cut = b, b * 10
+            M.probeAt, M.gap = now + 20, 20
+            Log.add("info", string.format("multi-hit: enemies %d+ studs from you were named %d times in 5 s and none lost HP (nearer ones did %d of %d times): "
+                .. "the calls name only enemies nearer than %d studs now, and the full range again for 1.5 s every %d s", b * 10, sN, nearH, nearS, b * 10, M.gap))
+            return
+        end
+        nearS, nearH = nearS + sN, nearH + hN
+    end
+end
+function X.mhTick(now)
+    local M, f = X.mh, X.fast
+    if M.pS and now > M.probeUntil + 0.6 then
+        local hurt, named = 0, 0
+        for b = M.cutB or 10, 9 do
+            hurt = hurt + (f.hurtN[b] or 0) - (M.pH[b] or 0)
+            named = named + (f.sent[b] or 0) - (M.pS[b] or 0)
+        end
+        if hurt > 0 then
+            Log.add("info", string.format("multi-hit: enemies %d+ studs from you lost HP again (%d times in the check): the calls name the whole range again", M.cut or 0, hurt))
+            M.cut, M.cutB, M.gap = nil, nil, 20
+        elseif named > 0 then
+            M.gap = math.min(M.gap * 2, 120)
+        end
+        M.pS, M.pH = nil, nil
+        M.probeAt = now + M.gap
+        M.s0, M.h0, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), now
+    end
+    if M.cut and not M.pS and now >= M.probeAt then
+        M.pS, M.pH, M.probeUntil = mhCopy(f.sent), mhCopy(f.hurtN), now + 1.5
+    end
+    if now - M.winT >= 5 then
+        if not M.pS then X.mhJudge(now) end
+        M.s0, M.h0, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), now
+    end
+end
+-- the reach a sender may name enemies in: the whole range until a band is shown to be out of reach, and during a check
+function X.mhReach(range)
+    local M = X.mh
+    if not M.cut or os.clock() < M.probeUntil then return range end
+    return math.min(range, M.cut)
+end
+function X.mhText()
+    local M = X.mh
+    if not M.cut then return "hits count out to: no band without HP loss yet (the whole hit range is named)" end
+    return string.format("hits count out to: %d studs (farther ones are named for 1.5 s every %d s, next in %d s)", M.cut, M.gap,
+        math.max(0, math.ceil(M.probeAt - os.clock())))
+end
+-- the bands since the last call with reset (the once-a-minute log line) or since the start
+function X.mhBands(reset)
+    local M, f = X.mh, X.fast
+    local l0 = (reset and M.l0) or { s = {}, h = {}, d = {} }
+    local out = {}
+    for b = 0, 9 do
+        local sN = (f.sent[b] or 0) - (l0.s[b] or 0)
+        local hN = (f.hurtN[b] or 0) - (l0.h[b] or 0)
+        local dN = (f.byDist[b] or 0) - (l0.d[b] or 0)
+        if sN > 0 or hN > 0 then out[#out + 1] = string.format("%d+: %d sent, %d hurt, %.0f dmg", b * 10, sN, hN, dN) end
+    end
+    if reset then M.l0 = { s = mhCopy(f.sent), h = mhCopy(f.hurtN), d = mhCopy(f.byDist) } end
+    return #out > 0 and table.concat(out, " | ") or "-"
+end
+-- standing at what you hit (not flying to it): the once-a-minute line is only written then
+function X.mhInPlace()
+    local t = X.focus or Farm.target
+    local r, hrp = t and t.Parent and t:FindFirstChild("HumanoidRootPart"), getHRP()
+    return r ~= nil and hrp ~= nil and (r.Position - hrp.Position).Magnitude <= X.standoff() + 8
+end
 
 -- Places where a mob can appear: the map's spawn points, plus every spot where one was really seen (saved per place).
 -- Far mobs are not loaded on the client, so without this the farm had nowhere to go once a camp was empty.
@@ -2910,7 +3109,7 @@ function X.packCenter(target)
     if State.hoverMode == "Behind" or State.hoverMode == "Below" then return nil end
     local root, folder = target and target:FindFirstChild("HumanoidRootPart"), Res.Enemies()
     if not (root and folder) then return nil end
-    local range = (State.storm and State.stormRange or State.fastHitbox or 60) - 4
+    local range = X.mhReach(State.storm and State.stormRange or State.fastHitbox or 60) - 4
     local height = (X.standoff())
     local tp = root.Position
     local pts, list = {}, folder:GetChildren()
@@ -7588,7 +7787,7 @@ end
 -- ============================================================================
 X.fast = { hit = nil, pre = nil, recentPre = nil, ctrl = nil, ctrlT = 0, lastReal = 0, last = 0, method = "none",
     stand = 1, speed = 5, phase = "find", plan = {}, round = {}, best = nil, goodT = 0, trialT = 0, trialTime = 0, trialDmg = 0, stepT = 0, idle = 0,
-    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hits = 0,
+    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hurtN = {}, hits = 0,
     hurtBy = setmetatable({}, { __mode = "k" }), nHit = 0, sendT = -1e9 }
 -- where to stand: height above the mob (never more than your own setting), and how far extra targets may be
 X.stands = {
@@ -7627,9 +7826,11 @@ end
 function X.standoff()
     local c = X.stands[X.fast.stand]
     local height = math.min(State.height, c.stand or State.height)
-    if c.stand then return height, c.side end
+    -- 9.2l: never above the distance the server was shown to ignore (X.mh)
+    local cap = X.mh and X.mh.cut and math.max(X.mh.cut - 3, 4) or math.huge
+    if c.stand then return math.min(height, cap), c.side end
     -- highest stand: still in hit range, so losing HP only means going up a little and hitting on
-    return math.min(height + X.guard.lift + (X.guard.dodge and 10 or 0), math.max(height, 45)), false
+    return math.min(height + X.guard.lift + (X.guard.dodge and 10 or 0), math.max(height, 45), cap), false
 end
 -- Keeps a weak character alive while fighting. Mobs that can reach you interrupt your hits and kill you, and every
 -- death costs the flight back. Dodge = a bit higher and hit on; flee = out of reach until the HP is back.
@@ -7807,6 +8008,12 @@ function X.hitList(target, reach, max)
         end
         for m in pairs(X.spawned) do
             if m.Parent ~= folder and enemyOk(m) and hrp and (m.HumanoidRootPart.Position - hrp.Position).Magnitude <= State.fastHitbox then f.near[#f.near + 1] = m end
+        end
+        -- 9.2l: nearest first, so a call capped at "Most enemies per hit" names the ones the server counts
+        if hrp and #f.near > 1 then
+            local me, dist = hrp.Position, {}
+            for _, m in ipairs(f.near) do dist[m] = (m.HumanoidRootPart.Position - me).Magnitude end
+            table.sort(f.near, function(a, b) return dist[a] < dist[b] end)
         end
     end
     for _, m in ipairs(f.near) do
@@ -8428,6 +8635,7 @@ function X.watchDamage(now)
                 if hrp and root then
                     local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
                     f.byDist[b] = (f.byDist[b] or 0) + hp - math.max(hum.Health, 0)
+                    f.hurtN[b] = (f.hurtN[b] or 0) + 1
                 end
                 local pull = Farm.pulled[m]
                 if pull and hrp and (pull.origin - hrp.Position).Magnitude > 75 then Farm.pullProof = true end
@@ -8453,17 +8661,16 @@ function X.watchDamage(now)
         f.dpsAcc, f.dpsT = 0, now
     end
     X.bwFeed(now, lost)
-    -- 9.2j: once a minute while hits name several enemies: how many lost HP, by distance (the server's hit range shows here)
+    X.mhTick(now)
+    -- 9.2j: once a minute while hits name several enemies: how many lost HP, by distance (the server's hit range shows here).
+    -- 9.2l: only while you stand at what you hit (9.2k's line came from the flight there: all "50+", none hurt), and the
+    -- bands of the last minute, not of the whole session
     if now - (f.mhLog or -1e9) > 60 then
         local n, _, named = X.hitSummary(now)
-        if named >= 2 then
+        if named >= 2 and X.mhInPlace() then
             f.mhLog = now
-            local dists = {}
-            for b = 0, 9 do
-                if f.sent[b] then dists[#dists + 1] = string.format("%d+: %d sent, %.0f dmg", b * 10, f.sent[b], f.byDist[b] or 0) end
-            end
-            Log.add("info", string.format("multi-hit: the last hit calls named %d enemies, %d of them lost HP | by distance from you: %s | %s", named, n,
-                #dists > 0 and table.concat(dists, " | ") or "-", X.bringStatus()))
+            Log.add("info", string.format("multi-hit: the last hit calls named %d enemies, %d of them lost HP | by distance from you, last minute: %s | %s | %s",
+                named, n, X.mhBands(true), X.mhText(), X.bringStatus()))
         end
     end
     return lost
@@ -8493,8 +8700,10 @@ function X.bringStatus()
             end
         end
     end
-    return string.format("bring %s%s, %d pulled at the last farm step | you control %s of %d enemies within 300 studs (isnetworkowner)%s",
-        State.bring and "on" or "off", State.bringAll and " (every kind)" or " (quest mob only)", Farm.pullN or 0,
+    local H = X.hold
+    return string.format("bring %s%s, %d pulled at the last farm step, %d held on their spots this frame | put back by the server %d times, %d left where it keeps them"
+        .. " | you control %s of %d enemies within 300 studs (isnetworkowner)%s",
+        State.bring and "on" or "off", State.bringAll and " (every kind)" or " (quest mob only)", Farm.pullN or 0, H.held, H.back, H.leashN,
         canTell and tostring(owned) or "?", near, Farm.pullBad and " | pulling is off this session: it moved nothing for the server" or "")
 end
 -- 9.2i: why an enemy took no damage at all, logged once per kind (folder + name). "Kind": the user's 9.2h log showed
@@ -8726,7 +8935,7 @@ end
 function X.sendHit(target, reach)
     local f, now, hrp = X.fast, os.clock(), getHRP()
     local cap = X.hitCap()
-    local list, mobs = X.hitList(target, reach, cap)
+    local list, mobs = X.hitList(target, X.mhReach(reach), cap)
     -- the same yardstick for every way: how many enemies are around, not how many this way tried to hit. "Around" is
     -- the reach of this place: standing close, a mob that respawns 40 studs away must not halve the measured damage.
     if not f.aroundT or now - f.aroundT > 0.2 or f.aroundStand ~= f.stand then
@@ -9277,8 +9486,11 @@ function X.stormTargets(hrp, range)
         if seen[m] or mobs >= maxMobs or not enemyOk(m) then return end
         seen[m] = true
         local root = m.HumanoidRootPart
-        if (root.Position - me).Magnitude > range then return end
+        local d = (root.Position - me).Magnitude
+        if d > range then return end
         mobs = mobs + 1
+        local band = math.min(math.floor(d / 10), 9) -- 9.2l: names per distance band (X.mhJudge)
+        f.sent[band] = (f.sent[band] or 0) + 1
         local main = m:FindFirstChild("Head")
         if not (main and main:IsA("BasePart")) then main = root end
         recs[#recs + 1] = { model = m, part = main }
@@ -9380,7 +9592,7 @@ function X.stormFrame()
         X.stormEnsure(now)
         return
     end
-    local pairsOut, recs, mobs = X.stormTargets(hrp, State.stormRange)
+    local pairsOut, recs, mobs = X.stormTargets(hrp, X.mhReach(State.stormRange))
     S.mobs, S.parts = mobs, #pairsOut
     if mobs == 0 then
         S.state = "no mob in range"
@@ -9493,8 +9705,13 @@ function X.godPart1(char, tool)
     local others, base = {}, nil
     local me = char:GetPivot().Position
     local most = math.max(60, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
+    local reach = X.mhReach(math.huge) -- 9.2l: not past the band the server was shown to ignore
     local function one(m)
         if #others >= most then return end
+        if reach < math.huge then
+            local r = m:FindFirstChild("HumanoidRootPart")
+            if r and (r.Position - me).Magnitude > reach then return end
+        end
         local head = m:FindFirstChild("Head")
         local hum = m:FindFirstChild("Humanoid")
         if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
@@ -9529,10 +9746,11 @@ function X.godPart3(char, hrp, tool)
     local a, h = X.netRemotes()
     if not h then return end
     local mobs, most = {}, math.max(40, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
+    local reach = X.mhReach(60)
     local function one(m)
         if #mobs >= most then return end
         local r, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChild("Humanoid")
-        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then mobs[#mobs + 1] = m end
+        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= reach then mobs[#mobs + 1] = m end
     end
     local enemies = Res.Enemies()
     for _, m in ipairs(enemies and enemies:GetChildren() or {}) do one(m) end
@@ -9753,7 +9971,11 @@ function X.freezeFrame()
                     Z.locks[m] = L
                 end
                 local pull = Farm.pulled[m]
-                if pull and pull.set and (pull.set - L.cf.Position).Magnitude > 1 then
+                if pull and pull.set and (r.Position - pull.set).Magnitude > 8 then
+                    -- 9.2l: moved off its spot by something else (the server): held where it is, so Bring sees the pull-back
+                    -- (X.pullBack) instead of a tug of war every frame
+                    L.cf = r.CFrame
+                elseif pull and pull.set and (pull.set - L.cf.Position).Magnitude > 1 then
                     L.cf = CFrame.new(pull.set) * L.cf.Rotation
                 end
                 r.CFrame = L.cf
@@ -20785,11 +21007,7 @@ end)()
         for name, r in pairs(X.fast.table or {}) do rates[#rates + 1] = string.format("%s = %.0f", name, r) end
         table.sort(rates)
         add("damage/s: %s", #rates > 0 and table.concat(rates, " | ") or "not measured")
-        local dists = {}
-        for b = 0, 9 do
-            if X.fast.sent[b] then dists[#dists + 1] = string.format("%d+: %d sent, %.0f dmg", b * 10, X.fast.sent[b], X.fast.byDist[b] or 0) end
-        end
-        add("by distance: %s", #dists > 0 and table.concat(dists, " | ") or "nothing sent")
+        add("by distance (this session): %s | %s", X.mhBands(false), X.mhText())
         for _, shape in pairs(X.fast.shapes or {}) do add("call seen: %s", string.sub(shape, 1, 300)) end
         add("pulling: %s | isnetworkowner %s | quest window: %s", Farm.pullBad and "does nothing here" or (Farm.pullProof and "works" or "not proven"),
             type(isnetworkowner) == "function" and "yes" or "no", QuestDB.win and QuestDB.win.title.Parent and QuestDB.win.title:GetFullName() or "not found")
