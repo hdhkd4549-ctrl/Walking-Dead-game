@@ -404,6 +404,17 @@ local Config = {
         -- Dec 27 2026): Modules.Net["RE/ServerSeat"]:FireServer("Sit", <ChimneyRoom.CannonSeat>), later ("Stand", nil).
         -- Sending it for a boat's "VehicleSeat" Part (a plain Part too, no Seat object) is my inference, unverified.
         SeatRemote = { "Modules", "Net", "RE/ServerSeat" }, SeatSit = "Sit", SeatStand = "Stand",
+        -- 9.2k Learn boat seat (the hub's own numbers and words, not game data): the calls the game sent this long
+        -- before you sat in your own boat by hand are the candidates; one that names the seat or the boat scores
+        -- highest, then these words in the remote's name or a text argument. The best one per place is kept in the file.
+        SeatLearnFile = "BFHub_boatseat.json", SeatLearnBefore = 2,
+        SeatLearnWords = { "seat", "sit", "boat", "vehicle", "drive", "ship", "board" },
+        -- a call with one of these words is never learned (it would be sent at every boarding try): "BuyBoat" says boat
+        SeatLearnNever = { "buy", "purchase", "sell", "redeem", "trade" },
+        -- 9.2k sailing (vihieufarm's mover, read Dec 2026): a helper part goes toward the goal at the sail speed and your
+        -- root is put onto it every frame; more than SailHelperReach studs apart, the part goes back to you (their 200).
+        -- Every SailWatch s the sea log says how far the boat really went.
+        SailHelperReach = 200, SailWatch = 5,
         Zones = { -- Sea 3 only
             ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
             ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
@@ -894,7 +905,7 @@ local State = {
     -- v1.6 fast attack + raids
     fastAttack = true, fastMulti = 6, hitSpeed = "Auto (fastest that counts)", noCooldown = true, fastMode = "Auto", fastHitbox = 60,
     storm = false, stormCalls = 6, stormAuto = true, stormRange = 60, godPlayers = false, godRate = 20, ocBoost = true, tpReset = false, tpResetMethod = "Auto", bringAll = true,
-    boatFly = false, boatFlySpeed = 150, seaBuyBoat = true, seaBoatName = "PirateSloop", seaZone = "Lv 1",
+    boatFly = false, boatFlySpeed = 150, seaBuyBoat = true, seaBoatName = "PirateSloop", seaZone = "Lv 6",
     boatFlyAuto = false, driveMethod = "Sail", sailSpeed = 300, seaSkills = true, seaMobs = true, seaBoats = true, seaBeasts = true, seaBeastHover = 200, stormKeyed = true, stormClick = true, freezeMobs = false, freezeRadius = 150,
     raidMode = false, autoRaid = false, raidAutoStart = true, raidBuyChip = true, raidChip = "Flame",
     raidCooldown = 10, raidNotify = true,
@@ -946,6 +957,9 @@ State.skillCrowd = Config.FarmSkills.Crowd
 
 -- [defaults: christmas]
 State.learnXmas = false -- Christmas > Learn Christmas calls (needs the namecall hook)
+-- [defaults: sea]
+-- 9.2k Sea > Learn boat seat: on wherever the namecall hook can run (it only keeps the game's calls of the last 3 s)
+State.learnSeat = Cap.hook
 
 -- [defaults: self test]
 State.testBuy = false
@@ -1097,6 +1111,7 @@ function X.serverSeat(action, part)
     local r = X.seatRemote()
     if not (r and X.fireOwn) then return false end
     X.seatCalls = (X.seatCalls or 0) + 1
+    X.seatCallT = os.clock() -- 9.2k: Learn boat seat leaves a seating right after the hub's own call alone
     return X.fireOwn(r, "FireServer", table.pack(action, part))
 end
 function X.seatTaken(seat, hum)
@@ -4183,7 +4198,7 @@ function Macro.play(name)
 end
 
 local function updateHookEnabled()
-    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas
+    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas or State.learnSeat
 end
 
 HookState.sink = function(remote, method, args)
@@ -4196,6 +4211,7 @@ HookState.sink = function(remote, method, args)
         if State.fastAttack then X.fastCapture(remote, method, args) end
         if X.giftCapture then X.giftCapture(remote, method, args) end
         if X.xmasCapture then X.xmasCapture(remote, method, args) end
+        if X.seatCapture then X.seatCapture(remote, method, args) end
         if State.remoteLog and remoteLimiter(name, os.clock()) then
             local parts = {}
             for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
@@ -4735,6 +4751,9 @@ function X.getBoat(force)
             local at = dealer + Vector3.new(0, 3, 0)
             local t0, sets = os.clock(), 0
             B.last = "flying to " .. tostring(dealerName)
+            local hrp0 = getHRP()
+            Log.add("sea", string.format("boats: flying to %s at %s%s", tostring(dealerName), tostring(dealer),
+                hrp0 and string.format(", %.0f studs", (hrp0.Position - dealer).Magnitude) or ""))
             local h0 = getHum()
             if h0 and X.seatedOn(h0) then -- off the seat first, or the flight drags that boat along
                 h0.Sit = false
@@ -4762,7 +4781,7 @@ function X.getBoat(force)
             -- 2. open him: his shop may have to be open before the server sells
             if dealerModel then
                 local used = X.interact(dealerModel)
-                Log.add("info", string.format("boats: at %s, %d interaction(s) used", tostring(dealerName), used))
+                Log.add("sea", string.format("boats: at %s, %d interaction(s) used", tostring(dealerName), used))
                 task.wait(0.5)
             end
             -- 3. buy: your team's version of the chosen boat first, then the name as chosen
@@ -4780,7 +4799,7 @@ function X.getBoat(force)
                 B.tries = B.tries + 1
                 local said = formatValue(res, 0)
                 answers[#answers + 1] = name .. ": " .. tostring(okI) .. " " .. said
-                Log.add("info", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
+                Log.add("sea", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
                 local t1, newBoat = os.clock(), nil
                 while os.clock() - t1 < 6 and not X.ownBoat() do
                     task.wait(0.25)
@@ -4829,6 +4848,323 @@ function X.getBoat(force)
         end
     end)
 end
+-- ============================================================================
+-- 9.2k Learn boat seat, and the boarding log. The user's 9.2i report: on the seat Part the hub's touch left
+-- "Humanoid.Sit false, SeatPart none"; 9.2j sends RE/ServerSeat Sit (the game's call at the chimney room's cannon),
+-- unverified on a boat. This learns the game's real call: while the namecall hook runs (Cap.hook), HookState.sink hands
+-- every call of the game's own scripts to X.seatCapture, which keeps the last 3 s. When you sit in your own boat by hand
+-- (X.seatedOn, your root within SitReach of its seat Part, and the hub did not put you on the seat or send a seat call
+-- in the 3 s before), the calls of the SeatLearnBefore s before are scored: naming the seat or the boat counts most, then
+-- a word of SeatLearnWords; a call the game sends over and over counts nothing. The best one is kept per place in
+-- Config.SeaEvent.SeatLearnFile, and X.sitOnBoat sends it before RE/ServerSeat, with the boat, seat and character of
+-- that moment in place of the ones you sat on.
+-- ============================================================================
+X.seatLearn = { recent = {}, shapes = {}, nShapes = 0, loaded = false, places = {}, replays = 0, wasOn = nil, last = "nothing learned yet" }
+function X.seatCapture(remote, method, args)
+    local SL = X.seatLearn
+    if not State.learnSeat or State.unloaded or typeof(remote) ~= "Instance" or type(args) ~= "table" then return end
+    local now = os.clock()
+    local a1 = args[1]
+    local shape = remote.Name .. ":" .. tostring(method) .. "/" .. tostring(args.n) .. "/" .. (type(a1) == "string" and a1 or typeof(a1))
+    local sh = SL.shapes[shape]
+    if not sh or now - sh.t0 > 30 then
+        if not sh then SL.nShapes = SL.nShapes + 1 end
+        if SL.nShapes > 300 then SL.shapes, SL.nShapes = {}, 1 end
+        sh = { n = 0, t0 = now }
+        SL.shapes[shape] = sh
+    end
+    sh.n = sh.n + 1
+    local r = SL.recent
+    while r[1] and now - r[1].t > 3 do table.remove(r, 1) end
+    if #r >= 40 then table.remove(r, 1) end
+    r[#r + 1] = { t = now, remote = remote, method = method, args = args, shape = shape }
+end
+-- a word of the list (SeatLearnWords by default) at the start of a word in s ("RE/ServerSeat" has "seat",
+-- "SetPosition" has no "sit")
+function X.seatWordy(s, list)
+    s = string.lower((string.gsub(tostring(s), "(%l)(%u)", "%1 %2")))
+    for tok in string.gmatch(s, "%a+") do
+        for _, w in ipairs(list or Config.SeaEvent.SeatLearnWords) do
+            if string.sub(tok, 1, #w) == w then return w end
+        end
+    end
+    return nil
+end
+-- a value of the learned call: the seat, the boat, your character and you become slots (filled with the ones of the
+-- moment when it is sent again), other objects their path, other values as the macro recorder keeps them (encodeArg)
+function X.seatEnc(v, ctx, depth)
+    if typeof(v) == "Instance" then
+        if ctx.seat and v == ctx.seat then return { t = "slot", s = "seat" } end
+        if ctx.boat and v == ctx.boat then return { t = "slot", s = "boat" } end
+        if ctx.char and v == ctx.char then return { t = "slot", s = "char" } end
+        if ctx.boat and v:IsDescendantOf(ctx.boat) then return { t = "slot", s = "boat", c = v.Name } end
+        if ctx.char and v:IsDescendantOf(ctx.char) then return { t = "slot", s = "char", c = v.Name } end
+        if v == LocalPlayer then return { t = "slot", s = "player" } end
+        return encodeArg(v)
+    end
+    if type(v) == "table" then
+        if depth >= 3 then return nil end
+        local e = {}
+        for k, x in pairs(v) do
+            if #e >= 20 or not (type(k) == "string" or type(k) == "number") then return nil end
+            local ek, ex = encodeArg(k), X.seatEnc(x, ctx, depth + 1)
+            if not (ek and ex) then return nil end
+            e[#e + 1] = { k = ek, v = ex }
+        end
+        return { t = "tbl", e = e }
+    end
+    return encodeArg(v)
+end
+function X.seatDec(d, ctx, depth)
+    if type(d) ~= "table" then return nil, false end
+    if d.t == "slot" then
+        local base = (d.s == "player" and LocalPlayer) or ctx[d.s]
+        if typeof(base) ~= "Instance" then return nil, false end
+        if d.c == nil then return base, true end
+        if type(d.c) ~= "string" then return nil, false end
+        if d.s == "boat" and ctx.seat and ctx.seat.Name == d.c then return ctx.seat, true end
+        local x = base:FindFirstChild(d.c, true)
+        return x, x ~= nil
+    end
+    if d.t == "tbl" then
+        if depth >= 3 or type(d.e) ~= "table" then return nil, false end
+        local out = {}
+        for _, kv in ipairs(d.e) do
+            if type(kv) ~= "table" then return nil, false end
+            local k, okK = decodeArg(kv.k, resolvePath)
+            local v, okV = X.seatDec(kv.v, ctx, depth + 1)
+            if not (okK and okV) or k == nil then return nil, false end
+            out[k] = v
+        end
+        return out, true
+    end
+    return decodeArg(d, resolvePath)
+end
+-- score and reason of one captured call for the boat you sat in
+function X.seatScore(c, ctx)
+    local never = Config.SeaEvent.SeatLearnNever
+    local seatHit, boatHit, word, deny = false, false, X.seatWordy(c.remote.Name), X.seatWordy(c.remote.Name, never)
+    local function visit(v, depth)
+        if typeof(v) == "Instance" then
+            if v == ctx.seat then
+                seatHit = true
+            elseif ctx.boat and (v == ctx.boat or v:IsDescendantOf(ctx.boat)) then
+                boatHit = true
+            end
+        elseif type(v) == "string" then
+            word = word or X.seatWordy(v)
+            deny = deny or X.seatWordy(v, never)
+        elseif type(v) == "table" and depth < 3 then
+            for k, x in pairs(v) do
+                visit(k, depth + 1)
+                visit(x, depth + 1)
+            end
+        end
+    end
+    for i = 1, c.args.n do visit(c.args[i], 0) end
+    local score = (seatHit and 12 or 0) + (boatHit and 8 or 0) + (word and 5 or 0)
+    local why = {}
+    if seatHit then why[#why + 1] = "names the seat" end
+    if boatHit then why[#why + 1] = "names your boat" end
+    if word then why[#why + 1] = "says \"" .. word .. "\"" end
+    local sh = X.seatLearn.shapes[c.shape]
+    if sh and sh.n > 3 then score, why = 0, { "the game sends it over and over" } end
+    local key = X.keyRemotes and X.keyRemotes()
+    if (key and c.remote == key) or Config.HitKey.NotHitCalls[c.remote.Name] then score, why = 0, { "a hit call" } end
+    if deny then score, why = 0, { "says \"" .. deny .. "\": a purchase or trade is never sent again" } end
+    return score, (#why > 0 and table.concat(why, ", ") or "nothing about seats")
+end
+function X.seatRecOk(r)
+    return type(r) == "table" and type(r.path) == "string" and (r.method == "FireServer" or r.method == "InvokeServer")
+        and type(r.n) == "number" and r.n >= 0 and r.n <= 20 and type(r.args) == "table" and #r.args == r.n
+        and type(r.short) == "string" and type(r.score) == "number"
+end
+function X.seatLearnLoad()
+    local SL = X.seatLearn
+    if SL.loaded then return end
+    SL.loaded = true
+    if not Cap.files then return end
+    local ok, data = pcall(function()
+        local f = Config.SeaEvent.SeatLearnFile
+        if not isfile(f) then return nil end
+        return HttpService:JSONDecode(readfile(f))
+    end)
+    if ok and type(data) == "table" and type(data.places) == "table" then
+        for pid, r in pairs(data.places) do
+            if type(pid) == "string" and X.seatRecOk(r) then SL.places[pid] = r end
+        end
+    end
+end
+function X.seatLearnSave()
+    if not Cap.files then return false end
+    return (pcall(function()
+        writefile(Config.SeaEvent.SeatLearnFile, HttpService:JSONEncode({ hub = VERSION, places = X.seatLearn.places }))
+    end))
+end
+-- the call learned for this server's place, or nil
+function X.seatLearned()
+    X.seatLearnLoad()
+    return X.seatLearn.places[tostring(game.PlaceId)]
+end
+-- you sat in your boat by hand at tSeat: pick the game's seat call from the calls just before
+function X.seatLearnPick(tSeat, ctx, how, dist)
+    local SL, cfg = X.seatLearn, Config.SeaEvent
+    local cands = {}
+    for _, c in ipairs(SL.recent) do
+        if c.t >= tSeat - cfg.SeatLearnBefore and c.t <= tSeat + 0.6 then cands[#cands + 1] = c end
+    end
+    local where = string.format("%s (by %s, root %.1f studs from it)", ctx.seat:GetFullName(), tostring(how), dist or -1)
+    if #cands == 0 then
+        SL.last = Cap.hook and string.format("seated by hand, but the game sent no call in the %d s before (it may seat you by touch on the server)", cfg.SeatLearnBefore)
+            or "seated by hand, but this executor has no hookmetamethod: the game's calls cannot be seen"
+        Log.add("sea", "learn boat seat: on " .. where .. ": " .. SL.last)
+        return nil
+    end
+    Log.add("sea", string.format("learn boat seat: seated by hand on %s; the game's %d call(s) around it:", where, #cands))
+    local best
+    for _, c in ipairs(cands) do
+        local score, why = X.seatScore(c, ctx)
+        local parts = {}
+        for i = 1, c.args.n do parts[i] = formatValue(c.args[i], 0) end
+        local short = c.remote:GetFullName() .. ":" .. c.method .. "(" .. table.concat(parts, ", ") .. ")"
+        local enc, okE = {}, true
+        for i = 1, c.args.n do
+            local e = X.seatEnc(c.args[i], ctx, 0)
+            if e == nil then okE = false break end
+            enc[i] = e
+        end
+        Log.add("sea", string.format("  %+.1f s: %s | score %d (%s)%s", c.t - tSeat, short, score, why, okE and "" or " | holds a value the hub cannot copy"))
+        if score >= 5 and okE and (not best or score > best.score or (score == best.score and c.t > best.t)) then
+            best = { t = c.t, path = c.remote:GetFullName(), method = c.method, n = c.args.n, args = enc, short = short, score = score, why = why }
+        end
+    end
+    if not best then
+        SL.last = "seated by hand, but none of the game's calls around it looked like a seat call"
+        Log.add("sea", "learn boat seat: " .. SL.last)
+        return nil
+    end
+    local cur = X.seatLearned()
+    if cur and cur.score > best.score then
+        SL.last = "kept the call learned before (it scored higher): " .. cur.short
+        Log.add("sea", "learn boat seat: " .. SL.last)
+        return cur
+    end
+    best.t, best.at, best.place = nil, os.time(), game.PlaceId
+    local sr = X.seatRemote()
+    local a1 = best.args[1]
+    best.serverSeat = (sr ~= nil and best.path == sr:GetFullName() and type(a1) == "table" and a1.v == cfg.SeatSit) or nil
+    SL.places[tostring(game.PlaceId)] = best
+    local saved = X.seatLearnSave()
+    SL.last = "learned " .. best.short .. " (" .. best.why .. ")" .. (saved and (", kept in " .. cfg.SeatLearnFile) or ", not kept in a file (no file API)")
+    Log.add("sea", "learn boat seat: " .. SL.last)
+    notify("Learn boat seat", "Learned the game's seat call: " .. best.short .. ". Start and Boat fly send it when they board you.", "ok")
+    return best
+end
+-- watches for you sitting down in your own boat by hand (Learn boat seat on)
+function X.seatLearnTick()
+    local SL = X.seatLearn
+    local hum, hrp = getHum(), getHRP()
+    -- standing (Sit false, no SeatPart): nothing to look at, so the boats are not scanned while you walk around
+    local sitting = hum and hrp and (hum.Sit or hum.SeatPart ~= nil)
+    local own = sitting and X.myBoat() or nil
+    local seat = own and X.boatSeatOf(own)
+    local on, how, dist = false, nil, nil
+    if seat then
+        local sp, sb, h = X.seatedOn(hum)
+        dist = (hrp.Position - seat.Position).Magnitude
+        on = sp ~= nil and (sp == seat or sb == own) and dist <= Config.SeaEvent.SitReach
+        how = h
+    end
+    if on and SL.wasOn == false then
+        local now = os.clock()
+        local hubT = math.max(X.sit.placedT or -1e9, X.seatCallT or -1e9)
+        if now - hubT < 3 then
+            SL.last = "seated by the hub's boarding (" .. tostring(X.sit.state) .. "), nothing to learn"
+        else
+            local ctx = { seat = seat, boat = own, char = hum.Parent }
+            -- the hook hands calls over a moment late (task.defer): look a little after
+            task.delay(0.6, function()
+                if State.unloaded then return end
+                local ok, err = pcall(X.seatLearnPick, now, ctx, how, dist)
+                if not ok then Log.add("sea", "learn boat seat: " .. tostring(err)) end
+            end)
+        end
+    end
+    SL.wasOn = on
+end
+function X.seatLearnSet(on)
+    State.learnSeat = on and true or false
+    if State.learnSeat and Cap.hook then installRemoteHook() end
+    updateHookEnabled()
+    X.seatLearn.wasOn = nil
+    if State.learnSeat then
+        startLoop("seatLearn", 0.2, X.seatLearnTick)
+        if not Cap.hook then
+            notifyOnce("seatlearnhook", "Learn boat seat", "This executor has no hookmetamethod: the game's calls cannot be seen here, so no seat call can be learned (Sea diagnose says so too).", "warn")
+        end
+    else
+        stopLoop("seatLearn")
+        X.seatLearn.recent = {}
+    end
+end
+-- sends the learned call for this boat: true and what was sent; false and why not (nil: nothing learned here)
+function X.seatReplay(seat, boat)
+    local SL = X.seatLearn
+    local rec = X.seatLearned()
+    if not rec then return false, nil end
+    local remote = resolvePath(rec.path)
+    local cls = remote and remote.ClassName
+    local okClass = (rec.method == "FireServer" and (cls == "RemoteEvent" or cls == "UnreliableRemoteEvent"))
+        or (rec.method == "InvokeServer" and cls == "RemoteFunction")
+    if not okClass then
+        SL.last = "the learned call's remote " .. rec.path .. " is not in this server"
+        return false, SL.last
+    end
+    local ctx = { seat = seat, boat = boat, char = LocalPlayer.Character }
+    local args = { n = rec.n }
+    for i = 1, rec.n do
+        local v, ok = X.seatDec(rec.args[i], ctx, 0)
+        if not ok then
+            SL.last = "argument " .. i .. " of the learned call could not be rebuilt for this boat"
+            return false, SL.last
+        end
+        args[i] = v
+    end
+    SL.replays = SL.replays + 1
+    X.seatCallT = os.clock()
+    X.fireOwn(remote, rec.method, args)
+    return true, "the learned call " .. rec.path .. ":" .. rec.method
+end
+-- what the seat shows now: Humanoid.Sit, SeatPart, a weld between you and the seat, seated or not
+function X.seatState(seat)
+    local hum, hrp = getHum(), getHRP()
+    if not hum then return "no character" end
+    local char = hum.Parent
+    local weld = "no weld to you"
+    for _, j in ipairs((seat and seat.Parent) and seat:GetChildren() or {}) do
+        local a, b = X.jointEnds(j)
+        if a and b and char and (a:IsDescendantOf(char) or b:IsDescendantOf(char)) then
+            weld = j.ClassName .. " " .. j.Name .. " to you"
+            break
+        end
+    end
+    local sp, _, how = X.seatedOn(hum)
+    return string.format("Humanoid.Sit %s, SeatPart %s, %s, %s%s", tostring(hum.Sit), hum.SeatPart and hum.SeatPart.Name or "none", weld,
+        sp and ("seated (by " .. tostring(how) .. ")") or "not seated",
+        (seat and hrp) and string.format(", root %.1f studs from the seat", (hrp.Position - seat.Position).Magnitude) or "")
+end
+-- one sea log line per boarding try (what was sent) and one 0.5 s later (what it left); the first 6 tries of a boarding
+-- in full, then every 10th
+function X.seatLogSent(sent, seat)
+    local S = X.sit
+    S.calls = (S.calls or 0) + 1
+    local n = S.calls
+    if n > 6 and n % 10 ~= 0 then return end
+    Log.add("sea", string.format("boarding try %d: sent %s", n, #sent > 0 and table.concat(sent, "; ") or "nothing (no seat call or touch in this executor)"))
+    task.delay(0.5, function()
+        if not State.unloaded then Log.add("sea", string.format("boarding try %d, 0.5 s later: %s", n, X.seatState(seat))) end
+    end)
+end
 -- Auto sea event, Auto drive and Start get a boat when you have none
 function X.boatWanted() return State.seaAuto or State.autoDrive or State.seaStart end
 -- onto your boat's seat, vihieufarm's way (root onto the seat part, then wait for Humanoid.Sit); true when seated.
@@ -4842,6 +5178,10 @@ function X.sitOnBoat(boat)
     local cur, curBoat = X.seatedOn(hum)
     if cur and (cur == seat or curBoat == boat or cur:IsDescendantOf(boat)) then
         if S.waitUntil > 0 then clearGoal("boatseat") end
+        if (S.calls or 0) > 0 then
+            Log.add("sea", string.format("boarding: seated after %d try(s): %s", S.calls, X.seatState(seat)))
+            S.calls = 0
+        end
         S.waitUntil, S.state = 0, "seated"
         return true
     end
@@ -4849,6 +5189,7 @@ function X.sitOnBoat(boat)
     local function onSeat() return seat.CFrame * CFrame.new(cfg.BoardOffset) end
     -- standing on the seat part: hold you there until the game seats you (it seats on touch)
     if S.seat == seat and os.clock() < S.waitUntil and not cur then
+        S.placedT = os.clock()
         pcall(function()
             hrp.CFrame = onSeat()
             hrp.AssemblyLinearVelocity = Vector3.zero
@@ -4885,42 +5226,91 @@ function X.sitOnBoat(boat)
     end
     S.state = "on the seat, waiting for the game to seat you"
     S.seat, S.waitUntil = seat, os.clock() + cfg.SitWait
+    S.placedT = os.clock()
     pcall(function()
         hrp.CFrame = onSeat()
         hrp.AssemblyLinearVelocity = Vector3.zero
     end)
+    local sent = {}
+    -- 9.2k: first the call the game sent when you sat in your boat by hand (Sea > Learn boat seat), for this boat
+    local learned, what = X.seatReplay(seat, boat)
+    if learned then
+        S.state = "on the seat, sent the learned seat call"
+        sent[#sent + 1] = what
+    elseif what then
+        sent[#sent + 1] = "not the learned call (" .. what .. ")"
+    end
+    local rec = learned and X.seatLearned()
     -- 9.2j: ask the server to seat you, the way the game itself does it (Config.SeaEvent.SeatRemote). The user's 9.2i
-    -- report: standing on the seat Part and touching it left "Humanoid.Sit false, SeatPart none"
-    if X.serverSeat(cfg.SeatSit, seat) then S.state = "on the seat, asked the server to seat you (RE/ServerSeat Sit)" end
+    -- report: standing on the seat Part and touching it left "Humanoid.Sit false, SeatPart none". Not twice when the
+    -- learned call is this one.
+    if not (rec and rec.serverSeat) and X.serverSeat(cfg.SeatSit, seat) then
+        S.state = learned and "on the seat, sent the learned seat call and RE/ServerSeat Sit" or "on the seat, asked the server to seat you (RE/ServerSeat Sit)"
+        sent[#sent + 1] = "RE/ServerSeat Sit"
+    end
     -- the seat part's touch, for executors that can send one (a script-made seat may sit you on Touched)
     if Cap.touch and type(firetouchinterest) == "function" then
         pcall(firetouchinterest, hrp, seat, 0)
         task.delay(0.1, function() pcall(firetouchinterest, hrp, seat, 1) end)
+        sent[#sent + 1] = "touch (firetouchinterest)"
     end
     -- a prompt or click detector on the seat part itself, only when it has one (none is known; Sea diagnose lists them)
-    if seat:FindFirstChildWhichIsA("ProximityPrompt", true) or seat:FindFirstChildWhichIsA("ClickDetector", true) then X.interact(seat) end
+    if seat:FindFirstChildWhichIsA("ProximityPrompt", true) or seat:FindFirstChildWhichIsA("ClickDetector", true) then
+        X.interact(seat)
+        sent[#sent + 1] = "the seat's prompt / click detector"
+    end
     if X.isSeat(seat) then
         task.delay(0.2, function()
             local h = getHum()
             if h and not X.seatedOn(h) and seat.Parent then pcall(function() seat:Sit(h) end) end
         end)
+        sent[#sent + 1] = "Seat:Sit"
     end
+    X.seatLogSent(sent, seat)
     return false
 end
--- sailing (vihieufarm): seated, the root goes toward the goal at speed; the boat follows on the seat weld
-X.sail = { moved = 0, noclip = {} }
+-- sailing (vihieufarm): seated, the root goes toward the goal at speed; the boat follows on the seat weld.
+-- 9.2k, their mover exactly: an anchored invisible helper part (their "Rip_Indra") goes toward the goal at the sail
+-- speed and your root is put onto it every frame. The part keeps its own place, so when the game puts the boat back a
+-- little the next frame goes on from the part, not from where the boat was put (9.2j stepped on from your root, and a
+-- boat held back each frame never got anywhere). Over SailHelperReach studs apart (a respawn, a teleport) the part
+-- comes back to you, as theirs does. Moved by hand each frame (a linear tween), so a new goal counts at once. The
+-- height stays yours (on the water).
+X.sail = { moved = 0, noclip = {}, helper = nil, win = nil, stuck = 0, lastWin = nil }
+function X.sailHelperPart(hrp)
+    local S = X.sail
+    local p = S.helper
+    if p and p.Parent then return p, false end
+    p = Instance.new("Part")
+    p.Name = "BrandzSailHelper"
+    p.Size = Vector3.new(1, 1, 1)
+    p.Anchored, p.CanCollide, p.CanTouch, p.CanQuery = true, false, false, false
+    p.Transparency = 1
+    p.CFrame = hrp.CFrame
+    p.Parent = Workspace
+    S.helper = p
+    return p, true
+end
 function X.sailMove(target, speed, dt)
     local hum, hrp = getHum(), getHRP()
     local seat = X.seatedOn(hum)
     if not (seat and hrp) then return false end
     dt = math.min(dt, 1 / 30)
+    local S = X.sail
     local pos = hrp.Position
-    local flat = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
+    local helper, fresh = X.sailHelperPart(hrp)
+    local at = helper.Position
+    if fresh or S.helperSeat ~= seat or (at - pos).Magnitude > Config.SeaEvent.SailHelperReach then at = pos end
+    S.helperSeat = seat
+    at = Vector3.new(at.X, pos.Y, at.Z)
+    local flat = Vector3.new(target.X - at.X, 0, target.Z - at.Z)
     if flat.Magnitude < 1 then return true end
     local step = math.min(flat.Magnitude, speed * dt)
-    local newPos = pos + flat.Unit * step
+    local newPos = at + flat.Unit * step
     if not isFiniteVec(newPos) then return false end
-    hrp.CFrame = CFrame.lookAt(newPos, newPos + flat.Unit)
+    local cf = CFrame.lookAt(newPos, newPos + flat.Unit)
+    helper.CFrame = cf
+    hrp.CFrame = cf
     hrp.AssemblyLinearVelocity = Vector3.zero
     X.sail.moved = X.sail.moved + step
     -- through rocks and other boats (vihieufarm turns the boat's collisions off while sailing)
@@ -4940,6 +5330,50 @@ function X.sailRestore()
     for p in pairs(X.sail.noclip) do if p.Parent then pcall(function() p.CanCollide = true end) end end
     X.sail.noclip = {}
     X.sail.ncBoat = nil -- the next sailMove takes the collisions off again at once
+    local h = X.sail.helper
+    X.sail.helper, X.sail.helperSeat, X.sail.win = nil, nil, nil
+    if h then pcall(function() h:Destroy() end) end
+end
+-- 9.2k: every SailWatch s while sailing, one sea log line: how far the boat really went (its seat), how far the hub moved
+-- it, how far it is to the goal. A seated boat that stays put (the user: "it doesn't move to the level 6 zone") gets a line
+-- of its own with who owns the boat on the network (isnetworkowner, when the executor has it). seat nil: not sailing.
+function X.sailWatch(seat, to, what)
+    local S = X.sail
+    if not (seat and seat.Parent and to) then
+        S.win = nil
+        return
+    end
+    local now, pos = os.clock(), seat.Position
+    local w = S.win
+    if not w or w.seat ~= seat or w.to ~= to then
+        S.win = { seat = seat, to = to, t = now, pos = pos, moved = S.moved }
+        return
+    end
+    local span = now - w.t
+    if span < Config.SeaEvent.SailWatch then return end
+    local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+    local real = (flat(pos) - flat(w.pos)).Magnitude
+    local asked = S.moved - w.moved
+    local left = (flat(to) - flat(pos)).Magnitude
+    S.win = { seat = seat, to = to, t = now, pos = pos, moved = S.moved }
+    S.lastWin = { real = real, asked = asked, span = span, left = left }
+    Log.add("sea", string.format("sailing to %s: the boat moved %.0f studs in %.0f s (the hub moved it %.0f), %.0f studs to go",
+        tostring(what), real, span, asked, left))
+    if real < math.max(20, asked * 0.2) then
+        S.stuck = S.stuck + 1
+        local owner = "isnetworkowner: not in this executor"
+        if type(isnetworkowner) == "function" then
+            local okO, mine = pcall(isnetworkowner, seat)
+            owner = not okO and ("isnetworkowner failed: " .. tostring(mine))
+                or (mine and "isnetworkowner(seat) true: you own the boat" or "isnetworkowner(seat) false: the server owns the boat, so what the hub moves is put back")
+        end
+        local why = asked < 1 and "the hub's sail mover did not run (Auto sea event or Start must be on, with no target in sight)"
+            or "the hub moved it on the helper part every frame, but it stayed"
+        local _, _, how = X.seatedOn(getHum())
+        Log.add("sea", string.format("sailing: seated, but the boat does not move (%.0f studs in %.0f s): %s; %s; seated by %s",
+            real, span, why, owner, tostring(how)))
+        notifyOnce("sailstuck", "Sea", "You sit in your boat but it does not move. The Console (sea) says why; send it with Sea diagnose.", "warn")
+    end
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -5396,6 +5830,12 @@ end
 function X.seaSailGoal(hrp)
     local sea = X.seaName()
     local n = #Spots.list
+    -- 9.2k: Start sails to the danger zone its card names (Sea 3), also when you have saved spots (those were sailed
+    -- to first, so Start could sail to a saved island spot instead of the zone)
+    if State.seaStart and sea == "Sea 3" then
+        local z = Config.SeaEvent.Zones[State.seaZone]
+        if z then return z, "danger zone " .. State.seaZone end
+    end
     if n > 0 then
         Sea.patrolIdx = ((Sea.patrolIdx - 1) % n) + 1
         local sp = Spots.list[Sea.patrolIdx]
@@ -5434,6 +5874,7 @@ local function seaTick()
     end
     local best = X.seaPick(hrp)
     if best then
+        X.sailWatch(nil)
         local kind = X.seaKind(best.inst)
         local seatNow = X.seatedOn(hum)
         if seatNow then
@@ -5480,6 +5921,7 @@ local function seaTick()
     local own = X.myBoat()
     if not own then
         Sea.sailTo = nil
+        X.sailWatch(nil)
         if State.seaBuyBoat or State.seaStart then -- Start buys when you have none, whatever the buy toggle says
             Sea.phase = "getting a boat: " .. tostring(X.boatBuy.last)
             X.getBoat()
@@ -5491,6 +5933,7 @@ local function seaTick()
     end
     if not X.sitOnBoat(own) then
         Sea.sailTo = nil
+        X.sailWatch(nil)
         Sea.phase = "boarding your " .. own.Name .. ": " .. tostring(X.sit.state)
         return
     end
@@ -5499,6 +5942,8 @@ local function seaTick()
     Sea.sailTo = to
     local d = (Vector3.new(to.X, 0, to.Z) - Vector3.new(hrp.Position.X, 0, hrp.Position.Z)).Magnitude
     Sea.phase = d < State.driveArrive and ("waiting at " .. what) or string.format("sailing to %s, %.0f studs", what, d)
+    -- 9.2k: the sea log says every SailWatch s how far the boat really went (and when it does not move at all)
+    X.sailWatch(d >= State.driveArrive and (X.seatedOn(hum)) or nil, to, what)
 end
 maid:Give(RunService.Heartbeat:Connect(function(dt)
     if not (State.seaAuto and Sea.sailTo) or Sea.target then return end
@@ -5537,10 +5982,22 @@ end
 --   and its fight toggles). It runs on Auto sea event's engine (State.seaAuto); off stops the purchase flight, the
 --   boarding, the sailing and the aim, and puts boat collisions, the camera and the goals back (refreshSeaLoop).
 -- ============================================================================
-X.seaFlow = { step = 0, lastStep = 0, text = "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails to the sea events." }
+X.seaFlow = { step = 0, lastStep = 0, text = "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails." }
+-- 9.2k: where Start sails, for its card (X.seaSailGoal's order under Start)
+function X.seaDestText()
+    local sea = X.seaName()
+    local zone = "danger zone " .. tostring(State.seaZone)
+    if sea == "Sea 3" then return zone .. " (Sea 3)" end
+    if #Spots.list > 0 then return string.format("your %d saved spot(s) in turn", #Spots.list) end
+    if sea == "Sea 2" then return string.format("%.0f studs straight out to sea (the Second Sea has no danger zones)", Config.SeaEvent.SailOut) end
+    return zone .. " in the Third Sea"
+end
 function X.seaFlowStatus()
     local F = X.seaFlow
-    if not State.seaStart then return F.text end
+    if not State.seaStart then
+        local dest = X.seaDestText()
+        return F.text .. " Sails to: " .. dest .. (dest:find("^danger zone") and " (Advanced: sea events > Danger zone)." or ".")
+    end
     local hum, hrp = getHum(), getHRP()
     if X.seaName() == "Sea 1" then
         F.step = 1
@@ -5580,7 +6037,24 @@ function X.seaFlowTick()
         F.lastStep = F.step
         notify("Start", text, "ok")
     end
+    X.seaFlowLog(text)
     if UI.seaStartLbl then UI.seaStartLbl.Set(text) end
+end
+-- 9.2k Start's step log (the user: "it doesn't fly, it doesn't move to the level 6 zone"): one sea log line each time
+-- what Start does changes (its text with the numbers left out), with the numbers of that moment; while the same thing
+-- goes on, one line every SailWatch s when the numbers moved (the flights to the dealer and to your boat). Sailing has
+-- lines of its own (X.sailWatch), the boarding tries too (X.seatLogSent).
+function X.seaFlowLog(text)
+    local F = X.seaFlow
+    local key = F.step .. "|" .. (string.gsub(text, "%-?%d[%d%.]*", "#"))
+    local now = os.clock()
+    if key ~= F.logKey then
+        F.logKey, F.logT, F.logText = key, now, text
+        Log.add("sea", "Start: " .. text)
+    elseif text ~= F.logText and now - F.logT >= Config.SeaEvent.SailWatch and not (F.step == 4 and Sea.sailTo) then
+        F.logT, F.logText = now, text
+        Log.add("sea", "Start: " .. text)
+    end
 end
 function X.seaStartSet(on)
     local F = X.seaFlow
@@ -5595,11 +6069,12 @@ function X.seaStartSet(on)
         B.t, B.pauseUntil, B.fails = -1e9, 0, 0 -- a tap on Start tries at once, also after earlier failures
         State.seaStart, State.seaAuto = true, true
         Sea.patrolIdx, Sea.sailStart = 1, nil
-        F.step, F.lastStep = 0, 0
+        F.step, F.lastStep, F.logKey = 0, 0, nil
+        X.sit.state, X.sit.calls = "not tried yet", 0 -- the log shows this run's boarding, not an earlier one
+        Log.add("sea", "Start: on, sails to " .. X.seaDestText()) -- before the loops: their first lines come at once
         if UI.autoSeaToggle then UI.autoSeaToggle.Set(true, true) end
         refreshSeaLoop()
         startLoop("seaflow", 0.25, X.seaFlowTick)
-        Log.add("sea", "Start: on")
     else
         State.seaStart = false
         stopLoop("seaflow")
@@ -8455,6 +8930,40 @@ function X.bflyRestoreMovers()
     end
     B.movers, B.seen, B.boat = {}, {}, nil
 end
+-- 9.2k phones: the touch joystick as the game's standard control script reads it, Roblox's PlayerModule
+-- (LocalPlayer.PlayerScripts.PlayerModule, require(...):GetControls():GetMoveVector(): camera-relative, forward is -Z,
+-- right is +X). Blox Fruits boats have a seat Part (no Throttle / Steer) and Humanoid.MoveDirection may stay zero in a
+-- seat, so a phone had no input that reached Boat fly (the user: "it doesn't fly"). The controls object is kept;
+-- a failed require is tried again after 10 s. Whether the executor's require hands back the game's own controls is
+-- unverified here: Sea diagnose says what it read.
+X.pm = { controls = nil, t = -1e9, why = "not read yet" }
+function X.moveVector()
+    local P = X.pm
+    if not P.controls then
+        if os.clock() - P.t < 10 then return nil end
+        P.t = os.clock()
+        local ok, res = pcall(function()
+            local ps = LocalPlayer:FindFirstChildOfClass("PlayerScripts") or LocalPlayer:FindFirstChild("PlayerScripts")
+            local pm = ps and ps:FindFirstChild("PlayerModule")
+            if not (pm and pm:IsA("ModuleScript")) then error("LocalPlayer.PlayerScripts.PlayerModule not found") end
+            local mod = require(pm)
+            if type(mod) ~= "table" or type(mod.GetControls) ~= "function" then error("PlayerModule has no GetControls") end
+            local c = mod:GetControls()
+            if type(c) ~= "table" or type(c.GetMoveVector) ~= "function" then error("GetControls() gave no GetMoveVector") end
+            return c
+        end)
+        if not ok then
+            P.why = tostring(res)
+            return nil
+        end
+        P.controls, P.why = res, "read"
+    end
+    local ok, v = pcall(function() return P.controls:GetMoveVector() end)
+    if ok and typeof(v) == "Vector3" and isFiniteVec(v) then return v end
+    P.why = ok and ("GetMoveVector gave " .. typeof(v)) or ("GetMoveVector failed: " .. tostring(v))
+    P.controls, P.t = nil, os.clock()
+    return nil
+end
 -- your input while seated: keys on PC; on phones the joystick drives the VehicleSeat (Throttle / Steer), while
 -- Humanoid.MoveDirection stays zero in a seat (9.2f read only MoveDirection, so on a phone the boat only hovered)
 function X.bflyInput(hum, seat, look, right)
@@ -8469,6 +8978,9 @@ function X.bflyInput(hum, seat, look, right)
     if key(Enum.KeyCode.E) or key(Enum.KeyCode.PageUp) then move = move + Vector3.yAxis end
     if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) or key(Enum.KeyCode.PageDown) then move = move - Vector3.yAxis end
     if move.Magnitude > 0.01 then return move, "keys" end
+    -- 9.2k: the joystick through the PlayerModule (forward follows the camera, also up and down: look up to climb)
+    local mv = X.moveVector()
+    if mv and Vector3.new(mv.X, 0, mv.Z).Magnitude > 0.05 then return look * -mv.Z + right * mv.X, "PlayerModule joystick" end
     if seat:IsA("VehicleSeat") then
         local okT, thr = pcall(function() return seat.ThrottleFloat end)
         local okS, steer = pcall(function() return seat.SteerFloat end)
@@ -8492,6 +9004,25 @@ function X.bflyInput(hum, seat, look, right)
     -- phones whose joystick reaches neither the seat nor the Humanoid: fly on where the camera looks
     if State.boatFlyAuto then return look, "forward on its own" end
     return Vector3.zero, nil
+end
+-- 9.2k Sea diagnose: which input Boat fly would use right now, and what each source reads
+function X.bflyInputNow()
+    local hum = getHum()
+    local seat = hum and X.seatedOn(hum)
+    local live = "not seated (sit in your boat first)"
+    if hum and seat then
+        local cam = Workspace.CurrentCamera
+        local look = cam and cam.CFrame.LookVector or seat.CFrame.LookVector
+        local right = cam and cam.CFrame.RightVector or seat.CFrame.RightVector
+        local _, from = X.bflyInput(hum, seat, look, right)
+        live = from or "none (no input this moment)"
+    end
+    local mv = X.moveVector()
+    local md = hum and hum.MoveDirection
+    return string.format("live now: %s | last used while flying: %s | PlayerModule controls: %s%s | Humanoid.MoveDirection %s | keep flying forward %s",
+        live, tostring(X.bfly.from or "none yet"), X.pm.controls and "read" or tostring(X.pm.why),
+        mv and string.format(", move vector (%.2f, %.2f, %.2f)", mv.X, mv.Y, mv.Z) or "",
+        md and string.format("(%.2f, %.2f, %.2f)", md.X, md.Y, md.Z) or "?", State.boatFlyAuto and "on" or "off")
 end
 function X.boatFlyFrame(dt)
     local B = X.bfly
@@ -8517,6 +9048,7 @@ function X.boatFlyFrame(dt)
     local look = cam and cam.CFrame.LookVector or seat.CFrame.LookVector
     local right = cam and cam.CFrame.RightVector or seat.CFrame.RightVector
     local move, from = X.bflyInput(hum, seat, look, right)
+    if from then B.from = from end
     local pivot = boat:GetPivot()
     local pos = pivot.Position
     if move.Magnitude > 0.01 then pos = pos + move.Unit * math.min(move.Magnitude, 1) * State.boatFlySpeed * dt end
@@ -14968,8 +15500,12 @@ local seaTab = win.Tab("Sea")
 -- else is in the Advanced sections, each with a line on what it does
 seaTab.Section("Start here")
 UI.seaStartToggle = seaTab.Toggle("Start: get a boat, board it and sail (one tap)", false, function(v) X.seaStartSet(v) end,
-    "Buys a boat only if you have none (flies to the boat dealer), goes to your boat, boards it, sails to the sea-event area and fights there with the fight toggles in Advanced: sea events. Tap again to stop")
-UI.seaStartLbl = seaTab.Label(X.seaFlow.text)
+    "Buys a boat only if you have none (flies to the boat dealer), goes to your boat, boards it, sails to the danger zone below (Lv 6 unless you pick another in Advanced: sea events) and fights there with the fight toggles in Advanced: sea events. Tap again to stop")
+UI.seaStartLbl = seaTab.Label(X.seaFlowStatus())
+-- 9.2k: the game's seat call, learned from you (see X.seatLearn)
+UI.learnSeatToggle = seaTab.Toggle("Learn boat seat (sit in your boat by hand once)", State.learnSeat, function(v) X.seatLearnSet(v) end,
+    "Records the call the game sends when you sit in your own boat yourself, keeps it for this server place and sends it when Start or Boat fly boards you. Needs hookmetamethod (Delta has it)")
+if State.learnSeat then X.seatLearnSet(true) end
 seaTab.Section("Advanced: sea events")
 local beastToggle, autoSeaToggle
 -- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
@@ -15051,7 +15587,10 @@ seaTab.Dropdown("Drive method", { "Sail", "Steer" }, State.driveMethod, function
     if v ~= "Sail" then X.sailRestore() end
 end)
 seaTab.Label("Sail: you and the boat are moved straight at the target (vihieufarm). Steer: the old velocity steering")
-seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v) State.seaZone = v end)
+seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v)
+    State.seaZone = v
+    if UI.seaStartLbl then UI.seaStartLbl.Set(X.seaFlowStatus()) end -- the Start card names the zone
+end)
 seaTab.Label("The Sea 3 danger zone (vihieufarm's spots) that Start, Auto sea event and Danger zone mode sail to")
 UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
 seaTab.Label("The saved spot for Spot mode (the Teleport tab saves spots)")
@@ -15143,6 +15682,23 @@ seaTab.Label("The boat speed the velocity push starts from")
         local sr = X.seatRemote()
         add(sr and "pass" or "warn", "seat call (game's own, seen at the chimney room's cannon): " .. (sr and sr:GetFullName() or "Modules.Net RE/ServerSeat not found")
             .. string.format(" | sent %d time(s) this session", X.seatCalls or 0))
+        -- 9.2k: the seat call learned from you sitting in your boat by hand, the joystick Boat fly reads, the sailing
+        local SL, rec = X.seatLearn, X.seatLearned()
+        local recText = rec and string.format("%s | %s | score %d | learned %s | sent %d time(s) this session", rec.short, tostring(rec.why), rec.score,
+            type(rec.at) == "number" and os.date("!%Y-%m-%d %H:%M UTC", rec.at) or "?", SL.replays) or nil
+        if not Cap.hook then
+            add("warn", "learned boat seat call: Learn boat seat needs hookmetamethod and this executor has none, so the game's calls cannot be seen"
+                .. (recText and (" | kept from before: " .. recText) or ""))
+        else
+            add(rec and "pass" or "info", string.format("learned boat seat call (place %d): %s | Learn boat seat %s | last: %s", game.PlaceId,
+                recText or "none yet: with Learn boat seat on, sit in your own boat by hand once", State.learnSeat and "on" or "off", tostring(SL.last)))
+        end
+        add(X.pm.controls and "pass" or "warn", "boat fly input: " .. X.bflyInputNow())
+        local S, W = X.sail, X.sail.lastWin
+        add((S.stuck or 0) > 0 and "warn" or "info", string.format("sailing: helper part %s | last %s | seated-but-not-moving %d time(s) | moved %.0f studs in all",
+            (S.helper and S.helper.Parent) and "in use" or "not in use",
+            W and string.format("%.0f s: the boat moved %.0f studs (the hub moved it %.0f), %.0f to go", W.span, W.real, W.asked, W.left) or "window: none yet",
+            S.stuck or 0, S.moved))
         local boat = seat and X.boatModel(seat) or mb
         if boat then
             local kinds = {}
