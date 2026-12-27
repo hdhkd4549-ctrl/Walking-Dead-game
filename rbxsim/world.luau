@@ -545,15 +545,101 @@ local function watchChar(ch)
 end
 watchChar(SIM.char)
 
--- seat weld: while you sit, you and the boat are one assembly. Whichever of the two a script moved this frame drags
--- the other along.
-local weld = {}
+-- 9.2i seat Parts, as in the real game (the user's Sea diagnose: every boat's driver seat is a Part named "VehicleSeat",
+-- not a VehicleSeat object). How the game seats you on it is not known; the sim does what vihieufarm relies on: a root
+-- that touches the seat Part gets Humanoid.Sit = true and a Weld "SeatWeld" in the seat (Part0 seat, Part1 root).
+-- Humanoid.SeatPart stays nil. Sit = false (or the weld going away) stands you up; the jump lifts you 3 studs and the
+-- seat takes you again only after 1 s. SIM.rules.touchSeats = false turns the touch off.
+SIM.rules.touchSeats = true
+function SIM.seatOf(h)
+    h = h or (SIM.char and SIM.char:FindFirstChildOfClass("Humanoid"))
+    if not h then return nil end
+    local d = D(h)
+    if d.seatPart and D(d.seatPart).Parent then return d.seatPart end
+    local w = d.touchWeld
+    if w and D(w).Parent and d.touchSeat and D(d.touchSeat).Parent then return d.touchSeat end
+    return nil
+end
+function SIM.standUp(h)
+    local d = D(h)
+    local w, seat = d.touchWeld, d.touchSeat
+    if not w then return end
+    d.touchWeld, d.touchSeat = nil, nil
+    d.sitAgain = SIM.now + 1
+    if D(w).Parent then w:Destroy() end
+    local ch = d.Parent
+    local hrp = ch and methods.FindFirstChild(ch, "HumanoidRootPart")
+    if hrp and seat then
+        D(hrp)._props.CFrame = D(hrp)._props.CFrame + V3(0, 3, 0)
+        follow(ch)
+    end
+end
+function SIM.touchSit(h, seat)
+    local ch = D(h).Parent
+    local hrp = ch and methods.FindFirstChild(ch, "HumanoidRootPart")
+    if not hrp then return end
+    local w = new("Weld", "SeatWeld", seat)
+    w.Part0 = seat
+    w.Part1 = hrp
+    D(h).touchWeld, D(h).touchSeat = w, seat
+    D(h)._props.Sit = true
+    D(hrp)._props.CFrame = D(seat)._props.CFrame * CF(0, 2, 0)
+    D(hrp)._props.AssemblyLinearVelocity = V3(0, 0, 0)
+    follow(ch)
+    SIM.touchSits = (SIM.touchSits or 0) + 1
+end
+-- stand up from every kind of seat (tests)
+function SIM.stand()
+    local h = SIM.char and SIM.char:FindFirstChildOfClass("Humanoid")
+    if not h then return end
+    local d = D(h)
+    if d.seatPart and D(d.seatPart).occupant == h then D(d.seatPart).occupant = nil end
+    d.seatPart = nil
+    SIM.standUp(h) -- off a seat Part: 3 studs up, 1 s before a seat takes you again
+    d._props.Sit = false
+end
+local function seatParts()
+    local boats = WS:FindFirstChild("Boats")
+    local out = {}
+    for _, b in ipairs(boats and boats:GetChildren() or {}) do
+        for _, p in ipairs(b:GetDescendants()) do
+            if p.Name == "VehicleSeat" and D(p).ClassName == "Part" then out[#out + 1] = p end
+        end
+    end
+    return out
+end
 SIM.postFrame = SIM.postFrame or {}
 table.insert(SIM.postFrame, function()
     local ch = SIM.char
     local h = ch and ch:FindFirstChildOfClass("Humanoid")
     local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-    local seat = h and D(h).seatPart
+    if not (h and hrp) or D(h)._props.Health <= 0 then return end
+    local d = D(h)
+    if d.touchWeld and not SIM.seatOf(h) then -- the weld or the seat went away: you stand up
+        d._props.Sit = false
+        SIM.standUp(h)
+        return
+    end
+    if not SIM.rules.touchSeats or SIM.seatOf(h) or SIM.now < (d.sitAgain or 0) then return end
+    local at = D(hrp)._props.CFrame.Position
+    for _, seat in ipairs(seatParts()) do
+        local rel = D(seat)._props.CFrame:PointToObjectSpace(at)
+        local size = D(seat)._props.Size or V3(2, 1, 2)
+        if math.abs(rel.X) <= size.X / 2 + 1.5 and math.abs(rel.Z) <= size.Z / 2 + 1.5 and rel.Y >= -1 and rel.Y <= size.Y / 2 + 3.5 then
+            SIM.touchSit(h, seat)
+            return
+        end
+    end
+end)
+
+-- seat weld: while you sit, you and the boat are one assembly. Whichever of the two a script moved this frame drags
+-- the other along.
+local weld = {}
+table.insert(SIM.postFrame, function()
+    local ch = SIM.char
+    local h = ch and ch:FindFirstChildOfClass("Humanoid")
+    local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+    local seat = h and SIM.seatOf(h)
     if not (seat and hrp and D(seat).Parent) then weld.seat = nil return end
     local boat = seat.Parent
     local rp, sp = D(hrp)._props.CFrame.Position, D(seat)._props.CFrame.Position
@@ -569,14 +655,15 @@ table.insert(SIM.postFrame, function()
     end
     weld.seat, weld.root, weld.seatPos = seat, rp, sp
 end)
--- a boat with a VehicleSeat
-function SIM.spawnBoat(pos)
+-- a boat whose driver seat is a Part named VehicleSeat, as in the real game (9.2i); opts.realSeat: a VehicleSeat object
+function SIM.spawnBoat(pos, opts)
     local boats = WS:FindFirstChild("Boats") or new("Folder", "Boats", WS)
     local b = new("Model", "PirateSloop")
     local hull = new("Part", "Hull", b)
     hull.Size = Vector3.new(10, 3, 24)
     hull.CFrame = CFrame.new(pos)
-    local seat = new("VehicleSeat", "VehicleSeat", b)
+    local seat = new((opts and opts.realSeat) and "VehicleSeat" or "Part", "VehicleSeat", b)
+    seat.Size = Vector3.new(2, 1, 2)
     seat.CFrame = CFrame.new(pos + Vector3.new(0, 2, 0))
     D(b)._props.PrimaryPart = hull
     b.Parent = boats
@@ -584,9 +671,16 @@ function SIM.spawnBoat(pos)
 end
 function SIM.sit(seat)
     local h = SIM.char.Humanoid
-    D(h).seatPart = seat
-    D(seat).occupant = h
-    SIM.placePlayer(seat.Position + Vector3.new(0, 2, 0))
+    SIM.stand()
+    if seat:IsA("Seat") or seat:IsA("VehicleSeat") then
+        D(h).seatPart = seat
+        D(seat).occupant = h
+        D(h)._props.Sit = true
+        SIM.placePlayer(seat.Position + Vector3.new(0, 2, 0))
+    else
+        SIM.placePlayer(seat.Position + Vector3.new(0, 2, 0))
+        SIM.touchSit(h, seat) -- a seat Part: Sit and a weld, no SeatPart
+    end
 end
 -- boat dealer: CommF_ "BuyBoat" next to an NPC named "Boat Dealer" gives you a boat with Owner = your name (invented,
 -- shaped after vihieufarm's CheckBoat / BuyBoat)
@@ -655,7 +749,7 @@ do
         local hum = ch and ch:FindFirstChildOfClass("Humanoid")
         if not (hrp and hum) or D(hum)._props.Health <= 0 then return end
         local p = D(hrp)._props
-        if p.Anchored or D(hum).seatPart then return end
+        if p.Anchored or SIM.seatOf(hum) then return end
         local pos = p.CFrame.Position
         local hit = SIM.raycast(pos + V3(0, 1, 0), V3(0, -5000, 0))
         local ground = hit and hit.Material ~= Enum.Material.Water and hit.Position.Y or nil

@@ -186,12 +186,13 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     SIM.keys[Enum.KeyCode.E] = nil
     local p2 = boat:GetPivot().Position
     check("E lifts the boat (Space would throw you out of the seat)", p2.Y > p1.Y + 100, string.format("%.0f -> %.0f", p1.Y, p2.Y))
-    -- phones: the joystick writes the seat's throttle, Humanoid.MoveDirection stays zero in a seat
-    seat.ThrottleFloat = 1
+    -- phones: on a seat Part (Blox Fruits boats, 9.2i) the joystick reaches Humanoid.MoveDirection; a real VehicleSeat's
+    -- throttle is checked in t_seaflow.luau
+    SIM.char.Humanoid.MoveDirection = Vector3.new(0, 0, -1)
     SIM.run(1)
-    seat.ThrottleFloat = 0
+    SIM.char.Humanoid.MoveDirection = Vector3.new(0, 0, 0)
     local p2b = boat:GetPivot().Position
-    check("phone joystick (seat throttle): the boat flies", (p2b - p2).Magnitude > 120 and p2b.Z < p2.Z, string.format("%.0f studs | %s", (p2b - p2).Magnitude, H.X.boatFlyStatus()))
+    check("phone joystick (Humanoid.MoveDirection on a seat Part): the boat flies", (p2b - p2).Magnitude > 120 and p2b.Z < p2.Z, string.format("%.0f studs | %s", (p2b - p2).Magnitude, H.X.boatFlyStatus()))
     SIM.run(2)
     local p3 = boat:GetPivot().Position
     check("no input: the boat hovers in place", (p3 - p2b).Magnitude < 0.5, string.format("%.2f studs", (p3 - p2b).Magnitude))
@@ -205,7 +206,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
         string.format("%.0f studs | %s", (p5 - p4).Magnitude, H.X.boatFlyStatus()))
     set("Sea/Boat fly", false)
     check("boat fly off: the float mover is back", float.MaxForce.Magnitude > 1, tostring(float.MaxForce))
-    SIM.D(SIM.char.Humanoid).seatPart = nil
+    SIM.stand()
     SIM.run(0.1)
     set("Sea/Boat fly", true)
     SIM.run(0.3)
@@ -217,7 +218,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     arena(0)
     SIM.rules.moveCheck = false
     for _, b in ipairs(workspace.Boats:GetChildren()) do b:Destroy() end
-    SIM.D(SIM.char.Humanoid).seatPart = nil
+    SIM.stand()
     game.PlaceId = 85211729168715 -- Sea 1, one of the newer ids
     local before = #SIM.hubLog
     set("Sea/Auto sea event", true)
@@ -242,8 +243,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
         SIM.run(0.5)
         -- another task takes the movement once on the way (9.2f lost the purchase then)
         if not stolen and SIM.now - t0 > 1 then stolen = true H.travelTo(CFrame.new(500, 60, 500)) end
-        local hh = SIM.char:FindFirstChildOfClass("Humanoid")
-        if hh and hh.SeatPart then sat = SIM.now - t0 break end
+        if SIM.seatOf() then sat = SIM.now - t0 break end -- 9.2i: seated on the seat Part (Sit and a weld)
     end
     check("no boat: flies to the dealer and buys (even after another task took the movement)", SIM.boatsBought[1] ~= nil, tostring(SIM.boatsBought[1]) .. " | " .. H.X.boatBuy.last)
     check("marine: buys the marine version of the chosen boat", SIM.boatsBought[1] == "MarineSloop", table.concat(SIM.boatAnswers, ", "))
@@ -277,7 +277,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     local stood, hit, fought = false, false, false
     for _ = 1, 50 do
         SIM.run(0.1)
-        if not SIM.char.Humanoid.SeatPart then stood = true end
+        if not SIM.seatOf() then stood = true end
         local hm = shark:FindFirstChildOfClass("Humanoid")
         if not shark.Parent or not hm or hm.Health < hp0 then hit = true end
         if H.X.seaStatus():find("fighting Shark") then fought = true end
@@ -338,8 +338,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
     check("enemy boat (FishBoat): stands at its Engine spot", (me - want).Magnitude < 10, string.format("%.1f studs off | %s", (me - want).Magnitude, H.X.seaStatus()))
     eb:Destroy()
     SIM.run(4)
-    hh = SIM.char:FindFirstChildOfClass("Humanoid")
-    check("nothing left: back on your boat", hh.SeatPart == oseat, H.X.seaStatus())
+    check("nothing left: back on your boat", SIM.seatOf() == oseat, H.X.seaStatus())
     set("Sea/Auto sea event", false)
     -- the aim rewrite itself (the sim has no namecall hook, so the hook's function is called directly)
     do
@@ -359,7 +358,7 @@ SIM.featureTests = function(H, reg, set, check, arena, threadErrors)
         re:Destroy()
         H.X.aim.pos = nil
     end
-    SIM.D(SIM.char.Humanoid).seatPart = nil
+    SIM.stand()
     local before2 = #SIM.hubLog
     H.X.seaDiagnose()
     local diag = 0
