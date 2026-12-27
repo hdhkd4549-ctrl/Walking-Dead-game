@@ -587,6 +587,13 @@ local Config = {
         SetSpawnCommand = "SetSpawnPoint", StandTime = 1.2, PulledBack = 40, DeathFallback = 1.5,
         PlayerSpawns = "PlayerSpawns", LocationsSkip = { Sea = true },
         File = "BFHub_tpreset.json" },
+    -- 9.2k every island (the user's 9.2k report: "It doesn't mark all islands, which one is supposed to go to"): one entry
+    -- per island from the _WorldOrigin.Locations zones, the workspace.Map models and the player spawn parts, joined when
+    -- within MergeRadius of each other (or the zone's own half-size, at most MergeMax). RayAbove: the ground ray starts
+    -- this far above the island's top. ArriveWait: after a trip, how long it waits for the island's ground to load under
+    -- you before it lets go; DescendOver: farther than this from the ground + arrival height, it moves to it.
+    -- MaxReport: island lines in the Test tab. All my choices, uncalibrated.
+    Islands = { MergeRadius = 700, MergeMax = 2000, RayAbove = 60, ArriveWait = 6, DescendOver = 60, MaxReport = 60 },
     -- 9.2h water safety for every trip (movement layer), asked by the user (Dec 2026: "auto farm level just drags you in
     -- water, which you die"). The sea level is workspace.Map["WaterBase-Plane"] (its top; searched in the whole map, and
     -- again every 5 s while it is not streamed in), else the last ray that hit Water, else DefaultY (assumed, logged).
@@ -1646,69 +1653,311 @@ function X.tpr.ground(pos)
     if hit.Material == Enum.Material.Water then return nil, "water" end
     return hit.Position + Vector3.new(0, 4, 0)
 end
-X.tpr.cache = { t = -1e9, list = {}, probe = "" }
-function X.tpr.islandPoints()
-    local C, cfg = X.tpr.cache, Config.TpReset
-    if os.clock() - C.t < 60 then return C.list end
-    local list, nMap, nLoc, nSkip, nSpawn = {}, 0, 0, 0, 0
-    local map = Res.Map()
-    for _, c in ipairs(map and map:GetChildren() or {}) do
-        if c:IsA("Model") then
-            local ok, cf = pcall(function() return c:GetPivot() end)
-            if ok and cf and isFiniteVec(cf.Position) then
-                list[#list + 1] = { name = c.Name, pos = cf.Position, src = "Map" }
-                nMap = nMap + 1
-            end
-        end
+-- ============================================================================
+-- 9.2k Islands: every island of the sea, one entry each (Config.Islands). The user's 9.2k report (Sea 3, Delta, place
+-- version 102): workspace.Map had 12 children, because Blox Fruits keeps only the islands near you there, so World >
+-- Island listed only those; the island points dropped every _WorldOrigin.Locations zone whose part's centre lies deep
+-- ("12 under the map skipped: Fishmen, Observatory, Observatory, Floating Turtle, Hydra Island, Submerged Island": big
+-- zone parts reach far under the sea); and a reset trip to an island not loaded where you stood found no ground ("Great
+-- Tree: no ground under it"). Now a zone counts by its top; an island that is not loaded here lands on its player spawn
+-- part, or above its centre, and the ground is checked on arrival (X.islands.settle). That those zones are tall parts
+-- and that far islands are not in workspace.Map is my reading of that report, not measured.
+-- ============================================================================
+X.islands = { t = -1e9, list = {}, byName = {}, skipped = {}, points = {}, deep = {}, counts = {}, probe = "not read yet" }
+-- the rotated box of a part or model: centre, top, bottom and its bigger horizontal half-size; nil when unreadable
+function X.islands.box(inst)
+    local ok, cf, size = pcall(function()
+        if inst:IsA("BasePart") then return inst.CFrame, inst.Size end
+        if inst:IsA("Model") then return inst:GetBoundingBox() end
+        return nil, nil
+    end)
+    if not (ok and typeof(cf) == "CFrame" and typeof(size) == "Vector3" and isFiniteVec(cf.Position)) then return nil end
+    local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cf:GetComponents()
+    local hy = 0.5 * (math.abs(r10) * size.X + math.abs(r11) * size.Y + math.abs(r12) * size.Z)
+    local hx = 0.5 * (math.abs(r00) * size.X + math.abs(r01) * size.Y + math.abs(r02) * size.Z)
+    local hz = 0.5 * (math.abs(r20) * size.X + math.abs(r21) * size.Y + math.abs(r22) * size.Z)
+    local c = cf.Position
+    if not (hy == hy and hx == hx and hz == hz) then return nil end
+    return { center = c, top = c.Y + hy, bottom = c.Y - hy, half = math.max(hx, hz) }
+end
+-- solid ground on a vertical ray at (x, z) from fromY down to toY: land, not water, not a chimney room; nil and why
+function X.islands.groundAt(x, z, fromY, toY)
+    if not (x == x and z == z and fromY == fromY and toY == toY) or fromY <= toY then return nil, "no ray" end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = {}
+    if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
+    for _, n in ipairs({ "Boats", "_WorldOrigin", "Characters", "Enemies" }) do
+        local f = Workspace:FindFirstChild(n)
+        if f then ignore[#ignore + 1] = f end
     end
+    params.FilterDescendantsInstances = ignore
+    pcall(function() params.RespectCanCollide = true end)
+    local ok, hit = pcall(function() return Workspace:Raycast(Vector3.new(x, fromY, z), Vector3.new(0, toY - fromY, 0), params) end)
+    if not (ok and hit) then return nil, "no ground under it" end
+    if hit.Material == Enum.Material.Water then return nil, "water under it" end
+    if X.inChimneyRoom and X.inChimneyRoom(hit.Position) ~= nil then return nil, "a chimney room under it" end
+    if not isFiniteVec(hit.Position) then return nil, "no ground under it" end
+    return hit.Position + Vector3.new(0, 4, 0)
+end
+local function islandFlat(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
+-- where an island is landed on: the ground under its map model, its zone's centre or a spawn part (it is loaded here);
+-- else its player spawn part nearest its centre; else above its centre. Returns pos, kind, loaded, words
+function X.islands.landing(e, W)
+    local cfg = Config.Islands
+    local pts = {}
+    for i, m in ipairs(e.models) do if i <= 2 then pts[#pts + 1] = { p = m.pos, what = "its map model " .. m.name } end end
+    if e.zone then pts[#pts + 1] = { p = e.zone.center, what = "its zone's centre" } end
+    if #pts == 0 then pts[#pts + 1] = { p = e.anchor, what = "its centre" } end
+    for i, sp in ipairs(e.spawns) do if i <= 3 then pts[#pts + 1] = { p = sp.pos, what = "its spawn part " .. sp.name } end end
+    local why = "no ground under it"
+    for _, q in ipairs(pts) do
+        local g, w = X.islands.groundAt(q.p.X, q.p.Z, math.max(e.top, q.p.Y) + cfg.RayAbove, W - 5)
+        if g then return g, "ground", true, "the ground under " .. q.what end
+        why = w or why
+    end
+    if #e.spawns > 0 then
+        local best, bd
+        for _, sp in ipairs(e.spawns) do
+            local d = islandFlat(sp.pos, e.anchor)
+            if not bd or d < bd then best, bd = sp, d end
+        end
+        return best.pos + Vector3.new(0, 4, 0), "spawn", false,
+            string.format("its spawn part %s (%s from here, checked on arrival)", best.name, why)
+    end
+    local a = e.anchor
+    return Vector3.new(a.X, math.max(W + 50, math.min(e.top, W + 400)), a.Z), "top", false,
+        string.format("a point above its centre (%s from here, checked on arrival)", why)
+end
+function X.islands.build(force)
+    local I, cfg, tcfg = X.islands, Config.Islands, Config.TpReset
+    if not force and os.clock() - I.t < 60 then return I.list end
+    if force then X.tpr.spawnCache.t = -1e9 end
+    local W = X.mv.waterLevel()
+    local list, skipped, deep, points, byKey = {}, {}, {}, {}, {}
+    local counts = { map = 0, loc = 0, locSkip = 0, spawnLoc = 0, ps = 0 }
+    local function room(p) return X.inChimneyRoom ~= nil and X.inChimneyRoom(p) ~= nil end
+    local function newIsland(name, anchor, top, half, src)
+        local e = { name = name, anchor = anchor, top = top, half = half or 0, srcs = { src }, models = {}, spawns = {} }
+        list[#list + 1] = e
+        byKey[string.lower(name)] = e
+        return e
+    end
+    local function uniq(name)
+        if not byKey[string.lower(name)] then return name end
+        for k = 2, 99 do
+            local n = name .. " " .. k
+            if not byKey[string.lower(n)] then return n end
+        end
+        return name .. " " .. tostring(#list + 1)
+    end
+    local function addSrc(e, src)
+        if not table.find(e.srcs, src) then e.srcs[#e.srcs + 1] = src end
+    end
+    local function nearest(pos)
+        local best, bd
+        for _, e in ipairs(list) do
+            local d = islandFlat(pos, e.anchor)
+            if d <= math.max(cfg.MergeRadius, math.min(e.half or 0, cfg.MergeMax)) and (not bd or d < bd) then best, bd = e, d end
+        end
+        return best
+    end
+    -- a zone whose centre lies under the sea is anchored above its centre at the surface (big zone parts reach deep)
+    local function anchorOf(b)
+        local c = b.center
+        if c.Y >= W then return c end
+        return Vector3.new(c.X, math.min(b.top, W + 20), c.Z)
+    end
+    local function why(top, at)
+        if room(at) then return "a chimney room" end
+        return top < W - tcfg.UnderSea and "a room under the map" or "under the sea"
+    end
+    -- 1. _WorldOrigin.Locations zones: the game's own island names
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     local loc = wo and wo:FindFirstChild("Locations")
     for _, c in ipairs(loc and loc:GetChildren() or {}) do
-        if cfg.LocationsSkip[c.Name] then
-            nSkip = nSkip + 1
+        if tcfg.LocationsSkip[c.Name] then
+            counts.locSkip = counts.locSkip + 1
         else
-            local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or c:IsA("Model") and c:GetPivot() or nil end)
-            if ok and cf and isFiniteVec(cf.Position) then
-                list[#list + 1] = { name = c.Name, pos = cf.Position, src = "Locations" }
-                nLoc = nLoc + 1
+            local b = X.islands.box(c)
+            if b then
+                if b.top < W - 2 or room(b.center) then
+                    deep[#deep + 1] = c.Name
+                    skipped[#skipped + 1] = string.format("%s (Locations zone, top at Y %.0f: %s)", c.Name, b.top, why(b.top, b.center))
+                else
+                    counts.loc = counts.loc + 1
+                    local a = anchorOf(b)
+                    local e = byKey[string.lower(c.Name)]
+                    if e then
+                        e.top, e.half = math.max(e.top, b.top), math.max(e.half, b.half)
+                    else
+                        e = newIsland(c.Name, a, b.top, b.half, "Locations")
+                        e.zone = b
+                    end
+                    points[#points + 1] = { name = c.Name, pos = a, src = "Locations", island = e }
+                end
             end
         end
     end
-    for _, sp in ipairs(X.bfs(function(i) return i:IsA("SpawnLocation") end, 5, 200)) do
-        list[#list + 1] = { name = sp.Name, pos = sp.Position, src = "SpawnLocation" }
-        nSpawn = nSpawn + 1
+    -- 2. workspace.Map models: the islands loaded near you
+    local map = Res.Map()
+    for _, c in ipairs(map and map:GetChildren() or {}) do
+        if c:IsA("Model") then
+            local ok, pv = pcall(function() return c:GetPivot() end)
+            local b = X.islands.box(c)
+            if ok and typeof(pv) == "CFrame" and isFiniteVec(pv.Position) and b then
+                local pos = pv.Position
+                if b.top < W - 2 or room(pos) then
+                    deep[#deep + 1] = c.Name
+                    skipped[#skipped + 1] = string.format("%s (workspace.Map model, top at Y %.0f: %s)", c.Name, b.top, why(b.top, pos))
+                else
+                    counts.map = counts.map + 1
+                    local e = byKey[string.lower(c.Name)] or nearest(pos)
+                    if e then
+                        addSrc(e, "Map")
+                        e.top = math.max(e.top, b.top)
+                    else
+                        e = newIsland(c.Name, Vector3.new(pos.X, math.max(pos.Y, W), pos.Z), b.top, b.half, "Map")
+                    end
+                    e.models[#e.models + 1] = { name = c.Name, pos = pos }
+                    points[#points + 1] = { name = c.Name, pos = pos, src = "Map", island = e }
+                end
+            end
+        end
     end
-    -- 9.2j: the game's own player spawn parts for your team (_WorldOrigin.PlayerSpawns.<team>): each one stands on an
-    -- island where players appear, so a landing there is on land (the user: "mark every island")
-    local nPs = 0
+    -- 3. SpawnLocations and the team's player spawn parts (X.tpr.spawnObjects): where the game puts players
     for _, o in ipairs((X.tpr.spawnObjects())) do
-        if o.src ~= "SpawnLocation" and isFiniteVec(o.pos) then
-            list[#list + 1] = { name = o.name .. " (player spawn)", pos = o.pos, src = o.src }
-            nPs = nPs + 1
+        if isFiniteVec(o.pos) then
+            local isSL = o.src == "SpawnLocation"
+            local pname = isSL and o.name or (o.name .. " (player spawn)")
+            if o.pos.Y < W - tcfg.UnderSea or room(o.pos) then
+                deep[#deep + 1] = pname
+                skipped[#skipped + 1] = string.format("%s (%s, Y %.0f: %s)", pname, o.src, o.pos.Y, why(o.pos.Y, o.pos))
+            else
+                if isSL then counts.spawnLoc = counts.spawnLoc + 1 else counts.ps = counts.ps + 1 end
+                local e = (isSL and byKey[string.lower(o.name)]) or nearest(o.pos)
+                if e then
+                    addSrc(e, isSL and "SpawnLocation" or "player spawn")
+                else
+                    local nm = o.name
+                    if not isSL then
+                        local par = o.part and o.part.Parent
+                        local pn = par and par.Name
+                        local team = LocalPlayer.Team and LocalPlayer.Team.Name
+                        if pn and pn ~= tcfg.PlayerSpawns and pn ~= team and (par:IsA("Folder") or par:IsA("Model")) then
+                            nm = pn
+                        elseif nm == "Part" or nm == "" then
+                            nm = "Player spawn"
+                        end
+                    end
+                    e = newIsland(uniq(nm), o.pos, o.pos.Y + 2, 0, isSL and "SpawnLocation" or "player spawn")
+                end
+                e.spawns[#e.spawns + 1] = o
+                points[#points + 1] = { name = pname, pos = o.pos, src = o.src, island = e, spawn = true, part = o.part }
+            end
         end
     end
-    -- 9.2j: no point deep under the sea and none in a chimney room (Config.TpReset.UnderSea)
-    local W = X.mv.waterLevel()
-    local kept, deep = {}, {}
-    for _, p in ipairs(list) do
-        if p.pos.Y < W - (cfg.UnderSea or 500) or (X.inChimneyRoom and X.inChimneyRoom(p.pos)) then
-            deep[#deep + 1] = p.name
-        else
-            kept[#kept + 1] = p
-        end
+    -- 4. a landing for each
+    local nG, nS, nT = 0, 0, 0
+    for _, e in ipairs(list) do
+        e.land, e.landKind, e.loaded, e.landWhy = X.islands.landing(e, W)
+        if e.landKind == "ground" then nG = nG + 1 elseif e.landKind == "spawn" then nS = nS + 1 else nT = nT + 1 end
     end
-    list = kept
-    C.t, C.list = os.clock(), list
-    C.probe = string.format("workspace.Map models %d, _WorldOrigin.Locations %d%s, SpawnLocations %d, player spawn parts %d%s", nMap, nLoc,
-        nSkip > 0 and (" (" .. nSkip .. " named Sea skipped)") or "", nSpawn, nPs,
-        #deep > 0 and string.format("; %d under the map skipped: %s", #deep, table.concat(deep, ", ", 1, math.min(#deep, 6))) or "")
+    table.sort(list, function(a, b) return string.lower(a.name) < string.lower(b.name) end)
+    local byName = {}
+    for _, e in ipairs(list) do byName[e.name] = e end
+    I.t, I.list, I.byName, I.skipped, I.points, I.deep, I.counts = os.clock(), list, byName, skipped, points, deep, counts
+    I.probe = string.format("islands: %d (from %d Locations zones, %d workspace.Map models, %d player spawn parts, %d SpawnLocations) | landing on the ground %d, on a spawn part %d, above the centre %d (the last two: not loaded from here) | %d skipped",
+        #list, counts.loc, counts.map, counts.ps, counts.spawnLoc, nG, nS, nT, #skipped)
     return list
+end
+function X.islands.names()
+    local out = {}
+    for _, e in ipairs(X.islands.build()) do out[#out + 1] = e.name end
+    return out
+end
+function X.islands.find(name)
+    if type(name) ~= "string" then return nil end
+    local e = X.islands.byName[name]
+    if e then return e end
+    X.islands.build(true)
+    return X.islands.byName[name]
+end
+function X.islands.describe(e, here)
+    if not e then return "no island picked" end
+    local d = here and e.land and (e.land - here).Magnitude
+    return string.format("%s: lands on %s at %s%s | from %s%s", e.name, e.landWhy or "?", X.v3s(e.land),
+        d and string.format(", %.0f studs from you", d) or "", table.concat(e.srcs, ", "),
+        #e.spawns > 0 and string.format(" (%d spawn part%s)", #e.spawns, #e.spawns == 1 and "" or "s") or "")
+end
+-- after a trip to an island: wait up to ArriveWait s for its ground under you (an island far away loads only as you
+-- come near), holding you there; then move to the ground + arrival height. Returns what happened.
+function X.islands.settle(e, opts)
+    opts = opts or {}
+    local cfg = Config.Islands
+    local t0, holdPos = os.clock(), nil
+    local wait = tonumber(opts.wait) or cfg.ArriveWait
+    while os.clock() - t0 < wait and not State.unloaded do
+        if State.goal then return "another trip" end
+        local hrp, hum = getHRP(), getHum()
+        if not (hrp and hum and hum.Health > 0) then return "no character" end
+        local p = hrp.Position
+        local W = X.mv.waterLevel(p)
+        local g = X.islands.groundAt(p.X, p.Z, math.max(p.Y, e.top or p.Y) + cfg.RayAbove, W - 5)
+        if g then
+            local want = g + Vector3.new(0, State.islandHeight, 0)
+            e.arrivals = (e.arrivals or 0) + 1
+            if math.abs(p.Y - want.Y) > cfg.DescendOver then
+                Log.add("info", string.format("islands: %s: ground at Y %.0f under you after %.1f s: moving to %d studs above it",
+                    e.name, g.Y, os.clock() - t0, State.islandHeight))
+                X.travelIsland(CFrame.new(want))
+                if State.goal then State.goal.tprTried = true end
+            else
+                Log.add("info", string.format("islands: arrived at %s, ground at Y %.0f under you", e.name, g.Y))
+            end
+            return "ground"
+        end
+        holdPos = holdPos or p
+        if not X.mv.hold then X.mv.holdAt(hrp, holdPos) end
+        task.wait(0.1)
+    end
+    if State.unloaded then return "unloaded" end
+    local hrp = getHRP()
+    Log.add("warn", string.format("islands: no ground under you at %s after %d s: %s did not load here (it lands on %s)",
+        X.v3s(hrp and hrp.Position), wait, e.name, e.landWhy or "?"))
+    notifyOnce("islandnoground", "Islands", e.name .. " did not load under you. You stay above the sea; pick another island or try again.", "warn")
+    return "no ground"
+end
+-- a trip to an island entry (World > Teleport to island, the island tour)
+function X.islands.go(e)
+    if not (e and e.land) then return false end
+    local to = e.landKind == "top" and CFrame.new(e.land) or CFrame.new(e.land + Vector3.new(0, State.islandHeight, 0))
+    local function arrive() X.islands.settle(e) end
+    Log.add("info", "islands: going to " .. X.islands.describe(e, getHRP() and getHRP().Position))
+    if State.smooth or State.tpReset then X.travelIsland(to, arrive) else X.teleportTo(to, arrive) end
+    return true
+end
+X.tpr.cache = { t = -1e9, list = {}, probe = "" }
+-- every island point (its zone, map model and spawn parts): { name, pos, src, island = X.islands entry, spawn }
+function X.tpr.islandPoints()
+    local C = X.tpr.cache
+    if os.clock() - C.t < 60 then return C.list end
+    local I = X.islands
+    I.build(true)
+    local n = I.counts
+    C.t, C.list = os.clock(), I.points
+    C.probe = string.format("workspace.Map models %d, _WorldOrigin.Locations %d%s, SpawnLocations %d, player spawn parts %d%s", n.map, n.loc,
+        n.locSkip > 0 and (" (" .. n.locSkip .. " named Sea skipped)") or "", n.spawnLoc, n.ps,
+        #I.deep > 0 and string.format("; %d under the map skipped: %s", #I.deep, table.concat(I.deep, ", ", 1, math.min(#I.deep, 6))) or "")
+    return C.list
 end
 -- where to die for a trip to dest: { pos = ground point, name = island } or nil, why
 function X.tpr.landSpot(dest, from)
     local cfg = Config.TpReset
     local cands = {}
-    for _, p in ipairs(X.tpr.islandPoints()) do cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude, src = p.src } end
+    for _, p in ipairs(X.tpr.islandPoints()) do
+        cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude, src = p.src, spawn = p.spawn, island = p.island and p.island.name }
+    end
     table.sort(cands, function(a, b) return a.d < b.d end)
     if not cands[1] or cands[1].d > cfg.IslandRadius then
         return nil, string.format("the goal is not on an island (nearest island point %s)", cands[1] and string.format("%.0f studs away", cands[1].d) or "none found")
@@ -1725,6 +1974,16 @@ function X.tpr.landSpot(dest, from)
                 return { pos = g, name = c.name, why = c.own and "the ground under the goal" or string.format("the ground at the %s point %.0f studs from the goal", tostring(c.src), c.d) }
             end
             why = c.name .. ": " .. tostring(w)
+        end
+    end
+    -- 9.2k: no ground loaded there from here (Blox Fruits keeps only the islands near you): the island's own spawn part,
+    -- where the game itself puts players (the user's 9.2k report: "Part (player spawn): Great Tree: no ground under it")
+    for i = 2, #cands do
+        local c = cands[i]
+        if c.d > cfg.IslandRadius then break end
+        if c.spawn and trip - (c.pos - dest).Magnitude >= cfg.MinSaving then
+            return { pos = c.pos + Vector3.new(0, 4, 0), name = c.island or c.name, spawnLanding = true,
+                why = string.format("the spawn part %s %.0f studs from the goal (%s)", c.name, c.d, why) }
         end
     end
     return nil, why
@@ -2001,15 +2260,17 @@ function X.tpr.testTarget()
     if not hrp then return nil, "no character" end
     local cfg, from = Config.TpReset, hrp.Position
     local cands = {}
-    for _, p in ipairs(X.tpr.islandPoints()) do
-        local d = (p.pos - from).Magnitude
-        if d > cfg.MinDistance then cands[#cands + 1] = { name = p.name, pos = p.pos, d = d } end
+    -- 9.2k: the islands with a landing (X.islands), not single points
+    X.tpr.islandPoints()
+    for _, e in ipairs(X.islands.list) do
+        local d = e.land and (e.land - from).Magnitude
+        if d and d > cfg.MinDistance then cands[#cands + 1] = { name = e.name, pos = e.land, d = d, top = e.landKind == "top" } end
     end
     table.sort(cands, function(a, b) return a.d < b.d end)
-    local why = "no island point more than " .. cfg.MinDistance .. " studs away"
+    local why = "no island more than " .. cfg.MinDistance .. " studs away"
     for i = 1, math.min(#cands, 8) do
         local c = cands[i]
-        local dest = c.pos + Vector3.new(0, State.islandHeight, 0)
+        local dest = c.top and c.pos or c.pos + Vector3.new(0, State.islandHeight, 0)
         local spot, w = X.tpr.landSpot(dest, from)
         if spot then return { name = c.name, dest = dest, dist = c.d, spot = spot } end
         why = c.name .. ": " .. tostring(w)
@@ -2066,6 +2327,14 @@ X.selfTest["teleport"] = function(report, opts)
     T.cache.t = -1e9
     local pts = T.islandPoints()
     report(#pts > 0 and "pass" or "fail", string.format("island points: %d (%s)", #pts, T.cache.probe))
+    -- 9.2k: every island with its landing, and why any is skipped
+    local isl = X.islands.list
+    report(#isl > 0 and "pass" or "fail", X.islands.probe)
+    for i, e in ipairs(isl) do
+        if i > Config.Islands.MaxReport then report("info", string.format("  ... and %d more (World > Every island to the Console)", #isl - i + 1)) break end
+        report("info", "  " .. X.islands.describe(e, here))
+    end
+    if #X.islands.skipped > 0 then report("info", "  skipped: " .. table.concat(X.islands.skipped, "; ")) end
     T.spawnCache.t = -1e9
     local so, probe = T.spawnObjects()
     report(#so > 0 and "pass" or "warn", "spawn objects: " .. probe)
@@ -2274,6 +2543,7 @@ local function teleportTo(cf, onArrive)
         if onArrive then task.spawn(onArrive) end
     end
 end
+X.teleportTo = teleportTo
 
 maid:Give(RunService.Heartbeat:Connect(function(dt)
     local g = State.goal
@@ -7811,11 +8081,10 @@ function X.deathTick()
 end
 function X.tourTick()
     if farmActive() or State.goal then return end
-    local names = listIslands()
+    local names = X.islands.names()
     if #names == 0 then return end
     X.tourIdx = (X.tourIdx or 0) % #names + 1
-    local cf = pivotOf(Res.Map(), names[X.tourIdx])
-    if cf then X.travelIsland(CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0))) end
+    X.islands.go(X.islands.find(names[X.tourIdx]))
 end
 function X.refreshTour()
     if State.islandTour then startLoop("tour", State.tourDelay, X.tourTick) else stopLoop("tour") end
@@ -15549,6 +15818,7 @@ local secretTab = win.Tab("First Sea Secrets")
     secretTab.Button("Travel to selected island", function()
         local name = secretIsland.Get()
         local cf = pivotOf(Res.Map(), name)
+        if not cf and X.islands.find(name) then X.islands.go(X.islands.find(name)) return end -- 9.2k: not loaded near you
         if not cf then notify("First Sea Secrets", name .. " was not found in the current map. Make sure you are in the First Sea.", "err") return end
         X.travelIsland(CFrame.new(cf.Position + Vector3.new(0, 80, 0)))
     end)
@@ -15632,13 +15902,28 @@ end)()
 -- World tab
 local worldTab = win.Tab("World")
 worldTab.Section("Islands")
-local islandDD = worldTab.Dropdown("Island", listIslands(), nil, function() end, listIslands)
+-- 9.2k: every island of the sea (X.islands: Locations zones, map models, spawn parts), not only those loaded near you
+function X.islands.showLabel(e)
+    local txt = X.islands.describe(e, getHRP() and getHRP().Position)
+    X.islands.lastLabel = txt
+    if UI.islandLbl then UI.islandLbl.Set(txt) end
+end
+local islandDD = worldTab.Dropdown("Island", X.islands.names(), nil, function(v) X.islands.showLabel(X.islands.find(v)) end, X.islands.names)
+UI.islandLbl = worldTab.Label("Pick an island: it says where the trip lands")
 worldTab.Slider("Arrival height", 20, 300, State.islandHeight, function(v) State.islandHeight = v end, 5, " st")
 worldTab.Button("Teleport to island", function()
-    local cf = pivotOf(Res.Map(), islandDD.Get())
-    if not cf then notify("Islands", "Pick an island (workspace.Map missing or empty).", "err") return end
-    local to = CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0))
-    if State.smooth or State.tpReset then X.travelIsland(to) else teleportTo(to) end
+    local e = X.islands.find(islandDD.Get())
+    if not e then notify("Islands", "Pick an island first.", "warn") return end
+    X.islands.showLabel(e)
+    X.islands.go(e)
+end)
+worldTab.Button("Every island to the Console", function()
+    local list = X.islands.build(true)
+    local here = getHRP() and getHRP().Position
+    Log.add("info", X.islands.probe)
+    for _, e in ipairs(list) do Log.add("info", "  " .. X.islands.describe(e, here)) end
+    for _, w in ipairs(X.islands.skipped) do Log.add("info", "  skipped: " .. w) end
+    notify("Islands", #list .. " islands listed in the Console.", "ok")
 end)
 worldTab.Section("NPCs")
 local npcDD = worldTab.Dropdown("NPC", listNPCs(), nil, function() end, listNPCs)
@@ -15717,10 +16002,9 @@ end)()
 ;(function()
     worldTab.Section("Exploring")
     worldTab.Button("Teleport to a random island", function()
-        local names = listIslands()
-        if #names == 0 then notify("Islands", "workspace.Map missing or empty.", "err") return end
-        local cf = pivotOf(Res.Map(), names[math.random(1, #names)])
-        if cf then teleportTo(CFrame.new(cf.Position + Vector3.new(0, State.islandHeight, 0))) end
+        local names = X.islands.names()
+        if #names == 0 then notify("Islands", "No island found (workspace.Map, _WorldOrigin.Locations and the spawn parts are empty).", "err") return end
+        X.islands.go(X.islands.find(names[math.random(1, #names)]))
     end)
     worldTab.Toggle("Island tour", false, function(v)
         State.islandTour = v
@@ -15740,8 +16024,8 @@ end)()
     end)
     UI.worldLbl = worldTab.Label("Islands ? | NPCs ? | Chests ?")
     worldTab.Button("Copy island names", function()
-        local names = listIslands()
-        if #names == 0 then notify("Islands", "workspace.Map missing or empty.", "err") return end
+        local names = X.islands.names()
+        if #names == 0 then notify("Islands", "No island found.", "err") return end
         if copyText(table.concat(names, "\n")) then notify("Islands", #names .. " names copied.", "ok") else notify("Islands", "No clipboard API.", "err") end
     end)
 end)()
@@ -16897,6 +17181,7 @@ local raidBossTab = win.Tab("Raid Bosses")
     raidBossTab.Label("Spawn route: defeat 300 Tiki Outpost enemies, then break the pots in the statue area three times.")
     raidBossTab.Button("Teleport to Tiki Outpost", function()
         local cf = pivotOf(Res.Map(), "Tiki Outpost")
+        if not cf and X.islands.find("Tiki Outpost") then X.islands.go(X.islands.find("Tiki Outpost")) return end -- 9.2k
         if not cf then notify("Tyrant", "Tiki Outpost was not found in workspace.Map. Travel there normally first.", "err") return end
         travelTo(CFrame.new(cf.Position + Vector3.new(0, 80, 0)))
     end)
@@ -22640,7 +22925,7 @@ function X.uiTick()
     end
     if X.seen(UI.worldLbl) and os.clock() - (X.lastWorldCount or 0) > 3 then
         X.lastWorldCount = os.clock()
-        UI.worldLbl.Set(string.format("Islands %d | NPCs %d | Chests %d", #listIslands(), #listNPCs(), #scanChests()))
+        UI.worldLbl.Set(string.format("Islands %d | NPCs %d | Chests %d", #X.islands.names(), #listNPCs(), #scanChests()))
     end
     if State.statNotify then
         local pts = Res.Points()
