@@ -179,6 +179,13 @@ local function formatValue(v, depth)
         local ok, name = pcall(function() return v:GetFullName() end)
         if ok then return "<" .. name .. ">" end
         return "<Instance>"
+    elseif t == "buffer" then
+        -- 9.2l: its bytes (the game's boat input, Modules.Net.UE/BoatInput, is a buffer; tostring gave only its address)
+        local okL, len = pcall(buffer.len, v)
+        if not okL then return "buffer" end
+        local hex = {}
+        for i = 0, math.min(len, 32) - 1 do hex[#hex + 1] = string.format("%02x", buffer.readu8(v, i)) end
+        return string.format("buffer[%d] %s%s", len, table.concat(hex, " "), len > 32 and " ..." or "")
     end
     return tostring(v)
 end
@@ -426,6 +433,11 @@ local Config = {
         -- root is put onto it every frame; more than SailHelperReach studs apart, the part goes back to you (their 200).
         -- Every SailWatch s the sea log says how far the boat really went.
         SailHelperReach = 200, SailWatch = 5,
+        -- 9.2l: a boat the server owns (the user's 9.2k log: isnetworkowner(seat) false, the boat moved 43 studs while the hub
+        -- moved it 1504, and the game itself sent Modules.Net.UE/BoatInput 230 times while you sat) is driven with the game's
+        -- own controls: each way gets DriveTrial s and counts when the boat goes DriveMoved studs, the turn keeps the goal
+        -- within DriveDeadband degrees, and when no way works all are tried again after DriveRetry s (my choices)
+        DriveTrial = 4, DriveMoved = 25, DriveDeadband = 8, DriveRetry = 30, BoatInputName = "UE/BoatInput",
         Zones = { -- Sea 3 only
             ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
             ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
@@ -750,8 +762,18 @@ local Config = {
             SackFolders = { "ChristmasHandoff", "ChristmasGiftSacks" },
             RoomWait = 6, PromptWait = 4, ExitWait = 6, MouthAbove = 3, RetryFailed = 300,
             -- whole words of a dialogue button; a button with a No word is never clicked
-            DialogYes = { "deliver", "deliveries", "delivering", "help", "start", "accept", "sure", "yes", "ready", "ok", "okay" },
+            DialogYes = { "deliver", "deliveries", "delivering", "help", "start", "accept", "sure", "yes", "ready", "ok", "okay",
+                "continue", "next", "begin", "lets", "let's", "alright", "course", "i'll" },
             DialogNo = { "no", "nope", "bye", "goodbye", "later", "cancel", "leave", "close", "exit", "buy", "shop", "exchange", "trade", "spend", "reroll", "candy", "robux" },
+            -- 9.2l (my choices, from the user's 9.2k report "it interacts too fast", "it says you're talking too fast"): one
+            -- talk to Santa at most every TalkGap s (doubled up to TalkGapMax each time the game shows a TooFastWords text),
+            -- SettleWait s standing still before his talk control is looked for, ControlWait s for it, DialogWait s for his
+            -- dialogue, an option is pressed after it was shown ReadWait s, PageWait s after each press, MaxPresses a talk,
+            -- his Status at most every StatusGap s and never within 15 s of a talk
+            TalkGap = 12, TalkGapMax = 120, SettleWait = 1.5, ControlWait = 4, DialogWait = 10, ReadWait = 1, PageWait = 1.5,
+            MaxPresses = 4, StatusGap = 60,
+            TalkWords = { "talk", "interact", "speak", "chat", "npc", "prompt" },
+            TooFastWords = { "too fast", "slow down", "too quickly" },
         },
         -- 9.2j: Workspace.ChimneyElves.Elf took no damage from 110 hit calls in 10 s (the user's 9.2i report) and the room's
         -- Give Gift prompt reads "Elves on Break": those elves are no enemies. The hub never fights a model in these folders.
@@ -4222,6 +4244,7 @@ HookState.sink = function(remote, method, args)
         if State.fastAttack then X.fastCapture(remote, method, args) end
         if X.giftCapture then X.giftCapture(remote, method, args) end
         if X.xmasCapture then X.xmasCapture(remote, method, args) end
+        if X.boatInputCapture then X.boatInputCapture(remote, method, args) end
         if X.seatCapture then X.seatCapture(remote, method, args) end
         if State.remoteLog and remoteLimiter(name, os.clock()) then
             local parts = {}
@@ -4286,6 +4309,11 @@ local function installRemoteHook()
                     if HookState.enabled and not X.own and HookState.sink then task.defer(HookState.sink, self, method, args) end
                     return old(self, table.unpack(args, 1, args.n))
                 end
+            end
+            -- 9.2l: while the hub sends your recorded boat input, the game's own (idle) boat input is held back
+            if method == "FireServer" and HookState.dropRemote and self == HookState.dropRemote and not X.own
+                and not (Cap.checkcaller and checkcaller()) then
+                return nil
             end
             if HookState.enabled and (method == "FireServer" or method == "InvokeServer") then
                 if not (Cap.checkcaller and checkcaller()) and not X.own then
@@ -5378,13 +5406,252 @@ function X.sailWatch(seat, to, what)
             owner = not okO and ("isnetworkowner failed: " .. tostring(mine))
                 or (mine and "isnetworkowner(seat) true: you own the boat" or "isnetworkowner(seat) false: the server owns the boat, so what the hub moves is put back")
         end
-        local why = asked < 1 and "the hub's sail mover did not run (Auto sea event or Start must be on, with no target in sight)"
+        local B = X.bdrive
+        local why = (B and B.active and B.way) and ("the hub drove it with " .. X.bdriveWayName(B.way) .. " and it stayed")
+            or asked < 1 and "the hub's sail mover did not run (Auto sea event or Start must be on, with no target in sight)"
             or "the hub moved it on the helper part every frame, but it stayed"
+        if B and B.active and B.works == B.way and not B.trial then
+            -- the way that worked before does not any more (a new boat, the game changed it): all of them are tried again
+            B.works, B.tried, B.way = nil, {}, nil
+            X.bdriveRelease("it stopped moving the boat")
+        end
         local _, _, how = X.seatedOn(getHum())
         Log.add("sea", string.format("sailing: seated, but the boat does not move (%.0f studs in %.0f s): %s; %s; seated by %s",
             real, span, why, owner, tostring(how)))
         notifyOnce("sailstuck", "Sea", "You sit in your boat but it does not move. The Console (sea) says why; send it with Sea diagnose.", "warn")
     end
+end
+
+-- ============================================================================
+-- 9.2l: a boat the server owns, driven with the game's own controls (Config.SeaEvent.DriveTrial). The ways, in order:
+-- the W / A / D keys (VirtualInputManager), the joystick (the PlayerModule's move vector, on the controls object and its
+-- active controller, so Humanoid:Move gets it too), and your own boat input: the UE/BoatInput calls the game sent while
+-- you drove by hand (the hook keeps a copy of their bytes with the joystick of that moment), sent again while the
+-- game's own idle ones are held back. Each way gets a try; the one that moves the boat is kept. Steering compares where
+-- the boat really goes with the way to the goal, and turns the other way when turning makes it worse.
+-- ============================================================================
+X.bdrive = { way = nil, trial = nil, tried = {}, works = nil, sign = 1, keys = {}, track = {}, failT = nil,
+    log = "not used yet", fwd = {}, left = {}, right = {}, idle = nil, capN = 0, replayT = 0 }
+State.sailWith = State.sailWith or "Auto"
+local BD_WAYS = { "keys", "move", "replay" }
+local BD_NAME = { keys = "the W/A/D keys (VirtualInputManager)", move = "the joystick (PlayerModule move vector)",
+    replay = "your own recorded boat input (UE/BoatInput)" }
+function X.bdriveWayName(w) return BD_NAME[w] or tostring(w) end
+function X.boatServerOwned(seat)
+    if type(isnetworkowner) ~= "function" then return nil end
+    local B = X.bdrive
+    if B.ownSeat == seat and os.clock() - (B.ownT or 0) < 2 then return B.own end
+    local ok, mine = pcall(isnetworkowner, seat)
+    B.ownSeat, B.ownT, B.own = seat, os.clock(), (ok and mine == false) or nil
+    return B.own
+end
+-- true: sail with the game's controls (Sea > "Sail with"; Auto: when the server owns the boat, or the helper part got nowhere)
+function X.bdriveWanted(seat)
+    local w = State.sailWith
+    if w == "The game's controls" then return true end
+    if w == "Move the boat (helper part)" then return false end
+    return X.boatServerOwned(seat) == true or (X.sail.stuck or 0) > 0
+end
+local function bdKey(code, down)
+    local B = X.bdrive
+    if (B.keys[code] or false) == down then return end
+    B.keys[code] = down or nil
+    pcall(function() X.vim:SendKeyEvent(down, code, false, game) end)
+end
+local function bdMove(vec)
+    local B = X.bdrive
+    local c = X.pm and X.pm.controls
+    if not c then
+        X.moveVector()
+        c = X.pm and X.pm.controls
+    end
+    if not c then return false end
+    B.vec = vec
+    if not B.moveSet then
+        B.moveSet = { c = c, own = rawget(c, "GetMoveVector") }
+        c.GetMoveVector = function() return X.bdrive.vec or Vector3.zero end
+    end
+    local ac = rawget(c, "activeController")
+    if type(ac) == "table" and B.moveAc ~= ac then
+        if B.moveAc then pcall(function() B.moveAc.GetMoveVector = B.moveAcOwn end) end
+        B.moveAc, B.moveAcOwn = ac, rawget(ac, "GetMoveVector")
+        ac.GetMoveVector = function() return X.bdrive.vec or Vector3.zero end
+    end
+    return true
+end
+local function bdMoveOff()
+    local B = X.bdrive
+    if B.moveSet then pcall(function() B.moveSet.c.GetMoveVector = B.moveSet.own end) end
+    if B.moveAc then pcall(function() B.moveAc.GetMoveVector = B.moveAcOwn end) end
+    B.moveSet, B.moveAc, B.moveAcOwn, B.vec = nil, nil, nil, nil
+end
+local function bdCopy(b)
+    local c = buffer.create(buffer.len(b))
+    buffer.copy(c, 0, b, 0)
+    return c
+end
+-- the game's own boat input (fed by HookState.sink): kept with the joystick of that moment and the boat's speed
+function X.boatInputCapture(remote, method, args)
+    if method ~= "FireServer" or typeof(remote) ~= "Instance" or remote.Name ~= Config.SeaEvent.BoatInputName then return end
+    local b = args[1]
+    if typeof(b) ~= "buffer" then return end
+    local B = X.bdrive
+    B.capN = B.capN + 1
+    B.remote = remote
+    if B.active then return end -- while the hub drives, the joystick it reads is its own
+    local okC, copy = pcall(bdCopy, b)
+    if not okC then return end
+    local mv = X.moveVector() or Vector3.zero
+    local hum = getHum()
+    local seat = hum and X.seatedOn(hum)
+    local v = seat and seat.AssemblyLinearVelocity or Vector3.zero
+    local smp = { buf = copy, mv = mv, speed = Vector3.new(v.X, 0, v.Z).Magnitude, t = os.clock() }
+    B.lastCap = smp
+    if mv.Magnitude < 0.1 then
+        B.idle = smp
+    elseif mv.Z < -0.3 and smp.speed > 8 then
+        local list = (mv.X < -0.35 and B.left) or (mv.X > 0.35 and B.right) or (math.abs(mv.X) < 0.35 and mv.Z < -0.6 and B.fwd) or nil
+        if list then
+            list[#list + 1] = smp
+            if #list > 20 then table.remove(list, 1) end
+        end
+    end
+end
+local function bdAvailable(way)
+    local B = X.bdrive
+    if way == "keys" then return X.vim ~= nil end
+    if way == "move" then return (X.pm and X.pm.controls) ~= nil or X.moveVector() ~= nil end
+    if way == "replay" then return Cap.hook and #B.fwd > 0 and B.remote ~= nil and B.remote.Parent ~= nil end
+    return false
+end
+local function bdApply(way, steer)
+    local B = X.bdrive
+    if way == "keys" then
+        bdKey(Enum.KeyCode.W, true)
+        bdKey(Enum.KeyCode.A, steer < 0)
+        bdKey(Enum.KeyCode.D, steer > 0)
+    elseif way == "move" then
+        bdMove(Vector3.new(steer * 0.7, 0, -1).Unit)
+    elseif way == "replay" then
+        HookState.dropRemote = B.remote
+        local now = os.clock()
+        if now - B.replayT < 0.05 then return end
+        B.replayT = now
+        local list = (steer < 0 and #B.left > 0 and B.left) or (steer > 0 and #B.right > 0 and B.right) or B.fwd
+        local smp = list[#list]
+        if smp and B.remote and B.remote.Parent then
+            local okC, c = pcall(bdCopy, smp.buf)
+            if okC then X.fireOwn(B.remote, "FireServer", table.pack(c)) end
+        end
+    end
+end
+function X.bdriveRelease(why)
+    local B = X.bdrive
+    for code in pairs(B.keys) do pcall(function() X.vim:SendKeyEvent(false, code, false, game) end) end
+    B.keys = {}
+    bdMoveOff()
+    HookState.dropRemote = nil
+    B.track, B.steerChk = {}, nil
+    if B.active then
+        B.active = false
+        Log.add("sea", "game controls: let go (" .. tostring(why) .. ")")
+    end
+end
+function X.bdriveStep(seat, target, dt)
+    local B, SE = X.bdrive, Config.SeaEvent
+    local now = os.clock()
+    local pos = seat.Position
+    local flatT = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
+    if flatT.Magnitude < State.driveArrive then
+        X.bdriveRelease("arrived")
+        return
+    end
+    if B.failT then
+        if now - B.failT < SE.DriveRetry then return end
+        B.failT, B.tried = nil, {}
+    end
+    -- where the boat really goes (its motion over the last second), else where its seat looks
+    local tr = B.track
+    tr[#tr + 1] = { t = now, p = pos }
+    while #tr > 2 and now - tr[1].t > 1 do table.remove(tr, 1) end
+    local old = tr[1]
+    local mv = Vector3.new(pos.X - old.p.X, 0, pos.Z - old.p.Z)
+    local span = now - old.t
+    local speed = span > 0.2 and mv.Magnitude / span or 0
+    local lv = seat.CFrame.LookVector
+    local look = Vector3.new(lv.X, 0, lv.Z)
+    local heading = (speed > 6 and mv.Magnitude > 0.01) and mv.Unit or (look.Magnitude > 0.1 and look.Unit) or flatT.Unit
+    local tdir = flatT.Unit
+    local ang = math.deg(math.atan2(heading.Z * tdir.X - heading.X * tdir.Z, heading:Dot(tdir))) -- > 0: the goal is to the left
+    local steer = 0
+    if math.abs(ang) > SE.DriveDeadband then steer = (ang > 0 and -1 or 1) * B.sign end
+    B.ang, B.speed = ang, speed
+    if not B.way then
+        local pick
+        if B.works and bdAvailable(B.works) then
+            pick = B.works
+        else
+            for _, w in ipairs(BD_WAYS) do
+                if not B.tried[w] and bdAvailable(w) then pick = w break end
+            end
+        end
+        if not pick then
+            B.failT = now
+            B.log = string.format("no way moved the boat (%s); all again in %d s", B.capN > 0 and "keys, joystick, your recorded input"
+                or "keys, joystick; drive it by hand once so the hub has your own boat input", SE.DriveRetry)
+            Log.add("sea", "game controls: " .. B.log)
+            notifyOnce("bdrivefail", "Sea", "The game's controls the hub can press do not move your boat. Drive it by hand for a few seconds once (the hub keeps your boat input), then tap Start again.", "warn")
+            X.bdriveRelease("no way worked")
+            return
+        end
+        B.way, B.active = pick, true
+        B.trial = (B.works ~= pick) and { t0 = now, p0 = pos } or nil
+        Log.add("sea", string.format("game controls: driving with %s%s, %.0f studs to go", BD_NAME[pick],
+            B.trial and string.format(" (a %d s try)", SE.DriveTrial) or "", flatT.Magnitude))
+    end
+    bdApply(B.way, steer)
+    local T = B.trial
+    if T and now - T.t0 >= SE.DriveTrial then
+        local moved = Vector3.new(pos.X - T.p0.X, 0, pos.Z - T.p0.Z).Magnitude
+        B.trial = nil
+        if moved >= SE.DriveMoved then
+            B.works = B.way
+            B.log = string.format("%s moves the boat (%.0f studs in %d s)", BD_NAME[B.way], moved, SE.DriveTrial)
+            Log.add("sea", "game controls: " .. B.log)
+        else
+            B.tried[B.way] = true
+            B.log = string.format("%s: the boat moved %.0f studs in %d s, trying the next way", BD_NAME[B.way], moved, SE.DriveTrial)
+            Log.add("sea", "game controls: " .. B.log)
+            local w = B.way
+            X.bdriveRelease("next way after " .. w)
+            B.way = nil
+        end
+    end
+    -- turning toward the goal for 2 s brings the angle down; when it grows instead, the turn is the other way round
+    if steer ~= 0 and speed > 6 then
+        local C2 = B.steerChk
+        if not C2 or C2.sign ~= B.sign then
+            B.steerChk = { t = now, ang = math.abs(ang), sign = B.sign }
+        elseif now - C2.t >= 2 then
+            if math.abs(ang) > C2.ang + 5 then
+                B.sign = -B.sign
+                Log.add("sea", string.format("game controls: turning took the boat further off (%.0f -> %.0f degrees): turning the other way", C2.ang, math.abs(ang)))
+            end
+            B.steerChk = nil
+        end
+    else
+        B.steerChk = nil
+    end
+end
+function X.bdriveStatus()
+    local B = X.bdrive
+    local function hex(smp)
+        return smp and formatValue(smp.buf) .. string.format(" (joystick %.2f, %.2f; boat %.0f studs/s)", smp.mv.X, smp.mv.Z, smp.speed) or "none"
+    end
+    return string.format("sail with: %s | game controls: %s, way %s, works %s, turn sign %d | boat input calls seen %d; idle %s; forward %d, left %d, right %d; last forward %s",
+        tostring(State.sailWith), B.active and "on" or "off", tostring(B.way and BD_NAME[B.way] or "none"),
+        tostring(B.works and BD_NAME[B.works] or "not known yet"), B.sign, B.capN, hex(B.idle), #B.fwd, #B.left, #B.right, hex(B.fwd[#B.fwd]))
+        .. " | " .. B.log
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -5957,9 +6224,26 @@ local function seaTick()
     X.sailWatch(d >= State.driveArrive and (X.seatedOn(hum)) or nil, to, what)
 end
 maid:Give(RunService.Heartbeat:Connect(function(dt)
-    if not (State.seaAuto and Sea.sailTo) or Sea.target then return end
+    if not (State.seaAuto and Sea.sailTo) or Sea.target or State.unloaded then
+        if X.bdrive.active then X.bdriveRelease(Sea.target and "a target to fight" or "not sailing") end
+        return
+    end
     local hum = getHum()
-    if not (hum and X.seatedOn(hum)) then return end
+    local seat = hum and X.seatedOn(hum)
+    if not seat then
+        if X.bdrive.active then X.bdriveRelease("not seated") end
+        return
+    end
+    -- 9.2l: a boat the server owns goes with the game's own controls; the helper part only moves one you own
+    if X.bdriveWanted(seat) then
+        local okD, errD = pcall(X.bdriveStep, seat, Sea.sailTo, dt)
+        if not okD and errD ~= Sea.sailErr then
+            Sea.sailErr = errD
+            Log.add("err", "sailing (game controls): " .. tostring(errD))
+        end
+        return
+    end
+    if X.bdrive.active then X.bdriveRelease("the helper part sails now") end
     local ok, err = pcall(X.sailMove, Sea.sailTo, State.sailSpeed, dt)
     if not ok and err ~= Sea.sailErr then
         Sea.sailErr = err
@@ -5976,6 +6260,7 @@ local function refreshSeaLoop()
         Sea.target, Sea.sailTo, Sea.sailStart, Sea.phase = nil, nil, nil, "off"
         X.aim.untilT = 0
         X.sailRestore()
+        X.bdriveRelease("sea events off")
         X.seaAimRestore()
     end
 end
@@ -15517,6 +15802,11 @@ UI.seaStartLbl = seaTab.Label(X.seaFlowStatus())
 UI.learnSeatToggle = seaTab.Toggle("Learn boat seat (sit in your boat by hand once)", State.learnSeat, function(v) X.seatLearnSet(v) end,
     "Records the call the game sends when you sit in your own boat yourself, keeps it for this server place and sends it when Start or Boat fly boards you. Needs hookmetamethod (Delta has it)")
 if State.learnSeat then X.seatLearnSet(true) end
+-- 9.2l: the user's 9.2k log: the server owns the boat, so moving it does nothing; the game's own controls drive it
+seaTab.Dropdown("Sail with", { "Auto", "The game's controls", "Move the boat (helper part)" }, State.sailWith, function(v)
+    State.sailWith = v
+    if v == "Move the boat (helper part)" then X.bdriveRelease("Sail with: helper part") end
+end, "Auto: the game's own controls (W/A/D keys, the joystick, or your own recorded boat input) when the server owns your boat, else the helper part. Drive your boat by hand for a few seconds once: the hub keeps your boat input as the last way")
 seaTab.Section("Advanced: sea events")
 local beastToggle, autoSeaToggle
 -- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
@@ -15705,6 +15995,7 @@ seaTab.Label("The boat speed the velocity push starts from")
                 recText or "none yet: with Learn boat seat on, sit in your own boat by hand once", State.learnSeat and "on" or "off", tostring(SL.last)))
         end
         add(X.pm.controls and "pass" or "warn", "boat fly input: " .. X.bflyInputNow())
+        add(X.bdrive.works and "pass" or "info", X.bdriveStatus())
         local S, W = X.sail, X.sail.lastWin
         add((S.stuck or 0) > 0 and "warn" or "info", string.format("sailing: helper part %s | last %s | seated-but-not-moving %d time(s) | moved %.0f studs in all",
             (S.helper and S.helper.Parent) and "in use" or "not in use",
@@ -18782,45 +19073,180 @@ local christmasTab = win.Tab("Christmas")
             end
             return true
         end
-        -- one visible button of the game's dialogue whose text has a Yes word and no No word (V2.DialogYes / DialogNo), clicked
-        -- the way the button's own scripts listen to it. Returns its text; every button seen is noted for the report.
-        local function v2clickDialog()
+        -- 9.2l: Santa the way a person talks to him. The user's 9.2k report: "it interacts too fast", "it says you're
+        -- talking too fast with the NPC", "it didn't show the question mark with the interact button", "it's a green
+        -- button". 9.2j asked his Status and sent OnTalkToNPC the moment it got there, looked for his dialogue's buttons
+        -- once, 0.8 s later, and gave up at that first look (his options come after his text); every round did it again.
+        -- Now (C.v2talkSanta): stand still in front of him, let the game show its own talk control (a ProximityPrompt it
+        -- shows near him, or a button: the "?"), use it once (OnTalkToNPC once only when none shows up), wait for his
+        -- dialogue and press its green option (else one with a Yes word), one press a page; every button seen goes to
+        -- the log and the Test tab, so the next report shows what his dialogue looks like.
+        local function colorKind(c)
+            if typeof(c) ~= "Color3" then return nil end
+            if c.G >= 0.4 and c.G - math.max(c.R, c.B) >= 0.15 then return "green" end
+            if c.R >= 0.4 and c.R - math.max(c.G, c.B) >= 0.15 then return "red" end
+            return nil
+        end
+        -- the colours a button shows: its own and those of up to 12 of its descendants (a "Backdrop" frame, an image)
+        local function buttonTint(b)
+            local green, red = false, false
+            local function look(o)
+                if not o:IsA("GuiObject") then return end
+                if (o.BackgroundTransparency or 0) < 0.9 then
+                    local k = colorKind(o.BackgroundColor3)
+                    if k == "green" then green = true elseif k == "red" then red = true end
+                end
+                if (o:IsA("ImageLabel") or o:IsA("ImageButton")) and (o.Image or "") ~= "" and (o.ImageTransparency or 0) < 0.9 then
+                    local k = colorKind(o.ImageColor3)
+                    if k == "green" then green = true elseif k == "red" then red = true end
+                end
+            end
+            pcall(look, b)
+            for i, d in ipairs(b:GetDescendants()) do
+                if i > 12 then break end
+                pcall(look, d)
+            end
+            return green, red
+        end
+        local function buttonText(b)
+            local txt = b:IsA("TextButton") and b.Text or ""
+            if txt == "" then
+                local l = b:FindFirstChildWhichIsA("TextLabel", true)
+                txt = l and l.Text or ""
+            end
+            return txt
+        end
+        local function posOf(inst)
+            if not inst then return nil end
+            if inst:IsA("Attachment") then return inst.WorldPosition end
+            local cf = getInstanceCFrame(inst)
+            return cf and cf.Position
+        end
+        -- one pass over your screen: every button you can see (with whether it sits in a billboard over Santa) and a
+        -- shown text with a TooFastWords phrase; then the buttons of a billboard in Santa's own model
+        local function scanScreen(santa)
+            local out, slow = {}, nil
             local pg = LocalPlayer:FindFirstChild("PlayerGui")
-            if not pg then return nil end
             local n = 0
-            for _, d in ipairs(pg:GetDescendants()) do
+            for _, d in ipairs(pg and pg:GetDescendants() or {}) do
                 n = n + 1
                 if n > 8000 then break end
-                if (d:IsA("TextButton") or d:IsA("ImageButton")) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) and shownAllTheWay(d, pg) then
-                    local txt = d:IsA("TextButton") and d.Text or ""
-                    if txt == "" then
-                        local l = d:FindFirstChildWhichIsA("TextLabel", true)
-                        txt = l and l.Text or ""
-                    end
-                    if txt ~= "" and #C.v2.dialog < 30 then C.v2.dialog[#C.v2.dialog + 1] = txt end
-                    local t = wordsOf(txt)
-                    if hasWord(t, V2.DialogYes) and not hasWord(t, V2.DialogNo) then
-                        local clicked = false
-                        if type(getconnections) == "function" then
-                            for _, sig in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down" }) do
-                                local okC, conns = pcall(function() return getconnections(d[sig]) end)
-                                if okC and type(conns) == "table" and #conns > 0 then
-                                    for _, c in ipairs(conns) do
-                                        if not pcall(function() c:Fire() end) then pcall(function() c.Function() end) end
-                                    end
-                                    clicked = true
-                                    break
-                                end
+                local isB = d:IsA("GuiButton")
+                if (isB or (not slow and d:IsA("TextLabel"))) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
+                    if isB then
+                        local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
+                        if (not bb or bb.Enabled ~= false) and shownAllTheWay(d, pg) then
+                            local over = bb and posOf(bb.Adornee or bb.Parent)
+                            out[#out + 1] = { inst = d, text = buttonText(d), near = (over and santa and (over - santa.pos).Magnitude < 25) or false }
+                        end
+                    else
+                        local t = string.lower(d.Text or "")
+                        if t ~= "" then
+                            for _, w in ipairs(V2.TooFastWords) do
+                                if string.find(t, w, 1, true) and shownAllTheWay(d, pg) then slow = d.Text break end
                             end
                         end
-                        if not clicked and type(firesignal) == "function" then
-                            clicked = pcall(function() firesignal(d.MouseButton1Click) end)
-                        end
-                        if clicked then return txt end
                     end
                 end
             end
+            if santa and santa.inst then
+                for i, d in ipairs(santa.inst:GetDescendants()) do
+                    if i > 600 then break end
+                    if d:IsA("GuiButton") then
+                        local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
+                        if bb and bb.Enabled ~= false and shownAllTheWay(d, bb) then
+                            out[#out + 1] = { inst = d, text = buttonText(d), near = true }
+                        end
+                    end
+                end
+            end
+            return out, slow
+        end
+        -- presses a button the way its own scripts listen to it: their connections (getconnections), firesignal, or a
+        -- tap at its place (VirtualInputManager). Returns how, nil when none was possible.
+        local function pressButton(b)
+            if type(getconnections) == "function" then
+                for _, sig in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Up", "MouseButton1Down", "TouchTap" }) do
+                    local okC, conns = pcall(function() return getconnections(b[sig]) end)
+                    if okC and type(conns) == "table" and #conns > 0 then
+                        for _, c in ipairs(conns) do
+                            if not pcall(function() c:Fire() end) then pcall(function() c.Function() end) end
+                        end
+                        return "its " .. sig .. " connections"
+                    end
+                end
+            end
+            if type(firesignal) == "function" and pcall(function() firesignal(b.MouseButton1Click) end) then return "firesignal" end
+            if X.vim and b:IsA("GuiObject") then
+                local ok = pcall(function()
+                    local ap, as = b.AbsolutePosition, b.AbsoluteSize
+                    local sg = b:FindFirstAncestorWhichIsA("ScreenGui")
+                    local inset = (sg and not sg.IgnoreGuiInset) and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
+                    local x, y = ap.X + as.X / 2 + inset.X, ap.Y + as.Y / 2 + inset.Y
+                    X.vim:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                    task.wait(0.05)
+                    X.vim:SendMouseButtonEvent(x, y, 0, false, game, 0)
+                end)
+                if ok then return "a tap at its place" end
+            end
             return nil
+        end
+        local function usePrompt(pp)
+            pcall(function() pp.HoldDuration = 0 pp.RequiresLineOfSight = false end)
+            if type(fireproximityprompt) == "function" and pcall(fireproximityprompt, pp) then return "fireproximityprompt" end
+            local ok = pcall(function() pp:InputHoldBegin() end)
+            task.delay(0.05, function() pcall(function() pp:InputHoldEnd() end) end)
+            return ok and "InputHoldBegin" or nil
+        end
+        -- the game's own talk control for Santa: a prompt it showed you near him, else the best button for talking
+        -- (a billboard over him, a "?", a talk word, a talk name, new since you came), nil when none scores 2
+        local function talkControl(santa, before, shown)
+            for pp in pairs(shown) do
+                local at = pp.Parent and posOf(pp.Parent)
+                if at and pp.Enabled ~= false and (at - santa.pos).Magnitude < 30 then
+                    return { prompt = pp, what = "the prompt \"" .. tostring(pp.ActionText) .. "\" the game showed (" .. pp:GetFullName() .. ")" }
+                end
+            end
+            for i, d in ipairs(santa.inst:GetDescendants()) do
+                if i > 600 then break end
+                if d:IsA("ProximityPrompt") and d.Enabled ~= false then
+                    return { prompt = d, what = "his prompt \"" .. tostring(d.ActionText) .. "\"" }
+                end
+            end
+            local best, bestS
+            for _, o in ipairs((scanScreen(santa))) do
+                local t = wordsOf(o.text)
+                if not hasWord(t, V2.DialogNo) then
+                    local sc = o.near and 3 or 0
+                    local raw = string.gsub(o.text, "%s+", "")
+                    if raw == "?" or (raw ~= "" and #raw <= 3 and string.find(raw, "?", 1, true)) then sc = sc + 2 end
+                    if hasWord(t, V2.TalkWords) then sc = sc + 2 end
+                    local nm = string.lower(o.inst.Name)
+                    for _, w in ipairs(V2.TalkWords) do if string.find(nm, w, 1, true) then sc = sc + 1 break end end
+                    if not before[o.inst] then sc = sc + 1 end
+                    if sc >= 2 and (not bestS or sc > bestS) then best, bestS = o, sc end
+                end
+            end
+            if best then
+                return { button = best.inst, what = string.format("the button \"%s\" (%s)", best.text ~= "" and best.text or best.inst.Name, best.inst:GetFullName()) }
+            end
+            return nil
+        end
+        -- the option to press among the buttons his dialogue showed: green (with a Yes word first), else a Yes word; never
+        -- one with a No word or a red one, never one pressed before with the same text
+        local function dialogueChoice(fresh, pressed)
+            local best, bestRank
+            for _, o in ipairs(fresh) do
+                if not pressed[o.key] and o.ready then
+                    local t = wordsOf(o.text)
+                    if not hasWord(t, V2.DialogNo) then
+                        local yes = hasWord(t, V2.DialogYes)
+                        local rank = (o.green and not o.red) and (yes and 1 or 2) or ((yes and not o.red) and 3 or nil)
+                        if rank and (not bestRank or rank < bestRank) then best, bestRank = o, rank end
+                    end
+                end
+            end
+            return best
         end
         local function v2sacks()
             local out = {}
@@ -18847,6 +19273,114 @@ local christmasTab = win.Tab("Christmas")
             local h = getHRP()
             return h and X.inChimneyRoom(h.Position) or nil
         end
+        C.v2.talkGap = V2.TalkGap
+        -- one talk with Santa: true when it was done (gifts or not), false when it could not talk, nil when stopped
+        function C.v2talkSanta(run, santa, steps)
+            local V = C.v2
+            local shown, conn = {}, nil
+            pcall(function()
+                conn = game:GetService("ProximityPromptService").PromptShown:Connect(function(pp) shown[pp] = true end)
+            end)
+            local function finish(r)
+                if conn then pcall(function() conn:Disconnect() end) end
+                V.lastVisit = table.concat(steps, ", ")
+                return r
+            end
+            local before = {}
+            for _, o in ipairs((scanScreen(santa))) do before[o.inst] = true end
+            -- 1. in front of him, standing still
+            local spot = CFrame.new(santa.pos + Vector3.new(0, 1, 6))
+            local root = santa.inst:IsA("Model") and santa.inst:FindFirstChild("HumanoidRootPart")
+            if root and root:IsA("BasePart") then
+                local at = (root.CFrame * CFrame.new(0, 0, -6)).Position
+                spot = CFrame.lookAt(at, Vector3.new(root.Position.X, at.Y, root.Position.Z))
+            end
+            deliverStatus.Set("Chimneys: walking up to Santa")
+            if not go(spot, run) then return finish(nil) end
+            clearGoal("travel")
+            local me = getHRP()
+            if me then pcall(function() me.AssemblyLinearVelocity = Vector3.zero end) end
+            local gap = V.talkGap - (os.clock() - (V.lastTalk or -1e9))
+            if gap > 0 then
+                steps[#steps + 1] = string.format("waited %.0f s (one talk every %d s)", gap, V.talkGap)
+                deliverStatus.Set(string.format("Chimneys: waiting %.0f s before talking to Santa again", gap))
+            end
+            if not still(math.max(gap, 0) + V2.SettleWait, run) then return finish(nil) end
+            -- 2. the game's own talk control, else OnTalkToNPC once
+            deliverStatus.Set("Chimneys: talking to Santa")
+            local ctl, t0 = nil, os.clock()
+            while true do
+                ctl = talkControl(santa, before, shown)
+                if ctl or os.clock() - t0 >= V2.ControlWait then break end
+                if not still(0.25, run) then return finish(nil) end
+            end
+            local base = {}
+            for _, o in ipairs((scanScreen(santa))) do base[o.inst] = true end
+            V.lastTalk = os.clock()
+            local how
+            if ctl then
+                how = (ctl.prompt and usePrompt(ctl.prompt)) or (ctl.button and pressButton(ctl.button)) or nil
+                steps[#steps + 1] = string.format("used %s (%s)", ctl.what, tostring(how or "could not use it"))
+                V.lastControl = ctl.what
+            end
+            if not how then
+                local talk = v2remote(V2.TalkRemote)
+                if not (talk and talk:IsA("RemoteEvent")) then
+                    steps[#steps + 1] = "no talk button within " .. V2.ControlWait .. " s and no Remotes.OnTalkToNPC"
+                    return finish(false)
+                end
+                X.fireOwn(talk, "FireServer", table.pack(santa.inst))
+                steps[#steps + 1] = string.format("no talk button within %d s: sent OnTalkToNPC once", V2.ControlWait)
+                V.lastControl = "none seen (OnTalkToNPC sent)"
+            end
+            -- 3. his dialogue: one press a page
+            local pressed, firstSeen, presses = {}, {}, 0
+            local tStart = os.clock()
+            local tEnd = tStart + V2.DialogWait
+            local anyNew = false
+            while os.clock() < tEnd and (C.v2gifts() or 0) == 0 do
+                local opts, slow = scanScreen(santa)
+                if slow then
+                    V.talkGap = math.min(V.talkGap * 2, V2.TalkGapMax)
+                    steps[#steps + 1] = string.format("the game said \"%s\": one talk every %d s from now on", slow, V.talkGap)
+                    return finish(false)
+                end
+                local fresh, now = {}, os.clock()
+                for _, o in ipairs(opts) do
+                    if not base[o.inst] and not (ctl and ctl.button == o.inst) then
+                        anyNew = true
+                        o.key = o.inst:GetFullName() .. "|" .. o.text
+                        o.green, o.red = buttonTint(o.inst)
+                        if not firstSeen[o.key] then
+                            firstSeen[o.key] = now
+                            if #V.dialog < 30 then
+                                V.dialog[#V.dialog + 1] = (o.text ~= "" and o.text or ("<" .. o.inst.Name .. ">")) .. (o.green and " [green]" or o.red and " [red]" or "")
+                            end
+                        end
+                        o.ready = now - firstSeen[o.key] >= V2.ReadWait
+                        fresh[#fresh + 1] = o
+                    end
+                end
+                if State.xmasDialog and presses < V2.MaxPresses then
+                    local pick = dialogueChoice(fresh, pressed)
+                    if pick then
+                        local h = pressButton(pick.inst)
+                        presses = presses + 1
+                        pressed[pick.key] = true
+                        steps[#steps + 1] = string.format("pressed \"%s\"%s (%s)", pick.text, pick.green and " [green]" or "", tostring(h or "could not press it"))
+                        if not still(V2.PageWait, run) then return finish(nil) end
+                        tEnd = math.min(os.clock() + V2.DialogWait, tStart + 25)
+                    end
+                end
+                if not still(0.25, run) then return finish(nil) end
+            end
+            if not anyNew then
+                steps[#steps + 1] = string.format("no new button on your screen within %d s of the talk", V2.DialogWait)
+            elseif presses == 0 and (C.v2gifts() or 0) == 0 then
+                steps[#steps + 1] = State.xmasDialog and "his dialogue showed no green or Yes option" or "Answer Santa's dialogue is off"
+            end
+            return finish(true)
+        end
         -- the gifts: Santa (his status, his talk call, his prompt if any, a yes / deliver button of his dialogue), then the
         -- gift sacks in the world. Returns the gifts you carry after that (nil: stopped) and what was done.
         local function v2getGifts(run, santa)
@@ -18854,24 +19388,9 @@ local christmasTab = win.Tab("Christmas")
             if g0 > 0 then return g0, "you carry " .. g0 end
             local steps = {}
             if santa then
-                deliverStatus.Set("Chimneys: asking Santa for gifts")
-                if not go(CFrame.new(santa.pos + Vector3.new(0, 1, 6)), run) then return nil end
-                local _, txt = C.v2status()
-                steps[#steps + 1] = "Status -> " .. tostring(txt)
-                local talk = v2remote(V2.TalkRemote)
-                if talk and talk:IsA("RemoteEvent") then
-                    X.fireOwn(talk, "FireServer", table.pack(santa.inst))
-                    steps[#steps + 1] = "talked to him (OnTalkToNPC)"
-                end
-                local used = interact(santa.inst)
-                if used > 0 then steps[#steps + 1] = used .. " prompt/click" end
-                for _ = 1, 3 do
-                    if not still(0.8, run) then return nil end
-                    local clicked = State.xmasDialog and v2clickDialog()
-                    if clicked then steps[#steps + 1] = "clicked \"" .. clicked .. "\"" end
-                    if (C.v2gifts() or 0) > 0 then return C.v2gifts(), table.concat(steps, ", ") end
-                    if not clicked then break end
-                end
+                local talked = C.v2talkSanta(run, santa, steps)
+                if talked == nil then return nil end
+                if (C.v2gifts() or 0) > 0 then return C.v2gifts(), table.concat(steps, ", ") end
                 local rep = C.replay("santa", santa.inst)
                 if rep then
                     steps[#steps + 1] = "sent the learned call " .. rep.short
@@ -19041,6 +19560,22 @@ local christmasTab = win.Tab("Christmas")
                 C.nextBatch, C.lastRound = os.clock() + 60, "no open chimney"
                 deliverStatus.Set("Chimneys: no delivery chimney is open now; looking again in 1 min")
                 return true
+            end
+            -- 9.2l: Santa's status at most every StatusGap s and never within 15 s of a talk (9.2j asked it right before
+            -- every talk, one of the calls behind "you're talking too fast")
+            if os.clock() - (C.v2.lastStatus or -1e9) > V2.StatusGap and os.clock() - (C.v2.lastTalk or -1e9) > 15 then
+                C.v2.lastStatus = os.clock()
+                local st, txt = C.v2status()
+                v2log("Santa's status: " .. tostring(txt))
+                -- my reading of the user's 9.2k reply {Limit=8, Owned=1, Round=true, Left=8, Reset=1798380000}: Left is the
+                -- deliveries left until Reset (a unix time); with none left the round waits for Reset (1 min to 1 h)
+                if type(st) == "table" and tonumber(st.Left) == 0 then
+                    local reset = tonumber(st.Reset)
+                    local w = reset and math.clamp(reset - Workspace:GetServerTimeNow(), 60, 3600) or 600
+                    C.nextBatch, C.lastRound = os.clock() + w, "Santa: no deliveries left (Left=0)"
+                    v2log(string.format("Santa says Left=0: no deliveries left, next look in %d s", math.floor(w)))
+                    return true
+                end
             end
             local santa = C.findSanta(near)
             local gifts, how = v2getGifts(run, santa)
@@ -19911,6 +20446,8 @@ local christmasTab = win.Tab("Christmas")
                 report("info", string.format("deliveries this session: %d ChimneyJump call(s) sent, %d room(s) entered, %d gift(s) given, %d time(s) out again | last round: %s",
                     C.v2.sent, C.v2.rooms, C.v2.given, C.v2.left, tostring(C.lastRound or "none")))
                 if #C.v2.dialog > 0 then report("info", "dialogue buttons seen: " .. table.concat(C.v2.dialog, " | ")) end
+                report("info", string.format("talking to Santa: one talk every %d s | talk control last time: %s | last visit: %s",
+                    C.v2.talkGap or Config.ChristmasEvent.V2.TalkGap, tostring(C.v2.lastControl or "not talked yet"), tostring(C.v2.lastVisit or "none yet")))
             end
             local chims, skipped, raw = C.findChimneys(near, 4000)
             report(#chims > 0 and "pass" or "warn", string.format("chimneys: %d to visit, %d skipped, %d object(s) named chimney", #chims, skipped, raw))
@@ -22149,6 +22686,9 @@ local function unload()
     HookState.enabled = false
     HookState.sink = nil
     HookState.aim, HookState.aimArgs = nil, nil
+    -- 9.2l: keys held and the joystick taken for the boat are given back; the game's boat input is no longer held back
+    pcall(X.bdriveRelease, "the hub was unloaded")
+    HookState.dropRemote = nil
     for k in pairs(Loops) do Loops[k] = nil end
     State.goal = nil
     State.fly, State.noclip = false, false
