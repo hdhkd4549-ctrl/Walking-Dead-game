@@ -781,6 +781,8 @@ local Config = {
     ChristmasEvent = {
         ChimneyPatterns = { "chimney" },                          -- jump-down delivery targets
         SantaPatterns = { "santa" },                              -- hands out the gift batches at the North Pole
+        NotSanta = { "claws" },                                   -- 9.2n: Santa Claws is the Candy shop (guides), never asked for gifts
+        VillageNames = { "northpole", "candycane", "christmas" }, -- 9.2n: islands that may hold the event (CandyCane: Map.CandyCane.ChristmasEvent in the user's log)
         BatchSeconds = 1800,                                      -- new batch every 30 min (guides)
         CandyCap = 5000,                                          -- one guide lists 5,000
         FreeFruitStart = 1798174800,                              -- 2026-12-25 05:00 UTC (guides)
@@ -798,7 +800,8 @@ local Config = {
         -- Order, first wins: the free fruit can be missed (it lies on the ground for anyone, and the free-fruit window
         -- ends), a chimney batch waits for you at Santa (no timer known), so the fruit goes first. A raid in progress
         -- (it has its own timer) is never interrupted: both wait for it. My choice, change the order here.
-        Priority = { "free fruit", "chimney delivery" },
+        -- 9.2n "house quest": a chimney house you went into yourself (Do the house for me); it lasts about a minute.
+        Priority = { "free fruit", "house quest", "chimney delivery" },
         -- 9.2h, from the user's 9.2h log (Sea 3, Candy Cane): Models SealedKingPresent, Gift, GiftRare, Present and
         -- GiftLegendary and a Part GiftAnchor in Workspace.Map.ChristmasChimneyRooms.ChimneyRoom, about 6190 studs from the
         -- player; water safety once held the player at (-1506, -5729, -13937), under the map. The folder path is read from
@@ -821,8 +824,8 @@ local Config = {
         -- 9.2j Farm candy: enemies within this many studs of the North Pole count as on the Christmas island (my choice)
         FarmRadius = 1200,
         -- 9.2j: the event's real objects and calls, read from the user's 9.2i report (Delta, Sea 3, place version 102,
-        -- Dec 27 2026; see C.v2 in the Christmas tab). Names are the game's. RoomWait, PromptWait, ExitWait, MouthAbove,
-        -- RetryFailed and the dialogue words are my choices.
+        -- Dec 27 2026; see C.v2 in the Christmas tab). Names are the game's. RoomWait, PromptWait, ExitWait, RetryFailed
+        -- and the dialogue words are my choices.
         V2 = {
             EventFolder = "ChristmasEvent", ChimneyName = "ChristmasChimney", MouthName = "Mouth", OpenAttr = "Open", HouseAttr = "House",
             Remote = { "Remotes", "ChristmasEvent" }, JumpArg = "ChimneyJump",
@@ -830,18 +833,46 @@ local Config = {
             GiftAttrs = { "GiftCount", "NewGiftCount" }, AvailAttr = "ChristmasDeliveriesAvailable",
             AnchorName = "GiftAnchor", GivePrompt = "GiveGift", ExitName = "ExitZone", CannonName = "CannonSeat",
             SackFolders = { "ChristmasHandoff", "ChristmasGiftSacks" },
-            RoomWait = 6, PromptWait = 4, ExitWait = 6, MouthAbove = 3, RetryFailed = 300,
+            RoomWait = 5, PromptWait = 4, ExitWait = 6, RetryFailed = 300,
+            -- 9.2n going in (C.drop), my choices, uncalibrated: held MouthOver studs over the mouth for MouthHold s, down
+            -- through it at DropSpeed studs/s to MouthUnder studs below its middle, then held in it. After OwnJump s in there
+            -- without a ChimneyJump of the game's own script the hub sends it; the game gets RoomWait s to take you in, and
+            -- KnowWait s for the room to show up. An empty house: that chimney rests RetryEmpty s, a
+            -- delivered one RetryDone s (and comes after the others)
+            MouthOver = 12, MouthHold = 0.5, DropSpeed = 40, MouthUnder = 2, OwnJump = 1.2, KnowWait = 5, RetryEmpty = 180, RetryDone = 45,
+            MaxHouses = 8, -- guides: 8 deliveries a batch (Limit = 8 in the user's log)
+            -- 9.2n in a house (C.house), my choices, uncalibrated: at most HouseMax s (a fight that gets on may take long), HouseIdle s without anything happening,
+            --   JumpWait s a farm trip waits after the game moved you far under the sea (is it a house?),
+            -- HouseSpeed studs/s, still in it up to HouseMargin studs around its box (fights hover over the roof), StopWait s
+            -- at each person, a prompt PromptTries times at most and PromptGap s apart; under WeakLife of your HP with enemies
+            -- alive the hub leaves. OptionProof / TalkProof: s a press gets to show an effect before the next way is tried
+            HouseMax = 240, HouseIdle = 25, HouseSpeed = 60, JumpWait = 1.5, HouseMargin = 60, StopWait = 2.5, PromptTries = 3, PromptGap = 2.5,
+            WeakLife = 0.25, OptionProof = 1, TalkProof = 3, DiaryLines = 60, DiaryVisits = 3,
+            HoldMax = 300, -- after a house by hand the farm stays paused until you are out, at most this many s
+            NoPeople = { Enemies = true, Characters = true, Boats = true, _WorldOrigin = true, Map = true },
+            -- words from fan guides (Dec 2026): "Nobody's home right now. Try another chimney!", "All done here!", a finished
+            -- message at the elves' table; the enemies of the houses: snowmen, Bandits, Shipment Guards, Father Tyrant
+            NobodyWords = { "nobody's home", "nobody is home", "try another chimney" },
+            DoneWords = { "all done", "delivered", "delivery complete", "delivery done", "finished", "thanks for the gift", "thanks for the present" },
+            CountWords = { "deliver", "gift", "present", "chimney", "house" },
+            FoeWords = { "snowman", "bandit", "guard", "tyrant", "goon", "thief" },
+            RingWords = { "circle", "interact", "talkzone", "npczone", "questzone" }, -- my guess for the white circle's name
             -- whole words of a dialogue button; a button with a No word is never clicked
             DialogYes = { "deliver", "deliveries", "delivering", "help", "start", "accept", "sure", "yes", "ready", "ok", "okay",
-                "continue", "next", "begin", "lets", "let's", "alright", "course", "i'll" },
-            DialogNo = { "no", "nope", "bye", "goodbye", "later", "cancel", "leave", "close", "exit", "buy", "shop", "exchange", "trade", "spend", "reroll", "candy", "robux" },
+                "continue", "next", "begin", "lets", "let's", "alright", "course", "i'll",
+                -- 9.2n, the houses (guides: Special Delivery; a present or wrapping paper; a carrot nose)
+                "delivery", "special", "give", "gift", "gifts", "present", "presents", "package", "wrapping", "paper", "carrot", "hand", "here", "take" },
+            DialogNo = { "no", "nope", "bye", "goodbye", "later", "cancel", "leave", "close", "exit", "buy", "shop", "exchange", "trade", "spend", "reroll", "candy", "robux",
+                -- 9.2n (guides: coal is the wrong gift; Trade stockings costs 10 stockings)
+                "coal", "stocking", "stockings", "sell", "never", "nevermind", "back" },
             -- 9.2l (my choices, from the user's 9.2k report "it interacts too fast", "it says you're talking too fast"): one
             -- talk to Santa at most every TalkGap s (doubled up to TalkGapMax each time the game shows a TooFastWords text),
             -- SettleWait s standing still before his talk control is looked for, ControlWait s for it, DialogWait s for his
             -- dialogue, an option is pressed after it was shown ReadWait s, PageWait s after each press, MaxPresses a talk,
-            -- his Status at most every StatusGap s and never within 15 s of a talk
+            -- his Status at most every StatusGap s and never within 15 s of a talk. 9.2n: MaxPresses 4 > 8 (a page may only
+            -- say Next)
             TalkGap = 12, TalkGapMax = 120, SettleWait = 1.5, ControlWait = 4, DialogWait = 10, ReadWait = 1, PageWait = 1.5,
-            MaxPresses = 4, StatusGap = 60,
+            MaxPresses = 8, StatusGap = 60,
             TalkWords = { "talk", "interact", "speak", "chat", "npc", "prompt" },
             TooFastWords = { "too fast", "slow down", "too quickly" },
         },
@@ -1668,6 +1699,8 @@ function X.mv.safeAim(g, pos, cf)
     local cfg, M = Config.WaterSafe, X.mv
     local dest, rot = cf.Position, cf.Rotation
     local W = M.waterLevel(dest)
+    -- 9.2n: you and the goal are both far under the sea (a chimney house not known as a room yet): never lifted out of it
+    if dest.Y < W - cfg.FarBelow and pos.Y < W - cfg.FarBelow then return cf, true end
     local destSafe = dest
     if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and not M.dry(dest) then
         destSafe = Vector3.new(dest.X, W + cfg.MinClear, dest.Z)
@@ -2707,6 +2740,9 @@ function X.rbMoved(g, at, dest, dt)
     local trip = rb.trip ~= nil or now - (rb.tripEnd or -1e9) < 1.5
     if not (trip or (big and back)) then return end
     local was, k = X.rbWasHere(at, moved)
+    -- longer than any way of the last 6 s: the game moved you, also when you stood there a moment ago (two chimney houses
+    -- can be built at the same place)
+    if moved > math.max(1000, State.speed * 7) then was, big, back = nil, true, true end
     if was then
         if d:Dot(dest - rb.last) > 0 and not back then return end -- put forward on your own way
         local tr = rb.trail
@@ -2921,6 +2957,10 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     -- goal waits for the respawn
     local humNow = getHum()
     if humNow and humNow.Health <= 0 then return fl.note(g, "you were dead", dt) end
+    if X.houseJump and X.houseJump(hrp) then -- 9.2n: the game just put you into a Christmas house: stay in it
+        rb.last, rb.dir, fl.v, fl.watch.g = nil, nil, 0, nil
+        return
+    end
     local ok, cf = pcall(g.get)
     if not ok or typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then
         State.goal = nil
@@ -3749,7 +3789,8 @@ end
 local function hoverCF(mobHRP, over)
     local p = over or mobHRP.Position
     local height, side = X.standoff()
-    if X.guard.flee then return CFrame.new(p + Vector3.new(0, 160, 0)) end
+    -- 9.2n: in a chimney house no higher than its ceiling (X.houseTop): 160 studs up is outside the house
+    if X.guard.flee then return CFrame.new(p + Vector3.new(0, X.houseTop and math.clamp(X.houseTop - p.Y, 12, 160) or 160, 0)) end
     if side then
         local at = p + Vector3.new(0, 1, height)
         return CFrame.lookAt(at, Vector3.new(p.X, at.Y, p.Z))
@@ -5093,6 +5134,7 @@ HookState.sink = function(remote, method, args)
         if State.fastAttack then X.fastCapture(remote, method, args) end
         if X.giftCapture then X.giftCapture(remote, method, args) end
         if X.xmasCapture then X.xmasCapture(remote, method, args) end
+        if X.houseCapture then X.houseCapture(remote, method, args) end
         if X.boatInputCapture then X.boatInputCapture(remote, method, args) end
         if X.seatCapture then X.seatCapture(remote, method, args) end
         if State.remoteLog and remoteLimiter(name, os.clock()) then
@@ -19586,6 +19628,7 @@ local christmasTab = win.Tab("Christmas")
     -- ------------------------------------------------------------------------
     local born = setmetatable({}, { __mode = "k" })
     local noDamage = setmetatable({}, { __mode = "k" })
+    function X.houseRetry() noDamage = setmetatable({}, { __mode = "k" }) end -- 9.2n: something changed in the house: try them again
     local spots = {}      -- places that were hit lately: { pos, t = first hit, open = time it opened, done = last hit }
     local spawnLog = {}   -- for the report
     maid:Give(Workspace.DescendantAdded:Connect(function(d)
@@ -19667,6 +19710,7 @@ local christmasTab = win.Tab("Christmas")
         for _, m in ipairs(folder and folder:GetChildren() or {}) do
             if XM.isNamed(m) then look(m, 200) end
         end
+        for _, m in ipairs(X.houseFoes and X.houseFoes() or {}) do look(m, 400) end -- 9.2n: the enemies of a chimney house (C.house)
         return best
     end
     -- only our own goals ("event...") may be running; anything else means you or another feature took over
@@ -20261,11 +20305,20 @@ local christmasTab = win.Tab("Christmas")
                     end
                 end
             end
-            local list = {}
+            -- 9.2n: the box of a room whose number of parts did not change is kept for a minute (it is read more often now)
+            local list, old = {}, {}
+            for _, r in ipairs(R.list) do old[r.inst] = r end
             for _, c in ipairs(cands) do
                 if #list >= 40 then break end
-                local b = (c:IsA("Model") or c:IsA("Folder") or c:IsA("BasePart")) and boxOf(c, 4000)
-                if b then list[#list + 1] = { inst = c, box = b } end
+                if c:IsA("Model") or c:IsA("Folder") or c:IsA("BasePart") then
+                    local o, k = old[c], #c:GetDescendants()
+                    if o and o.k == k and now - o.t < 60 then
+                        list[#list + 1] = o
+                    else
+                        local b = boxOf(c, 4000)
+                        if b then list[#list + 1] = { inst = c, box = b, k = k, t = now } end
+                    end
+                end
             end
             R.list, R.folder = list, f
             return list, f
@@ -20423,13 +20476,14 @@ local christmasTab = win.Tab("Christmas")
             local me = getHRP()
             local ref = near or (me and me.Position)
             for _, c in ipairs(all) do
-                if not onCharacter(c.inst) then
+                if not onCharacter(c.inst) and not nameHas(c.inst.Name, CE.NotSanta) then
                     local h = hintsOf(c.inst)
                     local hum = c.inst:IsA("Model") and c.inst:FindFirstChildOfClass("Humanoid")
                     local useful = (h.prompt or 0) + (h["click detector"] or 0)
                     if hum or useful > 0 then
                         local score = (useful > 0 and 0 or 2) + (hum and 0 or 1)
                         if ref then score = score + math.min((c.pos - ref).Magnitude / 20000 + math.abs(c.pos.Y - ref.Y) / 2000, 0.9) end
+                        if hum and nameHas(c.inst.Name, { "claus" }) then score = score - 4 end -- 9.2n: himself before any helper
                         if not bestScore or score < bestScore then
                             best, bestScore = c, score
                             bestWhy = (hum and "an NPC" or "no Humanoid") .. (useful > 0 and (" with " .. hintText(h)) or ", nothing to interact with")
@@ -20735,7 +20789,7 @@ local christmasTab = win.Tab("Christmas")
         -- every step logs what the game did, so the next log says which of these holds.
         -- ------------------------------------------------------------------------
         local V2 = CE.V2
-        C.v2 = { sent = 0, rooms = 0, given = 0, left = 0, failed = {}, dialog = {}, santaReply = nil, noGive = 0 }
+        C.v2 = { sent = 0, rooms = 0, given = 0, left = 0, failed = {}, done = {}, dialog = {}, santaReply = nil, noGive = 0 }
         local function v2remote(path)
             local f = ReplicatedStorage
             for _, n in ipairs(path) do f = f and f:FindFirstChild(n) end
@@ -20772,20 +20826,24 @@ local christmasTab = win.Tab("Christmas")
             end
             local ev0 = map and map:FindFirstChild(V2.EventFolder)
             if ev0 then folders[#folders + 1] = ev0 end
+            local seen = {}
+            local function one(d)
+                local mouth = not seen[d] and d:FindFirstChild(V2.MouthName, true)
+                seen[d] = true
+                if mouth and mouth:IsA("BasePart") then
+                    out[#out + 1] = { inst = d, mouth = mouth, open = mouth:GetAttribute(V2.OpenAttr) == true,
+                        house = tostring(d:GetAttribute(V2.HouseAttr) or "?"), pos = mouth.Position }
+                end
+            end
             for _, ev in ipairs(folders) do
                 local n = 0
                 for _, d in ipairs(ev:GetDescendants()) do
                     n = n + 1
                     if n > 3000 then break end
-                    if d.Name == V2.ChimneyName then
-                        local mouth = d:FindFirstChild(V2.MouthName, true)
-                        if mouth and mouth:IsA("BasePart") then
-                            out[#out + 1] = { inst = d, mouth = mouth, open = mouth:GetAttribute(V2.OpenAttr) == true,
-                                house = tostring(d:GetAttribute(V2.HouseAttr) or "?"), pos = mouth.Position }
-                        end
-                    end
+                    if d.Name == V2.ChimneyName then one(d) end
                 end
             end
+            for _, d in ipairs(C.v2.found or {}) do if d.Parent then one(d) end end -- 9.2n: found elsewhere (C.v2search)
             return out
         end
         -- Santa's status: the read-only call the game itself sends when you talk to him; nil when it does not answer in 4 s
@@ -20806,8 +20864,15 @@ local christmasTab = win.Tab("Christmas")
             C.v2.santaReply = v2fmt(box.r)
             return box.r, C.v2.santaReply
         end
+        -- 9.2n: text as you read it: no rich-text tags, plain apostrophes, single spaces
+        local function cleanText(s)
+            s = string.gsub(tostring(s or ""), "<[^<>]->", "")
+            s = string.gsub(string.gsub(s, "\226\128\152", "'"), "\226\128\153", "'")
+            s = string.gsub(s, "%s+", " ")
+            return string.match(s, "^ ?(.-) ?$") or s
+        end
         local function wordsOf(text)
-            return " " .. string.gsub(string.lower(text or ""), "[^%w']+", " ") .. " "
+            return " " .. string.gsub(string.lower(cleanText(text)), "[^%w']+", " ") .. " "
         end
         local function hasWord(t, list)
             for _, w in ipairs(list) do if string.find(t, " " .. w .. " ", 1, true) then return w end end
@@ -20823,12 +20888,15 @@ local christmasTab = win.Tab("Christmas")
         end
         -- 9.2l: Santa the way a person talks to him. The user's 9.2k report: "it interacts too fast", "it says you're
         -- talking too fast with the NPC", "it didn't show the question mark with the interact button", "it's a green
-        -- button". 9.2j asked his Status and sent OnTalkToNPC the moment it got there, looked for his dialogue's buttons
-        -- once, 0.8 s later, and gave up at that first look (his options come after his text); every round did it again.
-        -- Now (C.v2talkSanta): stand still in front of him, let the game show its own talk control (a ProximityPrompt it
-        -- shows near him, or a button: the "?"), use it once (OnTalkToNPC once only when none shows up), wait for his
-        -- dialogue and press its green option (else one with a Yes word), one press a page; every button seen goes to
-        -- the log and the Test tab, so the next report shows what his dialogue looks like.
+        -- button". Stand still in front of him, let the game show its own talk control (a ProximityPrompt it shows near
+        -- him, or a button: the "?"), use it, wait for his dialogue and press its green option (else one with a Yes word),
+        -- one press a page; every button seen goes to the log and the Test tab.
+        -- 9.2n, the user's 9.2m report: "The talking to the NPCs, it doesn't work". Three things found in 9.2m's code:
+        --   * it read the first 8000 objects of your screen, hidden ones too, so a dialogue further down was never seen;
+        --     now hidden branches are skipped (look)
+        --   * it took a press for done without looking: when the first way did nothing, the others were never tried. Now each
+        --     press has to change something on your screen, else the next way is used (tryWays)
+        --   * nothing in a chimney house was ever answered; the same talk now runs there too (C.house)
         local function colorKind(c)
             if typeof(c) ~= "Color3" then return nil end
             if c.G >= 0.4 and c.G - math.max(c.R, c.B) >= 0.15 then return "green" end
@@ -20838,7 +20906,7 @@ local christmasTab = win.Tab("Christmas")
         -- the colours a button shows: its own and those of up to 12 of its descendants (a "Backdrop" frame, an image)
         local function buttonTint(b)
             local green, red = false, false
-            local function look(o)
+            local function add(o)
                 if not o:IsA("GuiObject") then return end
                 if (o.BackgroundTransparency or 0) < 0.9 then
                     local k = colorKind(o.BackgroundColor3)
@@ -20849,18 +20917,23 @@ local christmasTab = win.Tab("Christmas")
                     if k == "green" then green = true elseif k == "red" then red = true end
                 end
             end
-            pcall(look, b)
+            pcall(add, b)
             for i, d in ipairs(b:GetDescendants()) do
                 if i > 12 then break end
-                pcall(look, d)
+                pcall(add, d)
             end
             return green, red
         end
         local function buttonText(b)
-            local txt = b:IsA("TextButton") and b.Text or ""
+            local txt = b:IsA("TextButton") and cleanText(b.Text) or ""
             if txt == "" then
-                local l = b:FindFirstChildWhichIsA("TextLabel", true)
-                txt = l and l.Text or ""
+                for i, d in ipairs(b:GetDescendants()) do
+                    if i > 20 then break end
+                    if d:IsA("TextLabel") then
+                        txt = cleanText(d.Text)
+                        if txt ~= "" then break end
+                    end
+                end
             end
             return txt
         end
@@ -20870,109 +20943,213 @@ local christmasTab = win.Tab("Christmas")
             local cf = getInstanceCFrame(inst)
             return cf and cf.Position
         end
-        -- one pass over your screen: every button you can see (with whether it sits in a billboard over Santa) and a
-        -- shown text with a TooFastWords phrase; then the buttons of a billboard in Santa's own model
-        local function scanScreen(santa)
-            local out, slow = {}, nil
-            local pg = LocalPlayer:FindFirstChild("PlayerGui")
-            local n = 0
-            for _, d in ipairs(pg and pg:GetDescendants() or {}) do
-                n = n + 1
-                if n > 8000 then break end
-                local isB = d:IsA("GuiButton")
-                if (isB or (not slow and d:IsA("TextLabel"))) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
-                    if isB then
-                        local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
-                        if (not bb or bb.Enabled ~= false) and shownAllTheWay(d, pg) then
-                            local over = bb and posOf(bb.Adornee or bb.Parent)
-                            out[#out + 1] = { inst = d, text = buttonText(d), near = (over and santa and (over - santa.pos).Magnitude < 25) or false }
-                        end
-                    else
-                        local t = string.lower(d.Text or "")
-                        if t ~= "" then
-                            for _, w in ipairs(V2.TooFastWords) do
-                                if string.find(t, w, 1, true) and shownAllTheWay(d, pg) then slow = d.Text break end
-                            end
-                        end
-                    end
-                end
-            end
-            if santa and santa.inst then
-                for i, d in ipairs(santa.inst:GetDescendants()) do
-                    if i > 600 then break end
-                    if d:IsA("GuiButton") then
-                        local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
-                        if bb and bb.Enabled ~= false and shownAllTheWay(d, bb) then
-                            out[#out + 1] = { inst = d, text = buttonText(d), near = true }
-                        end
-                    end
-                end
-            end
-            return out, slow
+        -- is the middle of a button on your screen (a menu parked outside it is not)
+        local function onScreen(d, vp)
+            local ok, r = pcall(function()
+                local p, s = d.AbsolutePosition, d.AbsoluteSize
+                if s.X < 3 or s.Y < 3 then return false end
+                local x, y = p.X + s.X / 2, p.Y + s.Y / 2
+                return x >= -10 and x <= vp.X + 10 and y >= -70 and y <= vp.Y + 10
+            end)
+            return not ok or r == true
         end
-        -- presses a button the way its own scripts listen to it: their connections (getconnections), firesignal, or a
-        -- tap at its place (VirtualInputManager). Returns how, nil when none was possible.
-        local function pressButton(b)
+        -- one look at your screen. Only branches that are shown are walked, so it is cheap and sees all of it.
+        --   list, b  every button you can see (b: by object): inst, text, dlg (it sits in a container named dialog...), near
+        --            (a billboard over npc)
+        --   texts    every text you can see that is not a button's
+        --   slow     a text with a TooFastWords phrase
+        --   page     the texts of a dialogue in one line
+        local function look(npc)
+            local cam = Workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize
+            local L = { list = {}, b = {}, texts = {}, slow = nil, page = "", gifts = C.v2gifts() }
+            local page, n = {}, 0
+            local function button(d, dlg, near)
+                if L.b[d] then return end
+                local o = { inst = d, text = buttonText(d), dlg = dlg, near = near }
+                L.b[d] = o
+                L.list[#L.list + 1] = o
+            end
+            local function one(d, dlg, inBtn)
+                if d:IsA("GuiButton") then
+                    local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
+                    if bb then
+                        local over = posOf(bb.Adornee or bb.Parent)
+                        button(d, dlg, (over and npc and (over - npc.pos).Magnitude < 25) or false)
+                    elseif onScreen(d, vp) then
+                        button(d, dlg, false)
+                    end
+                elseif not inBtn and d:IsA("TextLabel") and (d.TextTransparency or 0) < 0.95 then
+                    local t = cleanText(d.Text)
+                    if t ~= "" then
+                        L.texts[#L.texts + 1] = { inst = d, text = t, dlg = dlg }
+                        if dlg then page[#page + 1] = t end
+                        if not L.slow then
+                            local low = string.lower(t)
+                            for _, w in ipairs(V2.TooFastWords) do if string.find(low, w, 1, true) then L.slow = t break end end
+                        end
+                    end
+                end
+            end
+            local function walk(inst, dlg, inBtn)
+                for _, d in ipairs(inst:GetChildren()) do
+                    n = n + 1
+                    if n > 20000 then return end
+                    local shown, gui = d ~= X.hubGui, false
+                    if shown and d:IsA("GuiObject") then
+                        gui = true
+                        shown = d.Visible ~= false and not (d:IsA("CanvasGroup") and (d.GroupTransparency or 0) >= 0.99)
+                    elseif shown and d:IsA("LayerCollector") then
+                        shown = d.Enabled ~= false
+                    end
+                    if shown then
+                        local dl = dlg or string.find(string.lower(d.Name), "dialog", 1, true) ~= nil
+                        if gui then one(d, dl, inBtn) end
+                        walk(d, dl, inBtn or (gui and d:IsA("GuiButton")))
+                    end
+                end
+            end
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            if pg then walk(pg, false, false) end
+            L.page = table.concat(page, " / ")
+            -- the buttons of a billboard in the NPC's own model
+            for i, d in ipairs(npc and npc.inst and npc.inst:GetDescendants() or {}) do
+                if i > 600 then break end
+                if d:IsA("GuiButton") then
+                    local bb = d:FindFirstAncestorWhichIsA("BillboardGui")
+                    if bb and bb.Enabled ~= false and shownAllTheWay(d, bb) then button(d, false, true) end
+                end
+            end
+            return L
+        end
+        -- did a press do something: between two looks a button came, went, or got another text (inst, or one in a dialogue),
+        -- a dialogue shows another text (a text typed out letter by letter only grows: no reaction), the game said too
+        -- fast, or your gifts changed
+        local function changed(a, b, inst)
+            if (b.slow and not a.slow) or a.gifts ~= b.gifts then return true end
+            for i, o in pairs(b.b) do
+                local was = a.b[i]
+                if not was or ((i == inst or o.dlg) and was.text ~= o.text) then return true end
+            end
+            for i in pairs(a.b) do if not b.b[i] then return true end end
+            return b.page ~= a.page and string.sub(b.page, 1, #a.page) ~= a.page
+        end
+        -- a tap on your screen; the hub's own window is out of the way for that moment
+        local function tapAt(x, y, touch)
+            local gui, was = X.hubGui, nil
+            pcall(function() was = gui.Enabled gui.Enabled = false end)
+            pcall(function()
+                if touch then
+                    -- recalled from Roblox's own Rhodium test library: SendTouchEvent(id, 0 begin / 2 end, x, y); unverified here
+                    X.vim:SendTouchEvent(7, 0, x, y)
+                    task.wait(0.06)
+                    X.vim:SendTouchEvent(7, 2, x, y)
+                else
+                    X.vim:SendMouseButtonEvent(x, y, 0, true, game, 0)
+                    task.wait(0.06)
+                    X.vim:SendMouseButtonEvent(x, y, 0, false, game, 0)
+                end
+            end)
+            if was ~= nil then pcall(function() gui.Enabled = was end) end
+        end
+        -- the ways to press a button, the surest first: the functions its own scripts connected (getconnections), else
+        -- firesignal, then a tap, a touch and a tap without the top bar's height at its place
+        local function pressWays(b)
+            local ways = {}
             if type(getconnections) == "function" then
                 for _, sig in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Up", "MouseButton1Down", "TouchTap" }) do
                     local okC, conns = pcall(function() return getconnections(b[sig]) end)
                     if okC and type(conns) == "table" and #conns > 0 then
-                        for _, c in ipairs(conns) do
-                            if not pcall(function() c:Fire() end) then pcall(function() c.Function() end) end
-                        end
-                        return "its " .. sig .. " connections"
+                        ways[#ways + 1] = { what = "its " .. sig .. " connections", run = function()
+                            for _, c in ipairs(conns) do
+                                if not pcall(function() c:Fire() end) then pcall(function() c.Function() end) end
+                            end
+                        end }
                     end
                 end
             end
-            if type(firesignal) == "function" and pcall(function() firesignal(b.MouseButton1Click) end) then return "firesignal" end
+            if #ways == 0 and type(firesignal) == "function" then
+                ways[1] = { what = "firesignal", run = function()
+                    pcall(function() firesignal(b.Activated) end)
+                    firesignal(b.MouseButton1Click)
+                end }
+            end
             if X.vim and b:IsA("GuiObject") then
-                local ok = pcall(function()
+                local function spot(bar)
                     local ap, as = b.AbsolutePosition, b.AbsoluteSize
                     local sg = b:FindFirstAncestorWhichIsA("ScreenGui")
-                    local inset = (sg and not sg.IgnoreGuiInset) and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
-                    local x, y = ap.X + as.X / 2 + inset.X, ap.Y + as.Y / 2 + inset.Y
-                    X.vim:SendMouseButtonEvent(x, y, 0, true, game, 0)
-                    task.wait(0.05)
-                    X.vim:SendMouseButtonEvent(x, y, 0, false, game, 0)
-                end)
-                if ok then return "a tap at its place" end
+                    local inset = (bar and sg and not sg.IgnoreGuiInset) and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
+                    return ap.X + as.X / 2 + inset.X, ap.Y + as.Y / 2 + inset.Y
+                end
+                ways[#ways + 1] = { what = "a tap at its place", run = function() local x, y = spot(true) tapAt(x, y) end }
+                ways[#ways + 1] = { what = "a touch at its place", run = function() local x, y = spot(true) tapAt(x, y, true) end }
+                ways[#ways + 1] = { what = "a tap without the top bar", run = function() local x, y = spot(false) tapAt(x, y) end }
             end
-            return nil
+            return ways
         end
-        local function usePrompt(pp)
+        local function promptWays(pp)
+            local ways = {}
             pcall(function() pp.HoldDuration = 0 pp.RequiresLineOfSight = false end)
-            if type(fireproximityprompt) == "function" and pcall(fireproximityprompt, pp) then return "fireproximityprompt" end
-            local ok = pcall(function() pp:InputHoldBegin() end)
-            task.delay(0.05, function() pcall(function() pp:InputHoldEnd() end) end)
-            return ok and "InputHoldBegin" or nil
+            if type(fireproximityprompt) == "function" then
+                ways[1] = { what = "fireproximityprompt", run = function() fireproximityprompt(pp) end }
+            end
+            ways[#ways + 1] = { what = "InputHoldBegin", run = function()
+                pp:InputHoldBegin()
+                task.wait(0.05)
+                pp:InputHoldEnd()
+            end }
+            return ways
         end
-        -- the game's own talk control for Santa: a prompt it showed you near him, else the best button for talking
-        -- (a billboard over him, a "?", a talk word, a talk name, new since you came), nil when none scores 2
-        local function talkControl(santa, before, shown)
+        -- one way after the other until the game reacts (reacted(), looked at for `wait` s after each; the later ways get
+        -- 60 % of it). Returns the way that did it (nil: none did), the ways tried, true when stopped, and that way's number
+        local function tryWays(ways, reacted, going, wait, from)
+            local tried = {}
+            for i = (from and from <= #ways) and from or 1, #ways do
+                if not going() then return nil, tried, true, i end
+                pcall(ways[i].run)
+                tried[#tried + 1] = ways[i].what
+                local t0, limit = os.clock(), (i <= 2) and wait or wait * 0.6
+                repeat
+                    task.wait(0.12)
+                    if not going() then return nil, tried, true, i end
+                    if reacted() then return ways[i].what, tried, false, i end
+                until os.clock() - t0 >= limit
+            end
+            return nil, tried, false, #ways
+        end
+        local function howText(how, tried)
+            return how or (#tried > 0 and "no effect: " .. table.concat(tried, ", ") or "no way to press it here")
+        end
+        -- the game's own talk control for an NPC: a prompt it showed you near him, else the best button for talking (a
+        -- billboard over him, a "?", a talk word, a talk name, new since you came), nil when none scores 2; late: one point
+        -- is enough for a button that is new since you came. skip: controls that did nothing.
+        local function talkControl(npc, before, shown, skip, late)
+            skip = skip or {}
             for pp in pairs(shown) do
                 local at = pp.Parent and posOf(pp.Parent)
-                if at and pp.Enabled ~= false and (at - santa.pos).Magnitude < 30 then
+                if at and not skip[pp] and pp.Enabled ~= false and (at - npc.pos).Magnitude < 30 then
                     return { prompt = pp, what = "the prompt \"" .. tostring(pp.ActionText) .. "\" the game showed (" .. pp:GetFullName() .. ")" }
                 end
             end
-            for i, d in ipairs(santa.inst:GetDescendants()) do
+            for i, d in ipairs(npc.inst:GetDescendants()) do
                 if i > 600 then break end
-                if d:IsA("ProximityPrompt") and d.Enabled ~= false then
+                if d:IsA("ProximityPrompt") and not skip[d] and d.Enabled ~= false then
                     return { prompt = d, what = "his prompt \"" .. tostring(d.ActionText) .. "\"" }
                 end
             end
             local best, bestS
-            for _, o in ipairs((scanScreen(santa))) do
+            for _, o in ipairs(look(npc).list) do
                 local t = wordsOf(o.text)
-                if not hasWord(t, V2.DialogNo) then
+                if not skip[o.inst] and not hasWord(t, V2.DialogNo) then
+                    local fresh = not before[o.inst]
                     local sc = o.near and 3 or 0
                     local raw = string.gsub(o.text, "%s+", "")
                     if raw == "?" or (raw ~= "" and #raw <= 3 and string.find(raw, "?", 1, true)) then sc = sc + 2 end
                     if hasWord(t, V2.TalkWords) then sc = sc + 2 end
                     local nm = string.lower(o.inst.Name)
                     for _, w in ipairs(V2.TalkWords) do if string.find(nm, w, 1, true) then sc = sc + 1 break end end
-                    if not before[o.inst] then sc = sc + 1 end
-                    if sc >= 2 and (not bestS or sc > bestS) then best, bestS = o, sc end
+                    if fresh then sc = sc + 1 end
+                    if (sc >= 2 or (late and fresh)) and (not bestS or sc > bestS) then best, bestS = o, sc end
                 end
             end
             if best then
@@ -20980,21 +21157,94 @@ local christmasTab = win.Tab("Christmas")
             end
             return nil
         end
-        -- the option to press among the buttons his dialogue showed: green (with a Yes word first), else a Yes word; never
-        -- one with a No word or a red one, never one pressed before with the same text
-        local function dialogueChoice(fresh, pressed)
-            local best, bestRank
+        -- the option to press among the buttons a dialogue showed: "Special Delivery" (guides: what the residents take the
+        -- present for), then green (with a Yes word first), else a Yes word; never one with a No word or a red one, never
+        -- one that was pressed on this page. The only option left in a dialogue is pressed too: there is no other way on.
+        local function dialogueChoice(fresh, isDone)
+            local best, bestRank, left = nil, nil, {}
             for _, o in ipairs(fresh) do
-                if not pressed[o.key] and o.ready then
+                if not isDone(o) then
                     local t = wordsOf(o.text)
-                    if not hasWord(t, V2.DialogNo) then
-                        local yes = hasWord(t, V2.DialogYes)
-                        local rank = (o.green and not o.red) and (yes and 1 or 2) or ((yes and not o.red) and 3 or nil)
-                        if rank and (not bestRank or rank < bestRank) then best, bestRank = o, rank end
+                    if not hasWord(t, V2.DialogNo) and not (o.red and not o.green) then
+                        if o.dlg and o.text ~= "" then left[#left + 1] = o end
+                        if o.ready then
+                            local yes = hasWord(t, V2.DialogYes)
+                            local special = string.find(t, " special ", 1, true) and (string.find(t, " delivery ", 1, true) or string.find(t, " package ", 1, true))
+                            local rank = special and 1 or (o.green and not o.red) and (yes and 2 or 3) or ((yes and not o.red) and 4 or nil)
+                            if rank and (not bestRank or rank < bestRank) then best, bestRank = o, rank end
+                        end
                     end
                 end
             end
+            if not best and #left == 1 and left[1].ready then best = left[1] end
             return best
+        end
+        -- one talk. base: the buttons that were on your screen before it (never options, unless they sit in a dialogue);
+        -- skip: the talk control itself
+        local function newTalk(npc, base, skip)
+            return { npc = npc, base = base or {}, skip = skip, first = {}, press = {}, n = 0, page = "", pageT = 0, any = false, lastT = nil, last = nil }
+        end
+        local function talkIcon(o)
+            if o.dlg then return false end
+            local raw = string.gsub(o.text, "%s+", "")
+            if raw ~= "" then return #raw <= 3 and string.find(raw, "?", 1, true) ~= nil or hasWord(wordsOf(o.text), V2.TalkWords) ~= nil end
+            local nm = string.lower(o.inst.Name)
+            for _, w in ipairs(V2.TalkWords) do if string.find(nm, w, 1, true) then return true end end
+            return false
+        end
+        local function options(D)
+            local now, L = os.clock(), look(D.npc)
+            D.last = L
+            if L.page ~= D.page then D.page, D.pageT = L.page, now end
+            local fresh = {}
+            for _, o in ipairs(L.list) do
+                if o.inst ~= D.skip and (o.dlg or not D.base[o.inst]) and not talkIcon(o) then
+                    local k = o.inst:GetFullName() .. "|" .. o.text
+                    o.green, o.red = buttonTint(o.inst)
+                    if not D.first[k] then
+                        D.first[k] = now
+                        local V = C.v2
+                        if #V.dialog >= 30 then table.remove(V.dialog, 1) end
+                        V.dialog[#V.dialog + 1] = (o.text ~= "" and o.text or ("<" .. o.inst.Name .. ">")) .. (o.green and " [green]" or o.red and " [red]" or "")
+                    end
+                    o.key = k .. "|" .. D.page
+                    -- read first: shown for ReadWait s, and the page's text no longer being typed out (at most 4 s of that)
+                    o.ready = now - math.max(D.first[k], D.pageT) >= V2.ReadWait or now - D.first[k] >= 4
+                    fresh[#fresh + 1] = o
+                    D.any, D.lastT = true, now
+                end
+            end
+            return fresh, L
+        end
+        -- is there something to answer: a dialogue's button, or one that could be pressed (another new button is no reason to
+        -- stop looking for the talk control)
+        local function answerable(D)
+            for _, o in ipairs((options(D))) do
+                if o.dlg or (o.green and not o.red) or hasWord(wordsOf(o.text), V2.DialogYes) then return true end
+            end
+            return false
+        end
+        -- one look at the dialogue, and one press when an option is ready. Returns "slow" and the game's text | "pressed",
+        -- what was done, whether the game reacted | "open": options are there, none of them to press | "stopped" | nil
+        local function talkStep(D, going)
+            local fresh, L = options(D)
+            if L.slow and L.slow ~= D.slow0 then return "slow", L.slow end
+            local pick
+            if State.xmasDialog and D.n < V2.MaxPresses then
+                pick = dialogueChoice(fresh, function(o)
+                    -- pressed on this page already: again only when it is still there 2.5 s later, with the ways left, 3 times
+                    local p = D.press[o.key]
+                    return p ~= nil and (p.n >= 3 or os.clock() - p.t < 2.5)
+                end)
+            end
+            if not pick then return #fresh > 0 and "open" or nil end
+            local p = D.press[pick.key] or { n = 0, way = 0 }
+            D.press[pick.key] = p
+            D.n = D.n + 1
+            local how, tried, stopped, i = tryWays(pressWays(pick.inst), function() return changed(L, look(D.npc), pick.inst) end, going, V2.OptionProof, p.way + 1)
+            p.n, p.t, p.way = p.n + 1, os.clock(), how and i or 0
+            if stopped then return "stopped" end
+            return "pressed", string.format("pressed \"%s\"%s (%s)", pick.text ~= "" and pick.text or pick.inst.Name, pick.green and " [green]" or "", howText(how, tried)), how ~= nil
         end
         local function v2sacks()
             local out = {}
@@ -21017,14 +21267,51 @@ local christmasTab = win.Tab("Christmas")
             end
             return true
         end
-        local function inRoomNow()
+        local function roomNow(force)
             local h = getHRP()
-            return h and X.inChimneyRoom(h.Position) or nil
+            if not h then return nil end
+            -- 9.2n: a room is made for you at the jump; 9.2m trusted its list of rooms for up to 15 s, so it could miss that
+            -- you were in and flew you out of the house again
+            if force and os.clock() - R.t > 0.5 then C.rooms(true) end
+            return X.inChimneyRoom(h.Position)
+        end
+        local function boxFor(room)
+            for _, r in ipairs((C.rooms())) do if r.inst == room then return r.box end end
+            return nil
+        end
+        local function inBox(b, p, m)
+            return p.X >= b.lo.X - m and p.X <= b.hi.X + m and p.Y >= b.lo.Y - m and p.Y <= b.hi.Y + m and p.Z >= b.lo.Z - m and p.Z <= b.hi.Z + m
+        end
+        -- a text of the game among the shown ones that says nobody is home
+        local NOBODY = "nobody is home there (the game said so)"
+        local function nobodyHome(texts)
+            for _, t in ipairs(texts) do
+                local l = string.lower(t.text)
+                for _, w in ipairs(V2.NobodyWords) do if string.find(l, w, 1, true) then return t.text, t.inst end end
+            end
+            return nil
+        end
+        -- the same, but not for a text that was on the screen already (it belongs to the chimney before): look at it with
+        -- the texts of now, and it only answers for one that came since
+        local function nobodyWatch(texts)
+            local old = {}
+            for _, t in ipairs(texts) do if nobodyHome({ t }) then old[t.inst] = true end end
+            return function(now)
+                local seen, hit = {}, nil
+                for _, t in ipairs(now) do
+                    if nobodyHome({ t }) then
+                        seen[t.inst] = true
+                        if not old[t.inst] then hit = t.text end
+                    end
+                end
+                for i in pairs(old) do if not seen[i] then old[i] = nil end end
+                return hit
+            end
         end
         C.v2.talkGap = V2.TalkGap
         -- one talk with Santa: true when it was done (gifts or not), false when it could not talk, nil when stopped
         function C.v2talkSanta(run, santa, steps)
-            local V = C.v2
+            local V, going = C.v2, keep(run)
             local shown, conn = {}, nil
             pcall(function()
                 conn = game:GetService("ProximityPromptService").PromptShown:Connect(function(pp) shown[pp] = true end)
@@ -21034,8 +21321,7 @@ local christmasTab = win.Tab("Christmas")
                 V.lastVisit = table.concat(steps, ", ")
                 return r
             end
-            local before = {}
-            for _, o in ipairs((scanScreen(santa))) do before[o.inst] = true end
+            local before = look(santa).b
             -- 1. in front of him, standing still
             local spot = CFrame.new(santa.pos + Vector3.new(0, 1, 6))
             local root = santa.inst:IsA("Model") and santa.inst:FindFirstChild("HumanoidRootPart")
@@ -21054,22 +21340,27 @@ local christmasTab = win.Tab("Christmas")
                 deliverStatus.Set(string.format("Chimneys: waiting %.0f s before talking to Santa again", gap))
             end
             if not still(math.max(gap, 0) + V2.SettleWait, run) then return finish(nil) end
-            -- 2. the game's own talk control, else OnTalkToNPC once
+            -- 2. the game's own talk control (at most two: when the first does nothing it was the wrong one), else OnTalkToNPC once
             deliverStatus.Set("Chimneys: talking to Santa")
-            local ctl, t0 = nil, os.clock()
-            while true do
-                ctl = talkControl(santa, before, shown)
-                if ctl or os.clock() - t0 >= V2.ControlWait then break end
-                if not still(0.25, run) then return finish(nil) end
-            end
-            local base = {}
-            for _, o in ipairs((scanScreen(santa))) do base[o.inst] = true end
-            V.lastTalk = os.clock()
-            local how
-            if ctl then
-                how = (ctl.prompt and usePrompt(ctl.prompt)) or (ctl.button and pressButton(ctl.button)) or nil
-                steps[#steps + 1] = string.format("used %s (%s)", ctl.what, tostring(how or "could not use it"))
-                V.lastControl = ctl.what
+            local skip, ctl, how, base = {}, nil, nil, nil
+            for _ = 1, 2 do
+                local t0 = os.clock()
+                while true do
+                    ctl = talkControl(santa, before, shown, skip, os.clock() - t0 > V2.ControlWait * 0.6)
+                    if ctl or os.clock() - t0 >= V2.ControlWait or next(skip) then break end
+                    if not still(0.25, run) then return finish(nil) end
+                end
+                base = look(santa)
+                V.lastTalk = os.clock()
+                if not ctl then break end
+                local what, tried, stopped = ctl.prompt or ctl.button, nil, nil
+                how, tried, stopped = tryWays(ctl.prompt and promptWays(ctl.prompt) or pressWays(ctl.button),
+                    function() return changed(base, look(santa), what) end, going, V2.TalkProof)
+                if stopped then return finish(nil) end
+                steps[#steps + 1] = string.format("used %s (%s)", ctl.what, howText(how, tried))
+                V.lastControl = ctl.what .. " (" .. howText(how, tried) .. ")"
+                if how then break end
+                skip[what] = true
             end
             if not how then
                 local talk = v2remote(V2.TalkRemote)
@@ -21079,309 +21370,1015 @@ local christmasTab = win.Tab("Christmas")
                 end
                 X.fireOwn(talk, "FireServer", table.pack(santa.inst))
                 steps[#steps + 1] = string.format("no talk button within %d s: sent OnTalkToNPC once", V2.ControlWait)
-                V.lastControl = "none seen (OnTalkToNPC sent)"
+                if not next(skip) then V.lastControl = "none seen (OnTalkToNPC sent)" end
             end
             -- 3. his dialogue: one press a page
-            local pressed, firstSeen, presses = {}, {}, 0
+            local D = newTalk(santa, base.b, ctl and ctl.button)
+            D.slow0 = base.slow
             local tStart = os.clock()
             local tEnd = tStart + V2.DialogWait
-            local anyNew = false
             while os.clock() < tEnd and (C.v2gifts() or 0) == 0 do
-                local opts, slow = scanScreen(santa)
-                if slow then
+                local r, text = talkStep(D, going)
+                if r == "stopped" then return finish(nil) end
+                if r == "slow" then
                     V.talkGap = math.min(V.talkGap * 2, V2.TalkGapMax)
                     V.tooFastT = os.clock()
-                    steps[#steps + 1] = string.format("the game said \"%s\": one talk every %d s from now on", slow, V.talkGap)
+                    steps[#steps + 1] = string.format("the game said \"%s\": one talk every %d s from now on", text, V.talkGap)
                     return finish(false)
                 end
-                local fresh, now = {}, os.clock()
-                for _, o in ipairs(opts) do
-                    if not base[o.inst] and not (ctl and ctl.button == o.inst) then
-                        anyNew = true
-                        o.key = o.inst:GetFullName() .. "|" .. o.text
-                        o.green, o.red = buttonTint(o.inst)
-                        if not firstSeen[o.key] then
-                            firstSeen[o.key] = now
-                            if #V.dialog < 30 then
-                                V.dialog[#V.dialog + 1] = (o.text ~= "" and o.text or ("<" .. o.inst.Name .. ">")) .. (o.green and " [green]" or o.red and " [red]" or "")
-                            end
-                        end
-                        o.ready = now - firstSeen[o.key] >= V2.ReadWait
-                        fresh[#fresh + 1] = o
-                    end
-                end
-                if State.xmasDialog and presses < V2.MaxPresses then
-                    local pick = dialogueChoice(fresh, pressed)
-                    if pick then
-                        local h = pressButton(pick.inst)
-                        presses = presses + 1
-                        pressed[pick.key] = true
-                        steps[#steps + 1] = string.format("pressed \"%s\"%s (%s)", pick.text, pick.green and " [green]" or "", tostring(h or "could not press it"))
-                        if not still(V2.PageWait, run) then return finish(nil) end
-                        tEnd = math.min(os.clock() + V2.DialogWait, tStart + 25)
-                    end
+                if r == "pressed" then
+                    steps[#steps + 1] = text
+                    if not still(V2.PageWait, run) then return finish(nil) end
+                    tEnd = math.min(os.clock() + V2.DialogWait, tStart + 40)
+                elseif not r and D.n > 0 and os.clock() - (D.lastT or 0) > 2.5 then
+                    break -- his dialogue closed after a press: the talk is over
                 end
                 if not still(0.25, run) then return finish(nil) end
             end
-            if not anyNew then
+            if not D.any then
                 steps[#steps + 1] = string.format("no new button on your screen within %d s of the talk", V2.DialogWait)
-            elseif presses == 0 and (C.v2gifts() or 0) == 0 then
+            elseif D.n == 0 and (C.v2gifts() or 0) == 0 then
                 steps[#steps + 1] = State.xmasDialog and "his dialogue showed no green or Yes option" or "Answer Santa's dialogue is off"
             end
             return finish(true)
         end
-        -- the gifts: Santa (his status, his talk call, his prompt if any, a yes / deliver button of his dialogue), then the
-        -- gift sacks in the world. Returns the gifts you carry after that (nil: stopped) and what was done.
+        -- the gifts: Santa (his status, his talk control, his dialogue). Returns the gifts you carry after that (nil: stopped)
+        -- and what was done. 9.2n: no more flights to the objects in ChristmasHandoff / ChristmasGiftSacks: guides say the
+        -- sack sits on a player's back, so those were most likely other players' sacks (still listed in the Test tab)
         local function v2getGifts(run, santa)
             local g0 = C.v2gifts() or 0
             if g0 > 0 then return g0, "you carry " .. g0 end
+            if not santa then return g0, "Santa was not found" end
             local steps = {}
-            if santa then
-                local talked = C.v2talkSanta(run, santa, steps)
-                if talked == nil then return nil end
-                if (C.v2gifts() or 0) > 0 then return C.v2gifts(), table.concat(steps, ", ") end
-                -- 9.2l: the learned Santa call is most likely the talk itself (it names him): sent right after the hub's own
-                -- talk it is a second talk within a second, the "talking too fast" the user saw. Only another call goes
-                -- (a dialogue answer the learner saw give gifts), and never after the game said too fast this visit.
-                local lr = C.learned and C.learned("santa")
-                local lrName = lr and lr.remote and lr.remote.Name
-                local talkName = V2.TalkRemote[#V2.TalkRemote]
-                if lr and (lrName == talkName or (lrName == V2.SantaRemote[#V2.SantaRemote] and lr.tpl and lr.tpl[1] == V2.SantaStatus)) then
-                    steps[#steps + 1] = "the learned Santa call is the talk itself (" .. tostring(lr.short) .. "): not sent again"
-                elseif lr and talked == false and C.v2.tooFastT and os.clock() - C.v2.tooFastT < 30 then
-                    steps[#steps + 1] = "the learned Santa call waits: the game said too fast"
-                else
-                    local rep = C.replay("santa", santa.inst)
-                    if rep then
-                        steps[#steps + 1] = "sent the learned call " .. rep.short
-                        if not still(1, run) then return nil end
-                    end
-                end
-            end
-            for _, sk in ipairs(v2sacks()) do
-                if (C.v2gifts() or 0) > 0 then break end
-                local me = getHRP()
-                if me and (sk.pos - me.Position).Magnitude < 2500 then
-                    deliverStatus.Set("Chimneys: trying the gift sack in " .. sk.folder)
-                    if not go(CFrame.new(sk.pos + Vector3.new(0, 3, 0)), run) then return nil end
-                    local used = interact(sk.inst)
-                    local hrp = getHRP()
-                    local touched = 0
-                    if hrp and Cap.touch then
-                        local list = sk.inst:IsA("BasePart") and { sk.inst } or sk.inst:GetDescendants()
-                        for _, prt in ipairs(list) do
-                            if prt:IsA("BasePart") and touched < 20 then
-                                pcall(firetouchinterest, hrp, prt, 0)
-                                pcall(firetouchinterest, hrp, prt, 1)
-                                touched = touched + 1
-                            end
-                        end
-                    end
+            local talked = C.v2talkSanta(run, santa, steps)
+            if talked == nil then return nil end
+            if (C.v2gifts() or 0) > 0 then return C.v2gifts(), table.concat(steps, ", ") end
+            -- 9.2l: the learned Santa call is most likely the talk itself (it names him): sent right after the hub's own
+            -- talk it is a second talk within a second, the "talking too fast" the user saw. Only another call goes
+            -- (a dialogue answer the learner saw give gifts), and never after the game said too fast this visit.
+            local lr = C.learned and C.learned("santa")
+            local lrName = lr and lr.remote and lr.remote.Name
+            local talkName = V2.TalkRemote[#V2.TalkRemote]
+            if lr and (lrName == talkName or (lrName == V2.SantaRemote[#V2.SantaRemote] and lr.tpl and lr.tpl[1] == V2.SantaStatus)) then
+                steps[#steps + 1] = "the learned Santa call is the talk itself (" .. tostring(lr.short) .. "): not sent again"
+            elseif lr and talked == false and C.v2.tooFastT and os.clock() - C.v2.tooFastT < 30 then
+                steps[#steps + 1] = "the learned Santa call waits: the game said too fast"
+            else
+                local rep = C.replay("santa", santa.inst)
+                if rep then
+                    steps[#steps + 1] = "sent the learned call " .. rep.short
                     if not still(1, run) then return nil end
-                    steps[#steps + 1] = string.format("%s sack: %d prompt/click, %d touched", sk.folder, used, touched)
                 end
             end
             return C.v2gifts() or 0, table.concat(steps, ", ")
         end
-        -- into one chimney: true, how, room | false, why | nil when stopped
-        local function v2jump(ch, run, idx, total)
+        -- Santa's status, asked at most every `gap` s (StatusGap) and never within 15 s of a talk (9.2j asked it right before
+        -- every talk, one of the calls behind "you're talking too fast"); else the last answer
+        function C.v2ask(gap)
+            local V, now = C.v2, os.clock()
+            if now - (V.lastStatus or -1e9) > (gap or V2.StatusGap) and now - (V.lastTalk or -1e9) > 15 then
+                V.lastStatus = now
+                local st, txt = C.v2status()
+                v2log("Santa's status: " .. tostring(txt))
+                local was = V.st and tonumber(V.st.Left)
+                V.st = type(st) == "table" and st or nil
+                -- more left than before: a new batch, every chimney may be tried again
+                if was and V.st and (tonumber(V.st.Left) or 0) > was then V.failed, V.done = {}, {} end
+            end
+            return V.st
+        end
+        -- the delivery chimneys anywhere in the Workspace (V.found), for a map that keeps them elsewhere
+        function C.v2search()
+            local found = {}
+            eachWorkspaceDescendant(function(d)
+                if d.Name == V2.ChimneyName then found[#found + 1] = d end
+                return #found >= 60
+            end)
+            C.v2.found = found
+            return #found
+        end
+        -- Santa himself: Santa Claus among the NPCs here, else the search over the map
+        function C.santaHere(near)
+            local npcs = Res.NPCs()
+            for _, c in ipairs(npcs and npcs:GetChildren() or {}) do
+                if c:IsA("Model") and nameHas(c.Name, CE.SantaPatterns) and nameHas(c.Name, { "claus" }) and c:FindFirstChildOfClass("Humanoid") then
+                    local p = posOf(c:FindFirstChild("HumanoidRootPart") or c)
+                    if p and isFiniteVec(p) then return { inst = c, pos = p } end
+                end
+            end
+            return (C.findSanta(near))
+        end
+        -- where the delivery chimneys are: the loaded ones, where they stood earlier this session, the North Pole by name,
+        -- Santa's own place (the game keeps the NPCs of far islands in ReplicatedStorage.NPCs), else an island named like
+        -- CE.VillageNames. Returns the place and what it is
+        function C.village(chims)
+            local V = C.v2
+            if #chims > 0 then
+                local sum = Vector3.zero
+                for _, c in ipairs(chims) do sum = sum + c.pos end
+                V.seenAt = sum / #chims
+                return V.seenAt, "the delivery chimneys"
+            end
+            if V.seenAt then return V.seenAt, "where the chimneys stood before" end
+            local _, npCf = XM.northPole(false)
+            if npCf then return npCf.Position, "the North Pole" end
+            local far = ReplicatedStorage:FindFirstChild("NPCs")
+            for _, folder in ipairs({ Res.NPCs() or false, far or false }) do
+                for _, c in ipairs(folder and folder:GetChildren() or {}) do
+                    if nameHas(c.Name, CE.SantaPatterns) and nameHas(c.Name, { "claus" }) then
+                        local p = posOf(c)
+                        if p and isFiniteVec(p) and p.Magnitude > 1 then return p, "Santa's place" end
+                    end
+                end
+            end
+            for _, e in ipairs(X.islands.build()) do
+                local l = string.gsub(string.lower(e.name), "[%s_%-]", "")
+                if nameHas(l, CE.VillageNames) then return e.land or e.anchor, e.name end
+            end
+            return nil
+        end
+        -- one drop into a chimney's mouth. true, how | false, why | nil when stopped.
+        -- 9.2n, the tester's 9.2m report: "It doesnt let you in the chimney it goes under it and doesn't even let you in".
+        -- 9.2m put you into the mouth once and let go for a second: you fall about 98 studs in it (Roblox gravity), and only
+        -- then it sent ChimneyJump, from under the house. Now you are held over the mouth, go down through it, and are held
+        -- in it until the game takes you in; the hold ends by itself the moment the game moves you.
+        function C.drop(mouth, going, try)
+            local V, t0 = C.v2, os.clock()
+            local tDown = V2.MouthHold + (V2.MouthOver + V2.MouthUnder) / V2.DropSpeed
+            local function aim()
+                local h = getHRP()
+                if not (h and mouth.Parent) or (h.Position - mouth.Position).Magnitude > 60 then return nil end
+                local t, y = os.clock() - t0, V2.MouthOver
+                if t > tDown + 0.4 then y = 0
+                elseif t > V2.MouthHold then y = math.max(-V2.MouthUnder, V2.MouthOver - (t - V2.MouthHold) * V2.DropSpeed) end
+                return CFrame.new(mouth.Position + Vector3.new(0, y, 0))
+            end
+            setGoal("eventmouth", aim, math.max(State.speed, 60), false)
+            local mine = State.goal
+            local ownAt = tDown + (try == 1 and V2.OwnJump or 0.3)
+            local touched, sentT, retakes, lookT, awayT = false, nil, 0, 0, nil
+            local beganT, nobody = t0, nil
+            local function stop(...)
+                clearGoal("eventmouth")
+                return ...
+            end
+            while true do
+                if not going() then return stop(nil) end
+                local h, hum = getHRP(), getHum()
+                if not h or not hum or hum.Health <= 0 then return stop(false, "you died at the chimney") end
+                if not mouth.Parent then return stop(false, "the chimney is gone") end
+                local t, d = os.clock() - t0, (h.Position - mouth.Position).Magnitude
+                local gameJump = (V.jumpT or -1e9) >= beganT
+                -- in: moved far away and not back to where you just were, or into a known room (the houses can stand at the
+                -- same place: the next one is then where you were a few seconds ago)
+                if d > CE.RoomJump and (d > 2500 or not X.rbWasHere(h.Position) or roomNow(true)) then
+                    return stop(true, sentT and "ChimneyJump" or gameJump and "the game's own ChimneyJump" or "the drop into its mouth")
+                elseif d > 60 then
+                    -- pulled back by the server, or moved a little: not in
+                    awayT = awayT or os.clock()
+                    if os.clock() - awayT > 1.5 then return stop(false, string.format("you were put %.0f studs away from the chimney", d)) end
+                elseif State.goal ~= mine then
+                    retakes = retakes + 1
+                    if retakes > 5 or State.raidMode then return stop(false, "something else steers you") end
+                    P.sweep()
+                    setGoal("eventmouth", aim, math.max(State.speed, 60), false)
+                    mine = State.goal
+                end
+                if d <= 60 and t > tDown and not touched then
+                    touched = true
+                    if Cap.touch then
+                        pcall(firetouchinterest, h, mouth, 0)
+                        pcall(firetouchinterest, h, mouth, 1)
+                    end
+                end
+                -- the game's own script sends ChimneyJump when it sees you in there (the user's log); it goes first
+                if d <= 60 and t > ownAt and not sentT and not gameJump then
+                    local re = v2remote(V2.Remote)
+                    if not (re and re:IsA("RemoteEvent")) then return stop(false, "Remotes.ChristmasEvent not found") end
+                    sentT = os.clock()
+                    X.fireOwn(re, "FireServer", table.pack(V2.JumpArg, mouth, Workspace:GetServerTimeNow()))
+                    V.sent = V.sent + 1
+                end
+                if os.clock() - lookT > 0.3 then
+                    lookT = os.clock()
+                    local texts = look(nil).texts
+                    if t <= V2.MouthHold then
+                        -- "nobody's home" from the chimney before is still shown: stay over the mouth until it is gone
+                        nobody = nobodyWatch(texts)
+                        if nobodyHome(texts) and lookT - beganT < 5 then t0 = lookT end
+                    elseif nobody and nobody(texts) then
+                        return stop(false, NOBODY)
+                    end
+                end
+                if t > ownAt + V2.RoomWait then
+                    return stop(false, string.format("%s sent, the game did not take you in (Mouth Open %s, gifts %s)", sentT and "ChimneyJump" or gameJump and "the game's own ChimneyJump" or "nothing",
+                        tostring(mouth:GetAttribute(V2.OpenAttr)), tostring(C.v2gifts())))
+                end
+                task.wait()
+            end
+        end
+        -- into one chimney: true, how, room | false, why | nil when stopped. Never left under a chimney or over its opening
+        -- (you would fall in): back up onto the roof next to it
+        function C.enter(ch, run)
             local mouth = ch.mouth
             if not (mouth and mouth.Parent) then return false, "the chimney is gone" end
-            deliverStatus.Set(string.format("Chimneys: %d of %d (%s)", idx, total, ch.house))
-            if not go(CFrame.new(mouth.Position + Vector3.new(0, V2.MouthAbove + 3, 0)), run) then return nil end
-            clearGoal("travel")
-            local function atMouth()
-                local h = getHRP()
-                if h and mouth.Parent and (h.Position - mouth.Position).Magnitude < 40 then
-                    h.CFrame = CFrame.new(mouth.Position + Vector3.new(0, 1, 0))
-                    h.AssemblyLinearVelocity = Vector3.zero
+            local going, why = keep(run), nil
+            for try = 1, 2 do
+                if not go(CFrame.new(mouth.Position + Vector3.new(0, V2.MouthOver, 0)), run) then return nil end
+                local ok, how = C.drop(mouth, going, try)
+                if ok == nil then return nil end
+                if not ok and roomNow(true) then ok = true end
+                if ok then
+                    -- the game moved you: which room is it (its parts can come in one after the other; far under the sea
+                    -- it can only be a house, so there the hub waits longer before it flies you back)
+                    local t0 = os.clock()
+                    local h = getHRP()
+                    local wait = (h and h.Position.Y < X.mv.waterLevel(h.Position) - 1000) and V2.KnowWait * 3 or V2.KnowWait
+                    local nobody = nobodyWatch(look(nil).texts)
+                    repeat
+                        local room = roomNow(true)
+                        if room then return true, how, room end
+                        if nobody(look(nil).texts) then why = NOBODY break end
+                        if not still(0.2, run) then return nil end
+                    until os.clock() - t0 > wait
+                    h = getHRP()
+                    why = why or string.format("%s: the game moved you to %s, and the hub knows no chimney room there", how, X.v3s(h and h.Position))
+                    break
                 end
-                return h
+                why = how
+                if how == NOBODY or not mouth.Parent then break end
             end
-            -- 1. in the mouth, with its touch (in the user's session the game's own scripts sent ChimneyJump there)
-            local hrp = atMouth()
-            if not hrp then return nil end
-            if Cap.touch then
-                pcall(firetouchinterest, hrp, mouth, 0)
-                pcall(firetouchinterest, hrp, mouth, 1)
-            end
-            local how = "the mouth's touch"
-            local t0 = os.clock()
-            while not inRoomNow() and os.clock() - t0 < 1 do
-                if not still(0.1, run) then return nil end
-            end
-            -- 2. the game's call itself
-            if not inRoomNow() then
-                local re = v2remote(V2.Remote)
-                if not (re and re:IsA("RemoteEvent")) then return false, "Remotes.ChristmasEvent not found" end
-                atMouth()
-                X.fireOwn(re, "FireServer", table.pack(V2.JumpArg, mouth, Workspace:GetServerTimeNow()))
-                C.v2.sent = C.v2.sent + 1
-                how = "ChimneyJump"
-                local t1 = os.clock()
-                while not inRoomNow() and os.clock() - t1 < V2.RoomWait do
-                    atMouth()
-                    if not still(0.1, run) then return nil end
-                end
-            end
-            local room = inRoomNow()
-            if not room then
-                return false, string.format("%s sent, the game did not take you in (Mouth Open %s, gifts %s)", how,
-                    tostring(mouth:GetAttribute(V2.OpenAttr)), tostring(C.v2gifts()))
-            end
-            return true, how, room
+            if mouth.Parent and not go(CFrame.new(mouth.Position + Vector3.new(10, 8, 0)), run) then return nil end
+            return false, why
         end
-        -- inside a room: give the gift, then out by ExitZone, else the cannon. Returns false when stopped, else true, gave, out
-        local function v2room(room, run, label)
-            C.v2.rooms = C.v2.rooms + 1
-            local anchor = room:FindFirstChild(V2.AnchorName, true)
-            local prompt = anchor and anchor:FindFirstChild(V2.GivePrompt, true)
-            if prompt and not prompt:IsA("ProximityPrompt") then prompt = nil end
-            if anchor and not prompt then prompt = anchor:FindFirstChildWhichIsA("ProximityPrompt", true) end
-            local g0, gave = C.v2gifts(), false
-            local promptWas = "not found"
-            if anchor and anchor:IsA("BasePart") then
-                local function stand()
-                    local h = getHRP()
-                    if h then
-                        h.CFrame = CFrame.new(anchor.Position + Vector3.new(0, 3, 0))
-                        h.AssemblyLinearVelocity = Vector3.zero
+        -- ------------------------------------------------------------------------
+        -- 9.2n: what happens in a house. The tester's 9.2m report: "when you ... do get in the quest It doesnt auto do the
+        -- quest It just starts flying you to no where". From fan guides (Dec 2026, search summaries: not the game's own
+        -- words, they differ in places): the resident takes the present when you step into the circle, press Interact and
+        -- pick Special Delivery; some houses want three snowmen, two Bandits, Shipment Guards or Father Tyrant beaten; one
+        -- has a snow globe cannon; coal is the wrong gift; you leave by walking into the fireplace; an empty house says
+        -- "Nobody's home right now. Try another chimney!". From the user's log: GiftAnchor.GiveGift, ExitZone, CannonSeat.
+        -- So one loop does whatever is there: answer a dialogue, use a prompt that is on, go to the gift spot and to each
+        -- person, fight enemies, and leave when the game shows it is done or nothing more happens. Every step is logged.
+        -- ------------------------------------------------------------------------
+        -- a diary of the last houses (Test tab): what the hub did, what the game sent, showed and spawned while you were in
+        C.diary = { list = {}, cur = nil }
+        function C.note(kind, text)
+            local v = C.diary.cur
+            if not v or v.last == kind .. text then return end
+            v.last, v.total = kind .. text, v.total + 1
+            if #v.lines < V2.DiaryLines then v.lines[#v.lines + 1] = string.format("%.1f s %s: %s", os.clock() - v.t, kind, string.sub(text, 1, 240)) end
+        end
+        -- does a shown text say the delivery is done: DoneWords, or a counter like "3/8" next to a delivery word that went up
+        local function doneText(texts, H)
+            local now = {}
+            for _, t in ipairs(texts) do now[t.text] = true end
+            for k in pairs(H.known) do if not now[k] then H.known[k] = nil end end -- gone: when it comes back it is new
+            for _, t in ipairs(texts) do
+                local l = string.lower(t.text)
+                local a = string.match(l, "(%d+)%s*/%s*%d+")
+                if a then
+                    if nameHas(l, V2.CountWords) then
+                        local was = H.count[t.inst]
+                        H.count[t.inst] = tonumber(a)
+                        if was and tonumber(a) > was then return t.text end
                     end
-                end
-                stand()
-                local t0 = os.clock()
-                while prompt and not prompt.Enabled and os.clock() - t0 < V2.PromptWait do
-                    stand()
-                    if not still(0.1, run) then return false end
-                end
-                if prompt then
-                    promptWas = prompt.Enabled and "on, used" or "stayed off, used anyway"
-                    interact(anchor, prompt)
-                    local t1 = os.clock()
-                    while os.clock() - t1 < 2 do
-                        local g = C.v2gifts()
-                        if g0 and g and g < g0 then gave = true break end
-                        if not still(0.1, run) then return false end
-                    end
+                elseif not H.known[t.text] then
+                    for _, w in ipairs(V2.DoneWords) do if string.find(l, w, 1, true) then return t.text end end
                 end
             end
-            if gave then C.v2.given = C.v2.given + 1 end
-            v2log(string.format("%s: in %s | Give Gift %s | gifts %s -> %s", label, room:GetFullName(), promptWas, tostring(g0), tostring(C.v2gifts())))
-            local function out() return not inRoomNow() end
+            return nil
+        end
+        -- out of a house: the fireplace (ExitZone), stepping about in it so its touch comes. true/false, how; nil when stopped
+        function C.leaveHouse(room, going)
             local exitZ = room:FindFirstChild(V2.ExitName, true)
-            local way = "nothing"
-            if exitZ and exitZ:IsA("BasePart") then
-                way = "ExitZone"
-                local h = getHRP()
-                if h then
-                    h.CFrame = CFrame.new(exitZ.Position + Vector3.new(0, 1, 0))
-                    h.AssemblyLinearVelocity = Vector3.zero
-                    if Cap.touch then
-                        pcall(firetouchinterest, h, exitZ, 0)
-                        pcall(firetouchinterest, h, exitZ, 1)
-                    end
-                end
-                local t2 = os.clock()
-                while not out() and os.clock() - t2 < V2.ExitWait do
-                    if not still(0.1, run) then return false end
-                end
-            end
-            if not out() then
-                local cannon = room:FindFirstChild(V2.CannonName, true)
-                if cannon and cannon:IsA("BasePart") then
-                    way = way .. ", then the cannon"
-                    local h = getHRP()
-                    if h then h.CFrame = CFrame.new(cannon.Position + Vector3.new(0, 2, 0)) end
-                    X.serverSeat(Config.SeaEvent.SeatSit, cannon)
-                    local t3 = os.clock()
-                    while not out() and os.clock() - t3 < V2.ExitWait do
-                        if not still(0.1, run) then return false end
-                    end
-                    if not out() then X.serverSeat(Config.SeaEvent.SeatStand, nil) end
-                end
-            end
-            local ok = out()
-            if ok then C.v2.left = C.v2.left + 1 end
             local h = getHRP()
-            v2log(label .. ": " .. (ok and ("out of the room by " .. way .. ", at " .. X.v3s(h and h.Position)) or ("still in the room after " .. way)))
-            return true, gave, ok
+            if not (exitZ and exitZ:IsA("BasePart") and h) then return false, "no ExitZone found" end
+            local p0, t0, touchT = exitZ.Position, os.clock(), 0
+            local steps = { Vector3.new(0, 1, 0), Vector3.new(2, 1, 0), Vector3.new(0, 1, 2), Vector3.new(-2, 1, -2) }
+            local limit = (h.Position - p0).Magnitude / V2.HouseSpeed + V2.ExitWait
+            local function away()
+                local me = getHRP()
+                return me ~= nil and (me.Position - p0).Magnitude > 400
+            end
+            setGoal("eventexit", function()
+                if away() then return nil end
+                return CFrame.new(p0 + steps[math.floor((os.clock() - t0) / 0.35) % 4 + 1])
+            end, V2.HouseSpeed, false)
+            while os.clock() - t0 < limit do
+                if not going() then clearGoal("eventexit") return nil end
+                if away() then clearGoal("eventexit") return true, "ExitZone" end
+                local me = getHRP()
+                if me and Cap.touch and (me.Position - p0).Magnitude < 6 and os.clock() - touchT > 1 then
+                    touchT = os.clock()
+                    pcall(firetouchinterest, me, exitZ, 0)
+                    pcall(firetouchinterest, me, exitZ, 1)
+                end
+                task.wait(0.05)
+            end
+            clearGoal("eventexit")
+            return false, "ExitZone did not take you out"
+        end
+        -- one house, from inside it. going(): false stops it at once. byHand: you went in yourself, so when the hub finds
+        -- nothing to do you stay in there. Returns nil when stopped, else true, sign of the delivery (or nil), out, nobody home
+        local function houseRun(room, going, label, byHand)
+            local V, t0 = C.v2, os.clock()
+            local box = boxFor(room)
+            if not box then return true, nil, false end
+            V.rooms = V.rooms + 1
+            local H = { moveT = t0, scanT = -1e9, people = {}, prompts = {}, rings = {}, visits = {}, used = {}, asked = {}, skipCtl = {}, skipFoe = {},
+                steps = {}, count = {}, known = {}, first = look(nil), openT = nil }
+            for _, t in ipairs(H.first.texts) do H.known[t.text] = true end
+            local nobodyNow = nobodyWatch(H.first.texts)
+            doneText(H.first.texts, H) -- the counters as they are now
+            local g0, candy0 = H.first.gifts, readCandy()
+            local talk = newTalk(nil, H.first.b)
+            talk.slow0 = H.first.slow
+            local shown, conn = {}, nil
+            pcall(function()
+                conn = game:GetService("ProximityPromptService").PromptShown:Connect(function(pp) shown[pp] = true end)
+            end)
+            local function status(text) deliverStatus.Set("Chimneys: " .. label .. ": " .. text) end
+            local function at() local h = getHRP() return h and h.Position end
+            local function here()
+                local p = at()
+                return p ~= nil and inBox(box, p, V2.HouseMargin)
+            end
+            local function on() return going() and here() and os.clock() - t0 < V2.HouseMax end
+            -- something happened in here: the time without progress starts again
+            local function moved(text)
+                H.moveT = os.clock()
+                if text then
+                    H.steps[#H.steps + 1] = text
+                    C.note("hub", text)
+                end
+            end
+            local function life()
+                local hum = getHum()
+                return hum and hum.Health / math.max(hum.MaxHealth, 1) or 0
+            end
+            -- who and what is in here (read every 1.5 s)
+            local function read()
+                if os.clock() - H.scanT < 1.5 then return end
+                H.scanT = os.clock()
+                box = boxFor(room) or box
+                local people, prompts, rings, seen = {}, {}, {}, {}
+                local function person(m, outside)
+                    if seen[m] or isPlayer(m) then return end
+                    seen[m] = true
+                    local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart", true)
+                    if not (r and inBox(box, r.Position, 5)) then return end
+                    people[#people + 1] = { inst = m, root = r, foe = nameHas(m.Name, V2.FoeWords) }
+                    for i, d in ipairs(outside and m:GetDescendants() or {}) do
+                        if i > 300 then break end
+                        if d:IsA("ProximityPrompt") then prompts[#prompts + 1] = d end
+                    end
+                end
+                for i, d in ipairs(room:GetDescendants()) do
+                    if i > 6000 then break end
+                    if d:IsA("Humanoid") then
+                        if d.Parent and d.Parent:IsA("Model") then person(d.Parent) end
+                    elseif d:IsA("ProximityPrompt") then
+                        prompts[#prompts + 1] = d
+                    elseif #rings < 4 and d:IsA("BasePart") and nameHas(d.Name, V2.RingWords) and d.Name ~= V2.ExitName then
+                        rings[#rings + 1] = d
+                    end
+                end
+                -- people the game keeps outside the room's own model (Workspace.ChimneyElves in the user's log, NPCs)
+                for _, c in ipairs(Workspace:GetChildren()) do
+                    if c:IsA("Model") and c:FindFirstChildOfClass("Humanoid") then
+                        person(c, true)
+                    elseif c:IsA("Folder") and not V2.NoPeople[c.Name] then
+                        for i, m in ipairs(c:GetChildren()) do
+                            if i > 300 then break end
+                            if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then person(m, true) end
+                        end
+                    end
+                end
+                H.people, H.prompts, H.rings = people, prompts, rings
+            end
+            -- what has to be fought: everything of workspace.Enemies in here, and people with a FoeWords name elsewhere
+            local function foes()
+                local out, now, folder = {}, os.clock(), Res.Enemies()
+                local function add(m)
+                    if enemyOk(m) and now >= (H.skipFoe[m] or 0) and inBox(box, m.HumanoidRootPart.Position, 12) then out[#out + 1] = m end
+                end
+                for _, m in ipairs(folder and folder:GetChildren() or {}) do add(m) end
+                for _, q in ipairs(H.people) do
+                    if q.foe then
+                        if not (folder and q.inst.Parent == folder) then X.spawned[q.inst] = X.spawned[q.inst] or { house = true } end -- so every hit path names it
+                        add(q.inst)
+                    end
+                end
+                return out
+            end
+            -- short steps inside the house; never under its floor
+            local function moveTo(pos, face, maxT)
+                local p = Vector3.new(pos.X, math.clamp(pos.Y, box.lo.Y + 3, math.max(box.lo.Y + 3, box.hi.Y - 2)), pos.Z)
+                local cf = CFrame.new(p)
+                if face and Vector3.new(face.X - p.X, 0, face.Z - p.Z).Magnitude > 0.5 then cf = CFrame.lookAt(p, Vector3.new(face.X, p.Y, face.Z)) end
+                local function goal() setGoal("eventhouse", function() return here() and cf or nil end, V2.HouseSpeed, false) end
+                goal()
+                local mine, t1, retakes = State.goal, os.clock(), 0
+                while on() and os.clock() - t1 < maxT do
+                    local q = at()
+                    if q and (q - p).Magnitude <= 2 then return true end
+                    if State.goal ~= mine then
+                        retakes = retakes + 1
+                        if retakes > 5 then return false end
+                        P.sweep()
+                        goal()
+                        mine = State.goal
+                    end
+                    task.wait()
+                end
+                return false
+            end
+            -- a prompt that is on: Give Gift first, then one with a Yes word, then the nearest; never one with a No word
+            local function nextPrompt()
+                local best, bestS, p0, now = nil, nil, at(), os.clock()
+                for _, pp in ipairs(H.prompts) do
+                    local u = H.used[pp]
+                    -- Give Gift: never again once the present is gone, and 8 s apart after it was accepted
+                    local again = pp.Name ~= V2.GivePrompt or not (H.took or H.sure or (H.gaveT and now - H.gaveT < 8))
+                    if again and p0 and pp.Parent and pp.Enabled ~= false and not (u and (u.n >= V2.PromptTries or now - u.t < V2.PromptGap)) then
+                        local words, pos = wordsOf(tostring(pp.ActionText) .. " " .. tostring(pp.ObjectText) .. " " .. pp.Name), posOf(pp.Parent)
+                        if pos and not hasWord(words, V2.DialogNo) then
+                            local s = (pos - p0).Magnitude + (pp.Name == V2.GivePrompt and 0 or hasWord(words, V2.DialogYes) and 500 or 1000)
+                            if not bestS or s < bestS then best, bestS = pp, s end
+                        end
+                    end
+                end
+                return best
+            end
+            local function usePrompt(pp)
+                local u = H.used[pp] or { n = 0, t = 0 }
+                H.used[pp] = u
+                u.n, u.t = u.n + 1, os.clock()
+                local pos = posOf(pp.Parent)
+                local name = tostring(pp.ActionText) ~= "" and tostring(pp.ActionText) or pp.Name
+                status("using " .. name)
+                local side = Vector3.new(box.center.X - pos.X, 0, box.center.Z - pos.Z)
+                side = side.Magnitude > 1 and side.Unit or Vector3.new(0, 0, 1)
+                if not moveTo(pos + side * 3 + Vector3.new(0, 1, 0), pos, 5) then return end
+                local tw = os.clock()
+                while on() and os.clock() - tw < 0.3 do task.wait(0.05) end
+                local was, n0, c0, wasOn = look(nil), #foes(), readCandy(), pp.Enabled ~= false
+                local how, tried = tryWays(promptWays(pp), function()
+                    return not pp.Parent or (wasOn and pp.Enabled == false) or #foes() ~= n0 or readCandy() ~= c0 or changed(was, look(nil), nil)
+                end, on, 1.5)
+                u.t = os.clock()
+                if how then
+                    H.skipFoe = {}
+                    X.houseRetry()
+                    if pp.Name == V2.GivePrompt then H.gaveT = os.clock() end
+                    moved(string.format("used the prompt \"%s\" (%s)", name, how))
+                else
+                    C.note("hub", string.format("the prompt \"%s\" did nothing (%s)", name, table.concat(tried, ", ")))
+                end
+            end
+            -- the next place to stand at: the gift spot, each person (nearest first), circles; pass 2 a second time
+            local function nextStop(pass)
+                local anchor, list, p0 = room:FindFirstChild(V2.AnchorName, true), {}, at()
+                if not p0 then return nil end
+                if anchor and anchor:IsA("BasePart") and (H.visits[anchor] or 0) < pass then
+                    return { key = anchor, inst = anchor, pos = anchor.Position, what = "the gift spot" }
+                end
+                -- at most 5 people a pass, the nearest to the gift spot first (the elves' house is full of elves)
+                local from, went = anchor and anchor:IsA("BasePart") and anchor.Position or p0, 0
+                for _, q in ipairs(H.people) do
+                    local n = H.visits[q.inst] or 0
+                    if n >= pass then went = went + 1 end
+                    if q.inst.Parent and q.root.Parent and n < pass then
+                        list[#list + 1] = { key = q.inst, inst = q.inst, pos = q.root.Position, root = q.root, what = q.inst.Name, person = true }
+                    end
+                end
+                if went >= 5 then list = {} end
+                if #list == 0 then
+                    from = p0
+                    for _, r in ipairs(H.rings) do
+                        if r.Parent and (H.visits[r] or 0) < pass then list[#list + 1] = { key = r, inst = r, pos = r.Position, what = "a circle (" .. r.Name .. ")" } end
+                    end
+                end
+                table.sort(list, function(a, b) return (a.pos - from).Magnitude < (b.pos - from).Magnitude end)
+                return list[1]
+            end
+            -- stands there like somebody who wants to talk, and uses the talk control that shows up
+            local function visit(st, pass)
+                H.visits[st.key] = (H.visits[st.key] or 0) + 1
+                status(st.person and ("talking to " .. st.what) or ("standing at " .. st.what))
+                local spot = st.pos + Vector3.new(0, 3, 0)
+                if st.person then
+                    local dir = Vector3.new(box.center.X - st.pos.X, 0, box.center.Z - st.pos.Z)
+                    if dir.Magnitude < 2 then
+                        local lv = st.root.CFrame.LookVector
+                        dir = Vector3.new(lv.X, 0, lv.Z)
+                    end
+                    spot = st.pos + (dir.Magnitude > 0.1 and dir.Unit or Vector3.new(0, 0, 1)) * (pass == 1 and 5 or 3)
+                end
+                if not moveTo(spot, st.pos, 5) then return end
+                local npc, tv = { inst = st.inst, pos = st.pos }, os.clock()
+                local wait = st.person and V2.StopWait or V2.PromptWait -- Give Gift was off at first in the user's log
+                while on() and os.clock() - tv < wait do
+                    if os.clock() - H.scanT > 0.6 then H.scanT = -1e9 end -- a prompt or person that comes in now
+                    read()
+                    if answerable(talk) or nextPrompt() then return end -- the loop answers or uses it
+                    local ctl = talkControl(npc, H.first.b, shown, H.skipCtl, os.clock() - tv > wait * 0.6)
+                    if ctl and os.clock() - (V.lastTalk or -1e9) >= 3 then
+                        V.lastTalk = os.clock()
+                        local what, was = ctl.prompt or ctl.button, look(npc)
+                        talk.skip = ctl.button
+                        local how, tried, stopped = tryWays(ctl.prompt and promptWays(ctl.prompt) or pressWays(ctl.button),
+                            function() return changed(was, look(npc), what) end, on, V2.TalkProof)
+                        if stopped then return end
+                        if how then
+                            moved(string.format("at %s: used %s (%s)", st.what, ctl.what, how))
+                            return
+                        end
+                        H.skipCtl[what] = true
+                        C.note("hub", string.format("at %s: %s did nothing (%s)", st.what, ctl.what, table.concat(tried, ", ")))
+                    end
+                    task.wait(0.2)
+                end
+                -- nobody showed a way to talk: the call the game itself sends when you talk to an NPC, once a person
+                local re = v2remote(V2.TalkRemote)
+                if st.person and on() and not H.asked[st.inst] and re and re:IsA("RemoteEvent") and os.clock() - (V.lastTalk or -1e9) >= 3 then
+                    H.asked[st.inst], V.lastTalk = true, os.clock()
+                    X.fireOwn(re, "FireServer", table.pack(st.inst))
+                    C.note("hub", "no talk button at " .. st.what .. ": sent OnTalkToNPC")
+                    local tq = os.clock()
+                    while on() and os.clock() - tq < 2 do
+                        if answerable(talk) then moved("talked to " .. st.what .. " (OnTalkToNPC)") return end
+                        task.wait(0.2)
+                    end
+                end
+            end
+            local function fight(list)
+                local function sum()
+                    local n, hp = 0, 0
+                    for _, m in ipairs(foes()) do n, hp = n + 1, hp + m:FindFirstChildOfClass("Humanoid").Health end
+                    return n, hp
+                end
+                local n0, hp0 = sum()
+                local name = list[1].Name
+                X.houseFoes, X.houseTop = foes, box.hi.Y - 3
+                local tf = os.clock()
+                local fought = killSpawned(function()
+                    if os.clock() - tf > 1 then
+                        tf = os.clock()
+                        local _, hp = sum()
+                        if hp < hp0 then hp0 = hp H.moveT = tf end
+                    end
+                    return going() and os.clock() - t0 < V2.HouseMax and life() > V2.WeakLife
+                end, status)
+                X.houseFoes, X.houseTop = nil, nil
+                local n1, hp1 = sum()
+                if n1 < n0 then moved(string.format("beat %d of %d enemies (%s)", n0 - n1, n0, name)) end
+                -- the ones still standing: not again for a while (they take no damage, or the kill toggle is off)
+                for _, m in ipairs(foes()) do H.skipFoe[m] = os.clock() + 15 end
+                if n1 >= n0 and hp1 >= hp0 then C.note("hub", string.format("%d x %s: %s", n0, name, fought and "no damage done" or "not fought (Kill the enemies that spawn is off?)")) end
+            end
+            local function cannon()
+                local seat = room:FindFirstChild(V2.CannonName, true)
+                if not (seat and seat:IsA("BasePart")) then return end
+                status("trying the cannon")
+                if not moveTo(seat.Position + Vector3.new(0, 2, 0), nil, 5) then return end
+                local was = look(nil)
+                X.serverSeat(Config.SeaEvent.SeatSit, seat)
+                local tc = os.clock()
+                while on() and os.clock() - tc < 4 do
+                    if answerable(talk) or changed(was, look(nil), nil) then moved("sat in the cannon, the game reacted") break end
+                    task.wait(0.2)
+                end
+                if here() then X.serverSeat(Config.SeaEvent.SeatStand, nil) end
+            end
+            local result, why, nobody = nil, nil, false
+            while going() do
+                local now, hum = os.clock(), getHum()
+                if not hum or hum.Health <= 0 then
+                    result, why = "out", "you died in the house"
+                    break
+                elseif not here() then
+                    result, why = "out", "the game took you out"
+                    break
+                end
+                if now - t0 >= V2.HouseMax then why = V2.HouseMax .. " s were not enough" break end
+                read()
+                local r, text, worked = talkStep(talk, on)
+                now = os.clock()
+                local L = talk.last
+                if nobodyNow(L.texts) then why, nobody = NOBODY, true break end
+                -- what says the present was taken: the game's own words, a delivery counter, your gifts, Candy without a fight
+                local done = not H.sure and doneText(L.texts, H)
+                if done then
+                    H.sign, H.sure = "the game says \"" .. string.sub(done, 1, 80) .. "\"", now
+                    moved(H.sign)
+                elseif not H.took then
+                    local g, c = L.gifts, readCandy()
+                    if g0 and g and g < g0 then H.sign, H.took = "a gift was taken", true moved(H.sign)
+                    elseif candy0 and c and c > candy0 and not H.fought then H.sign, H.took = "Candy +" .. (c - candy0), true moved(H.sign)
+                    elseif H.gaveT and not H.sign then H.sign = "Give Gift was accepted" end
+                end
+                if r == "pressed" then
+                    if worked then
+                        H.skipFoe = {}
+                        X.houseRetry()
+                        moved(text)
+                    else
+                        C.note("hub", text)
+                    end
+                elseif r == "slow" then
+                    C.note("hub", "the game said \"" .. text .. "\": waiting 5 s")
+                    talk.slow0 = text
+                    local ts = os.clock()
+                    while on() and os.clock() - ts < 5 do task.wait(0.1) end
+                elseif r ~= "stopped" then
+                    H.openT = r == "open" and (H.openT or now) or nil
+                    -- options are there and none is ready yet: read on for up to 3 s
+                    if not (H.openT and now - H.openT < 3) then
+                        local list, pp = foes(), nextPrompt()
+                        local first = nextStop(1)
+                        if #list == 0 and not pp and ((H.sure and now - H.sure > 1.5) or (H.sign and now - H.moveT > 3)) then break end
+                        if #list > 0 and life() <= V2.WeakLife then why = "the enemies here are too strong for you" break end
+                        if pp then
+                            usePrompt(pp)
+                        elseif #list > 0 and (not first or life() < 0.6) then
+                            H.fought = true
+                            fight(list)
+                        elseif first and not (H.sure or H.took) then
+                            visit(first, 1)
+                        elseif now - H.moveT > V2.HouseIdle then
+                            why = "nothing moved on for " .. V2.HouseIdle .. " s"
+                            break
+                        elseif not H.sign then
+                            local again = nextStop(2)
+                            if again then
+                                visit(again, 2)
+                            elseif not H.forced then
+                                -- Give Gift never came on: used once anyway
+                                H.forced = true
+                                local a = room:FindFirstChild(V2.AnchorName, true)
+                                local gp = a and (a:FindFirstChild(V2.GivePrompt, true) or a:FindFirstChildWhichIsA("ProximityPrompt", true))
+                                if gp and gp:IsA("ProximityPrompt") and not H.used[gp] then usePrompt(gp) end
+                            elseif not H.cannon then
+                                H.cannon = true
+                                cannon()
+                            elseif now - H.moveT > 6 then
+                                why = "nothing more to do was found"
+                                break
+                            end
+                        end
+                    end
+                end
+                task.wait(0.15)
+            end
+            if conn then pcall(function() conn:Disconnect() end) end
+            clearGoal("eventhouse")
+            local out, way = result == "out", "the game itself"
+            if not going() then
+                v2log(string.format("%s: stopped in the house after %.0f s; %s", label, os.clock() - t0, #H.steps > 0 and table.concat(H.steps, ", ") or "nothing done yet"))
+                return nil
+            end
+            if not out and (H.sign or nobody or not byHand) then
+                status("leaving by the fireplace")
+                out, way = C.leaveHouse(room, going)
+                if out == nil then return nil end
+            end
+            if H.sign then V.given = V.given + 1 end
+            if out then V.left = V.left + 1 end
+            V.lastHouse = string.format("%s: %s | %s%s | %s after %.0f s", label, H.sign or "no sign of a delivery", #H.steps > 0 and table.concat(H.steps, ", ") or "nothing to use found",
+                why and (" | " .. why) or "", out and ("out by " .. way) or ("still inside (" .. tostring(way) .. ")"), os.clock() - t0)
+            v2log(V.lastHouse .. string.format(" | gifts %s -> %s", tostring(g0), tostring(C.v2gifts())))
+            C.note("hub", "result: " .. (H.sign or "no sign of a delivery") .. (why and (", " .. why) or ""))
+            return true, H.sign, out, nobody
+        end
+        function C.house(room, going, label, byHand)
+            if C.inHouse then return nil end
+            C.inHouse = true
+            local ok, r, sign, out, nobody = pcall(houseRun, room, going, label, byHand)
+            C.inHouse, X.houseFoes, X.houseTop = false, nil, nil
+            clearGoal("eventhouse")
+            clearGoal("eventexit")
+            if not ok then
+                Log.add("err", "chimney house: " .. tostring(r))
+                return true, nil, false, false
+            end
+            return r, sign, out, nobody
         end
         -- one round. false: this map has no delivery chimneys (the older search runs instead)
-        function C.v2round(run, near, npCf)
+        function C.v2round(run, near)
+            local V = C.v2
             local chims = C.v2chimneys()
             if #chims == 0 then return false end
-            local now, open = os.clock(), {}
-            for _, ch in ipairs(chims) do
-                local f = C.v2.failed[ch.mouth]
-                if ch.open and not (f and now - f < V2.RetryFailed) then open[#open + 1] = ch end
+            C.village(chims)
+            local function openOnes()
+                local now, open = os.clock(), {}
+                for _, ch in ipairs(C.v2chimneys()) do
+                    ch.again = now - (V.done[ch.mouth] or -1e9) < 1500 -- delivered in this batch: only when no other is left
+                    if ch.open and now >= (V.failed[ch.mouth] or 0) then open[#open + 1] = ch end
+                end
+                return open
             end
-            v2log(string.format("%d delivery chimney(s), %d open%s | gifts %s | %s %s", #chims, #open,
-                #open < #chims and "" or "", tostring(C.v2gifts()), V2.AvailAttr, tostring(LocalPlayer:GetAttribute(V2.AvailAttr))))
+            local open = openOnes()
+            v2log(string.format("%d delivery chimney(s), %d open | gifts %s | %s %s", #chims, #open, tostring(C.v2gifts()), V2.AvailAttr, tostring(LocalPlayer:GetAttribute(V2.AvailAttr))))
             if #open == 0 then
                 C.nextBatch, C.lastRound = os.clock() + 60, "no open chimney"
                 deliverStatus.Set("Chimneys: no delivery chimney is open now; looking again in 1 min")
                 return true
             end
-            -- 9.2l: Santa's status at most every StatusGap s and never within 15 s of a talk (9.2j asked it right before
-            -- every talk, one of the calls behind "you're talking too fast")
-            if os.clock() - (C.v2.lastStatus or -1e9) > V2.StatusGap and os.clock() - (C.v2.lastTalk or -1e9) > 15 then
-                C.v2.lastStatus = os.clock()
-                local st, txt = C.v2status()
-                v2log("Santa's status: " .. tostring(txt))
-                -- my reading of the user's 9.2k reply {Limit=8, Owned=1, Round=true, Left=8, Reset=1798380000}: Left is the
-                -- deliveries left until Reset (a unix time); with none left the round waits for Reset (1 min to 1 h)
-                if type(st) == "table" and tonumber(st.Left) == 0 then
-                    local reset = tonumber(st.Reset)
-                    local w = reset and math.clamp(reset - Workspace:GetServerTimeNow(), 60, 3600) or 600
-                    C.nextBatch, C.lastRound = os.clock() + w, "Santa: no deliveries left (Left=0)"
-                    v2log(string.format("Santa says Left=0: no deliveries left, next look in %d s", math.floor(w)))
-                    return true
-                end
+            -- my reading of the user's 9.2k reply {Limit=8, Owned=1, Round=true, Left=8, Reset=1798380000}: Left is the
+            -- deliveries left until Reset (a unix time). None left: the round waits for Reset (1 min to 1 h). 9.2n: Round
+            -- true with some left: Santa has nothing to add, straight to the chimneys (the user got into a house with
+            -- GiftCount 0, so that attribute is no ticket); when a chimney then refuses, Santa is asked after all
+            local function none()
+                local reset = V.st and tonumber(V.st.Reset)
+                local w = reset and math.clamp(reset - Workspace:GetServerTimeNow(), 60, 3600) or 600
+                C.nextBatch, C.lastRound = os.clock() + w, "Santa: no deliveries left (Left=0)"
+                v2log(string.format("Santa says Left=0: no deliveries left, next look in %d s", math.floor(w)))
+                deliverStatus.Set("Chimneys: all deliveries done, waiting for the next batch")
             end
-            local santa = C.findSanta(near)
-            local gifts, how = v2getGifts(run, santa)
-            if gifts == nil then return true end
-            v2log(string.format("gifts: %s (%s)", tostring(gifts), how ~= "" and how or "nothing to ask"))
-            -- without a gift one chimney is still tried, so the log shows what the game does then
-            local tries = gifts > 0 and #open or 1
-            local entered, given = 0, 0
-            for i = 1, tries do
+            local st = C.v2ask()
+            local left = st and tonumber(st.Left)
+            if left == 0 then none() return true end
+            local gifts, asked = C.v2gifts() or 0, false
+            local function askSanta()
+                asked = true
+                P.take("chimney delivery", "taking the batch from Santa")
+                local g, how = v2getGifts(run, C.santaHere(near))
+                if g == nil then return false end
+                gifts = g
+                v2log(string.format("gifts: %s (%s)", tostring(g), how ~= "" and how or "nothing to ask"))
+                return true
+            end
+            if st and st.Round == true and (left or 0) > 0 then
+                v2log(string.format("a round is running with %d deliveries left (Santa's status): straight to the chimneys", left))
+            elseif not askSanta() then
+                return true
+            end
+            local entered, given, refused, tries = 0, 0, 0, 0
+            local total = math.min(left or V2.MaxHouses, V2.MaxHouses)
+            while given < total and tries < 20 do
+                open = openOnes()
                 local me = getHRP()
                 if not me or #open == 0 then break end
-                table.sort(open, function(a, b) return (a.pos - me.Position).Magnitude < (b.pos - me.Position).Magnitude end)
-                local ch = table.remove(open, 1)
-                local label = string.format("chimney %d/%d (%s)", i, tries, ch.house)
+                table.sort(open, function(a, b)
+                    if a.again ~= b.again then return b.again end
+                    return (a.pos - me.Position).Magnitude < (b.pos - me.Position).Magnitude
+                end)
+                local ch = open[1]
+                tries = tries + 1
+                local label = string.format("chimney %d/%d (%s)", tries, tries - 1 + #open, ch.house)
                 P.take("chimney delivery", "delivering: " .. label)
-                local ok, how2, room = v2jump(ch, run, i, tries)
+                deliverStatus.Set("Chimneys: " .. label .. ": going in")
+                local ok, how, room = C.enter(ch, run)
                 if ok == nil then return true end
                 if not ok then
-                    C.v2.failed[ch.mouth] = os.clock()
-                    v2log(label .. ": " .. tostring(how2))
+                    v2log(label .. ": " .. tostring(how))
+                    V.failed[ch.mouth] = os.clock() + (how == NOBODY and V2.RetryEmpty or V2.RetryFailed)
+                    if how ~= NOBODY then
+                        refused = refused + 1
+                        if not asked then
+                            if not askSanta() then return true end
+                            V.failed[ch.mouth], refused = nil, 0
+                        elseif refused >= 2 then
+                            break
+                        end
+                    end
                 else
-                    entered = entered + 1
-                    v2log(label .. ": in a chimney room after " .. how2)
-                    local r, gave, left = v2room(room, run, label)
-                    if r == false then return true end
-                    if gave then given = given + 1 end
-                    if not left and npCf then
-                        deliverStatus.Set("Chimneys: flying out of the chimney room")
-                        if not go(npCf + Vector3.new(0, 40, 0), run) then return true end
+                    refused, entered = 0, entered + 1
+                    v2log(label .. ": in a chimney room after " .. how)
+                    local r, sign, out = C.house(room, keep(run), label, false)
+                    if r == nil then return true end
+                    V.failed[ch.mouth] = os.clock() + (sign and V2.RetryDone or V2.RetryFailed)
+                    if sign then
+                        given = given + 1
+                        V.done[ch.mouth] = os.clock()
+                        if V.st and tonumber(V.st.Left) then V.st.Left = V.st.Left - 1 end
+                    end
+                    if not out then
+                        deliverStatus.Set("Chimneys: flying out of the house")
+                        if not go(CFrame.new((ch.mouth.Parent and ch.mouth.Position or V.seenAt) + Vector3.new(10, 8, 0)), run) then return true end
                     end
                 end
                 if gifts > 0 and (C.v2gifts() or 0) == 0 then break end
             end
-            if given > 0 then C.v2.noGive = 0 else C.v2.noGive = C.v2.noGive + 1 end
-            local more = (C.v2gifts() or 0) > 0
-            C.nextBatch = os.clock() + ((given > 0 and more) and 10 or given > 0 and 60
-                or (C.v2.noGive == 1 and 60 or C.v2.noGive == 2 and 300 or CE.BatchSeconds))
+            if given > 0 then V.noGive = 0 else V.noGive = V.noGive + 1 end
+            if given > 0 then C.v2ask(20) end
+            local more = #openOnes() > 0
             C.lastRound = string.format("%d chimney(s) entered, %d gift(s) given", entered, given)
+            if given > 0 and V.st and tonumber(V.st.Left) == 0 then
+                none()
+            else
+                -- nothing given: again in 1 min, then 5 min, then at the next half hour (guides: a new batch every 30 min)
+                local half = 1805 - Workspace:GetServerTimeNow() % 1800
+                C.nextBatch = os.clock() + ((given > 0 and more) and 10 or given > 0 and 60 or (V.noGive == 1 and 60 or V.noGive == 2 and 300 or math.min(half, CE.BatchSeconds)))
+            end
             v2log(string.format("round over: %s, gifts left %s; next round in %d s", C.lastRound, tostring(C.v2gifts()), math.floor(C.nextBatch - os.clock() + 0.5)))
-            if given == 0 and C.v2.noGive == 1 then
-                notify("Chimneys", "No gift was given yet: talk to Santa by hand (Learn Christmas calls on), then send the Console.", "warn")
+            if given == 0 and V.noGive == 1 then
+                notify("Chimneys", "No delivery went through yet. Do one house by hand once, then Test tab > Copy report and send it: the hub writes down how the house goes.", "warn")
             end
             return true
         end
+        -- 9.2n: you are in a chimney house (looked at five times a second; C.watch.room). Keeps the diary, and with "Do the house
+        -- for me" on it does a house you went into yourself.
+        C.watch = { room = nil, pos = nil, forceT = -1e9, skip = nil }
+        -- the game's own calls (HookState.sink): its ChimneyJump, and every call it sends while you are in a house
+        function X.houseCapture(remote, method, args)
+            local V = C.v2
+            if args[1] == V2.JumpArg and remote.Name == V2.Remote[#V2.Remote] then V.jumpT = os.clock() end
+            local v = C.diary.cur
+            if not v then return end
+            local shape = remote.Name .. "/" .. tostring(type(args[1]) == "string" and args[1] or typeof(args[1]))
+            v.calls[shape] = (v.calls[shape] or 0) + 1
+            if v.calls[shape] > 3 or remote == X.keyRemotes() then return end
+            local parts = {}
+            for i = 1, math.min(args.n, 6) do parts[i] = formatValue(args[i], 0) end
+            local h, box = getHRP(), boxFor(v.inst)
+            local off = h and box and (h.Position - box.center)
+            C.note("the game sent", string.format("%s:%s(%s)%s", remote:GetFullName(), method, table.concat(parts, ", "),
+                off and string.format(" while you stood %.0f, %.0f, %.0f from the middle", off.X, off.Y, off.Z) or ""))
+        end
+        pcall(function()
+            maid:Give(game:GetService("ProximityPromptService").PromptTriggered:Connect(function(pp)
+                if C.diary.cur then C.note("prompt used", string.format("%s \"%s\" / \"%s\"", pp:GetFullName(), tostring(pp.ActionText), tostring(pp.ObjectText))) end
+            end))
+        end)
+        -- new texts, buttons and enemies of the house go into the diary (a text only once it stopped changing)
+        local function diaryLook(v)
+            local L = look(nil)
+            local first = v.prev == nil
+            local prev = v.prev or {}
+            v.prev = {}
+            for _, t in ipairs(L.texts) do
+                v.prev[t.inst] = t.text
+                local key = string.gsub(t.text, "%d+", "#")
+                if #t.text >= 4 and not v.seen[key] then
+                    local event = t.dlg or nameHas(t.text, CE.LearnWords) or nobodyHome({ t }) ~= nil
+                    if first and not event then
+                        v.seen[key] = true -- the game's usual screen
+                    elseif prev[t.inst] == t.text or first then
+                        v.seen[key] = true
+                        C.note(t.dlg and "dialogue text" or "text", t.text)
+                    end
+                end
+            end
+            for _, o in ipairs(L.list) do
+                local key = "button " .. o.inst.Name .. "|" .. o.text
+                if not v.seen[key] then
+                    v.seen[key] = true
+                    if not first or o.dlg then
+                        local green, red = buttonTint(o.inst)
+                        C.note("button", string.format("\"%s\"%s %s", o.text, green and " [green]" or red and " [red]" or "", o.inst:GetFullName()))
+                    end
+                end
+            end
+            local box, count = boxFor(v.inst), {}
+            local folder = Res.Enemies()
+            for _, m in ipairs(box and folder and folder:GetChildren() or {}) do
+                if enemyOk(m) and inBox(box, m.HumanoidRootPart.Position, 12) then count[m.Name] = (count[m.Name] or 0) + 1 end
+            end
+            local list = {}
+            for name, n in pairs(count) do list[#list + 1] = n .. " x " .. name end
+            table.sort(list)
+            local text = table.concat(list, ", ")
+            if text ~= (v.foes or "") then
+                v.foes = text
+                C.note("enemies", text ~= "" and text or "none left")
+            end
+        end
+        -- Panic: the helper stops and stays off in this house, the wheel is given back
+        function X.houseStop()
+            C.halt = (C.halt or 0) + 1
+            C.watch.skip = C.watch.room
+            if P.owner == "house quest" then P.give("house quest") end
+        end
+        -- does the house you are in for you, until you move yourself
+        local function helpHouse(room)
+            if not P.take("house quest", "the delivery in the house you are in") then return end
+            notify("Christmas house", "You are in a house: doing the delivery for you. Move to take over.", "ok")
+            local took, armed, moveT, halt = false, false, nil, C.halt
+            local function going()
+                if took or State.unloaded or not State.xmasHouse or S.chimney or C.halt ~= halt then return false end
+                local hum = getHum()
+                if not hum or hum.Health <= 0 then return false end
+                -- your own input: walking after a moment without any (you may still hold the stick from the way in)
+                if hum.MoveDirection.Magnitude > 0.1 then
+                    moveT = armed and (moveT or os.clock()) or nil
+                    if moveT and os.clock() - moveT > 0.35 then took = true return false end
+                else
+                    armed, moveT = true, nil
+                end
+                return true
+            end
+            local r, sign, out = C.house(room, going, "the house you went into", true)
+            clearGoal("event")
+            if took then
+                notify("Christmas house", "You moved, so the house is yours. The farm stays paused until you are out.", "ok")
+            elseif r and sign then
+                notify("Christmas house", out and "Delivery done, you are out again." or "Delivery done. Walk into the fireplace to leave.", "ok")
+            elseif r and not out then
+                notify("Christmas house", "The hub found nothing more to do here. Finish it by hand once: it writes down what happens (Test tab > Copy report).", "warn")
+            end
+        end
+        local function watchHouse()
+            local W, h, now = C.watch, getHRP(), os.clock()
+            if not h then return end
+            local pos = h.Position
+            local far = W.pos ~= nil and (pos - W.pos).Magnitude > 400
+            W.pos = pos
+            local room = X.inChimneyRoom(pos)
+            if far then W.farT = now end
+            -- moved far at once, or far under the sea: rooms made since the last look are read now. Down there a house may
+            -- have only its floor yet, so near its box counts too
+            if not room and (now - (W.farT or -1e9) < 3 or now - W.forceT > 1) and pos.Y < X.mv.waterLevel(pos) - 1000 then
+                if now - W.forceT > 0.5 or far then
+                    W.forceT = now
+                    C.rooms(true)
+                end
+                for _, r in ipairs((C.rooms())) do if r.inst.Parent and inBox(r.box, pos, V2.HouseMargin) then room = r.inst break end end
+            end
+            if not room and W.room and W.room.Parent then
+                local b = boxFor(W.room)
+                if b and inBox(b, pos, V2.HouseMargin) then room = W.room end -- over its roof in a fight: still there
+            end
+            local D = C.diary
+            if room then
+                W.outT = nil
+                if W.room ~= room or not D.cur then
+                    W.room, W.inT, W.skip = room, now, nil
+                    D.cur = { t = now, at = os.date("!%H:%M") .. " UTC", inst = room, name = room:GetFullName(), by = S.chimney and "Auto chimney delivery" or "you", lines = {},
+                        total = 0, calls = {}, seen = {} }
+                    if #D.list >= V2.DiaryVisits then table.remove(D.list, 1) end
+                    D.list[#D.list + 1] = D.cur
+                    Log.add("christmas", "you are in a chimney house: " .. D.cur.name)
+                    -- the farm waits from now on: it would fly you out before the helper starts
+                    if not S.chimney then P.take("house quest", "you are in a chimney house") end
+                end
+                if now - (W.lookT or -1e9) >= 1 then
+                    W.lookT = now
+                    diaryLook(D.cur)
+                end
+            elseif W.room then
+                W.outT = W.outT or now
+                if now - W.outT > 1 then
+                    if D.cur then
+                        C.note("out", string.format("you left after %.0f s, at %s", now - D.cur.t, X.v3s(pos)))
+                        Log.add("christmas", string.format("out of the chimney house after %.0f s", now - D.cur.t))
+                    end
+                    W.room, W.outT, W.skip, D.cur = nil, nil, nil, nil
+                end
+            end
+            -- the wheel comes back when you are out (not before: the farm would fly you out of the house)
+            if P.owner == "house quest" and not C.inHouse then
+                local long = now - (P.since or now) > V2.HoldMax
+                if long then Log.add("christmas", string.format("%d s in the house: the farm may go on", V2.HoldMax)) end
+                if S.chimney or not W.room or long then P.give("house quest") end
+            end
+            if room and W.skip ~= room and State.xmasHouse and not S.chimney and not C.inHouse and now - W.inT > 1 then
+                W.skip = room -- once per visit
+                task.spawn(function()
+                    local ok, err = pcall(helpHouse, W.room)
+                    if not ok then Log.add("err", "house helper: " .. tostring(err)) end
+                end)
+            end
+        end
+        -- 9.2n: held over the village until its chimneys are loaded (at most 8 s); looked for in the whole Workspace once
+        local function waitVillage(run)
+            local h = getHRP()
+            if not h then return false end
+            local cf, t0, searched = CFrame.new(h.Position), os.clock(), false
+            deliverStatus.Set("Chimneys: waiting for the village to load")
+            setGoal("eventwait", function() return cf end, State.speed, false)
+            while #C.v2chimneys() == 0 and os.clock() - t0 < 8 do
+                if not searched and os.clock() - t0 > 3 then
+                    searched = true
+                    C.v2search()
+                end
+                if not still(0.5, run) then clearGoal("eventwait") return false end
+            end
+            clearGoal("eventwait")
+            return true
+        end
         local function deliverRound(run)
+            -- 9.2n: you are in a house already (you went in by hand, or a round was stopped in there): that one first. 9.2m
+            -- flew off to the North Pole from in there, 6190 studs away ("It just starts flying you to no where")
+            local inside = C.watch.room
+            if inside and inside.Parent and roomNow() == inside then
+                if P.owner == "house quest" then P.give("house quest") end
+                if C.inHouse or not P.take("chimney delivery", "doing the house you are in") then
+                    deliverStatus.Set("Chimneys: you are in a house, waiting for " .. (State.raidMode and "the raid" or tostring(P.owner or "the hub")))
+                    return
+                end
+                v2log("you are in a house already: that one first, no flight away from it")
+                local r, _, out = C.house(inside, keep(run), "the house you are in", false)
+                if r == nil then return end
+                if not out then
+                    local spot = C.village(C.v2chimneys())
+                    deliverStatus.Set("Chimneys: flying out of the house")
+                    if not spot or not go(CFrame.new(spot + Vector3.new(0, 40, 0)), run) then return end
+                end
+                return -- the next look (1 s later) goes on with the round or the wait
+            end
             -- 9.2h: a round stopped for want of gifts starts again as soon as you hold a gift or a call to Santa is learned
             if C.waitGifts and os.clock() < C.nextBatch and (giftTools() > 0 or C.learn.best.santa) then
                 C.waitGifts, C.nextBatch = false, 0
@@ -21398,13 +22395,28 @@ local christmasTab = win.Tab("Christmas")
             local _, npCf = XM.northPole(false)
             local near = npCf and npCf.Position
             C.rooms(true) -- 9.2h: rooms made since the last look are known (and never taken for chimneys)
+            -- 9.2n: to the delivery chimneys themselves (C.village), the North Pole only on a map without the event's call
+            local event = v2remote(V2.Remote) ~= nil
+            local chims2 = C.v2chimneys()
+            local spot, what = near, "the North Pole"
+            if event or #chims2 > 0 then spot, what = C.village(chims2) end
             local hrp = getHRP()
-            if near and hrp and (hrp.Position - near).Magnitude > 1500 then
-                deliverStatus.Set("Chimneys: flying to the North Pole")
-                if not go(npCf + Vector3.new(0, 40, 0), run) then return end
+            if spot and hrp and (hrp.Position - spot).Magnitude > 1500 then
+                deliverStatus.Set("Chimneys: flying to " .. what)
+                if not go(CFrame.new(spot + Vector3.new(0, 40, 0)), run) then return end
             end
+            if event and #C.v2chimneys() == 0 and not waitVillage(run) then return end
             -- 9.2j: the event's own chimneys (C.v2round); the older search only on a map without them
-            if C.v2round(run, near, npCf) then return end
+            if C.v2round(run, near or spot) then return end
+            if event then
+                -- 9.2n: the event is on here and its chimneys are not loaded. 9.2m then went down any chimney of the map with
+                -- collisions off, which ends under a roof
+                C.v2.seenAt = nil
+                C.nextBatch, C.lastRound = os.clock() + 60, "the delivery chimneys are not loaded here"
+                v2log(string.format("no %s found%s: looking again in 60 s", V2.ChimneyName, spot and (" at " .. what .. " " .. X.v3s(spot)) or " and no North Pole, Santa or Candy Cane island known here"))
+                deliverStatus.Set("Chimneys: no delivery chimney found here. Fly to the Christmas island, it looks again in 1 min")
+                return
+            end
             local santa, santaWhy, santaN = C.findSanta(near)
             if santa then
                 Log.add("christmas", string.format("Santa: %s at %s (%s; %d object(s) named santa)", santa.inst:GetFullName(), v3s(santa.pos), santaWhy, santaN))
@@ -21531,14 +22543,21 @@ local christmasTab = win.Tab("Christmas")
                 stopLoop("xmasChimney")
                 clearGoal("travel")
                 clearGoal("event")
+                -- 9.2n: switched off inside a house: the house keeps the wheel until you are out (watchHouse). 9.2m switched
+                -- the farm back on here, and it flew you off ("when you turn it off ... It just starts flying you to no where")
+                if P.owner == "chimney delivery" and not P.waiting and C.watch.room and roomNow() then P.waiting = "house quest" end
                 P.give("chimney delivery")
                 deliverStatus.Set("Chimneys: stopped")
             end
-        end, "Takes gifts (Santa, gift sacks), jumps into every open delivery chimney, gives the gift in the room and comes back out. Has priority: farms and gifts pause during a round")
-        -- 9.2j: Santa's dialogue (C.v2: v2clickDialog)
+        end, "Asks Santa when needed, goes down every open delivery chimney, does the house and leaves by the fireplace. Has priority: farms and gifts pause during a round")
+        -- 9.2n, the tester: "when you turn it off and do get in the quest It doesnt auto do the quest"
+        if State.xmasHouse == nil then State.xmasHouse = true end
+        christmasTab.Toggle("Do the house for me", State.xmasHouse, function(v) State.xmasHouse = v end,
+            "When you go down a chimney yourself: talks to the resident, gives the present, fights what has to be fought and walks into the fireplace. Move to take over")
+        -- 9.2j: Santa's dialogue; 9.2n: the residents' too (C.v2: talkStep)
         if State.xmasDialog == nil then State.xmasDialog = true end
         christmasTab.Toggle("Answer Santa's dialogue", State.xmasDialog, function(v) State.xmasDialog = v end,
-            "Chimney delivery clicks a button of Santa's dialogue that says yes / deliver / help / start (never one about buying, trading or Candy) and logs what it clicked")
+            "Santa and the residents: presses Special Delivery, the green option or one that says yes / deliver / give / start (never one about buying, trading, coal or Candy) and logs what it pressed")
         -- 9.2j: candy. The user's 9.2i report: the game's "Obtained <Candy>" notices while mobs died on the Christmas island
         -- (Candy Pirate and Snow Demon there), and "the Christmas thing doesn't even go for all mobs". This farms every kind
         -- of enemy within CE.FarmRadius of the North Pole, with Bring every kind of mob.
@@ -22107,6 +23126,23 @@ local christmasTab = win.Tab("Christmas")
                 end
             end)
         end, "Reads Candy from player Data; stops event farming and chimneys at the cap")
+        -- asked by the flight step before it moves you: right after the game put you far under the sea the trip waits up to
+        -- JumpWait s while the rooms are read. In a house the farm lets go of the wheel then (watchHouse); a farm trip at
+        -- 350 studs/s was 80 studs over the floor before the loop below looked for the first time
+        function X.houseJump(hrp)
+            local W, now, pos = C.watch, os.clock(), hrp.Position
+            local last, lastT = W.jumpPos, W.jumpSeen or -1e9
+            W.jumpPos, W.jumpSeen = pos, now
+            if S.chimney or C.inHouse then return false end
+            if (now - lastT > 0.3 or (pos - last).Magnitude > 400) and pos.Y < X.mv.waterLevel(pos) - 1000 then W.jumpT = now end
+            if now - (W.jumpT or -1e9) > V2.JumpWait then return false end
+            if not W.room and now - (W.jumpLook or -1e9) >= 0.1 then
+                W.jumpLook = now
+                watchHouse()
+            end
+            return true
+        end
+        startLoop("xmasHouse", 0.2, watchHouse) -- quick: a farm that is on flies you out of the house within half a second
         startLoop("xmasPriority", 0.25, function()
             if P.owner == "chimney delivery" and not S.chimney then P.give(P.owner) end
             if P.owner == "free fruit" and not S.fruit then P.give(P.owner) end
@@ -22208,6 +23244,14 @@ local christmasTab = win.Tab("Christmas")
                 report("info", string.format("deliveries this session: %d ChimneyJump call(s) sent, %d room(s) entered, %d gift(s) given, %d time(s) out again | last round: %s",
                     C.v2.sent, C.v2.rooms, C.v2.given, C.v2.left, tostring(C.lastRound or "none")))
                 if #C.v2.dialog > 0 then report("info", "dialogue buttons seen: " .. table.concat(C.v2.dialog, " | ")) end
+                report("info", "last house: " .. tostring(C.v2.lastHouse or "none yet"))
+                local spot, what = C.village(v2)
+                report(spot and "pass" or "warn", "the round flies to: " .. (spot and string.format("%s at %s, %s", what, X.v3s(spot), dist(spot)) or "no place known here (no chimneys, North Pole, Santa or Candy Cane island)"))
+                report("info", string.format("house diary: %d visit(s)%s", #C.diary.list, #C.diary.list == 0 and " (go down a chimney once, by hand or with the hub, then copy the report again)" or ""))
+                for _, v in ipairs(C.diary.list) do
+                    report("info", string.format("  house at %s (%s), by %s: %d note(s)", v.at, v.name, v.by, v.total))
+                    for _, l in ipairs(v.lines) do report("info", "    " .. l) end
+                end
                 report("info", string.format("talking to Santa: one talk every %d s | talk control last time: %s | last visit: %s",
                     C.v2.talkGap or Config.ChristmasEvent.V2.TalkGap, tostring(C.v2.lastControl or "not talked yet"), tostring(C.v2.lastVisit or "none yet")))
             end
@@ -23569,6 +24613,7 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
         end
         Macro.stop()
         if X.oneClickPanic then pcall(X.oneClickPanic) end
+        if X.houseStop then pcall(X.houseStop) end -- 9.2n: the helper in a Christmas house ("Do the house for me" starts on)
         clearGoal()
         notify("Panic", "Every feature switched off (settings that start on are kept).", "warn")
     end

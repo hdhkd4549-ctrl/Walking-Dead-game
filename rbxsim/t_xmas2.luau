@@ -202,6 +202,7 @@ table.insert(SIM.extraTests, { name = "christmas deliveries v2 (9.2j)", fn = fun
     for _, m in ipairs(mouths) do m:SetAttribute("Open", true) end
     local mark2, t2 = #SIM.hubLog, SIM.now
     C.nextBatch = 0
+    C.v2.failed = {} -- 9.2n: a delivered chimney rests; here a new batch begins
     local bad0 = srv.badJump
     while SIM.now - t2 < 60 and not logFrom(mark2, "deliveries: round over") do SIM.run(0.1) end
     local over2 = logFrom(mark2, "deliveries: round over")
