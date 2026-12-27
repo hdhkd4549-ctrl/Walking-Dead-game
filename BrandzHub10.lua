@@ -18188,7 +18188,11 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         probe("Data.Level", function() return Res.Level() end)
         probe("Data.Points", function() return Res.Points() end)
         local okQ, q = pcall(Res.QuestActive)
-        if not okQ then R("fail", "Quest gui: error " .. tostring(q)) elseif q == nil then R("warn", "Quest gui (PlayerGui.Main.Quest): not found")
+        -- 9.2i: info, not warn (the user's 9.2h self test): the farm finds the quest window by its text (QuestDB.text)
+        if not okQ then R("fail", "Quest gui: error " .. tostring(q)) elseif q == nil then
+            local okT, t = pcall(QuestDB.text)
+            R("info", "Quest gui (PlayerGui.Main.Quest): not on this build; the farm finds the quest window by its text"
+                .. ((okT and type(t) == "string" and t ~= "") and (", open now: " .. string.sub(t, 1, 60)) or ", none open now"))
         else R("pass", "Quest gui: found, a quest is open: " .. yn(q)) end
         local okH, hk = pcall(Res.HasHaki)
         if not okH then R("fail", "Haki flag: error " .. tostring(hk)) elseif hk == nil then R("warn", "Haki flag (HasBuso): not found")
