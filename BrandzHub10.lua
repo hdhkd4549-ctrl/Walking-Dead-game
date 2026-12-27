@@ -8047,8 +8047,9 @@ function X.godPart1(char, tool)
     if not h or tool.ToolTip == "Gun" then return end
     local others, base = {}, nil
     local me = char:GetPivot().Position
+    local most = math.max(60, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
     local function one(m)
-        if #others >= 60 then return end
+        if #others >= most then return end
         local head = m:FindFirstChild("Head")
         local hum = m:FindFirstChild("Humanoid")
         if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
@@ -8082,9 +8083,9 @@ function X.godPart3(char, hrp, tool)
     local G = X.god
     local a, h = X.netRemotes()
     if not h then return end
-    local mobs = {}
+    local mobs, most = {}, math.max(40, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
     local function one(m)
-        if #mobs >= 40 then return end
+        if #mobs >= most then return end
         local r, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChild("Humanoid")
         if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then mobs[#mobs + 1] = m end
     end
