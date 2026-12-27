@@ -1938,10 +1938,14 @@ function X.tpr.run(dest, opts)
     return true
 end
 -- the trips it may shorten: island trips only (9.2g: the user was reset next to Santa and on chimneys, because every long
--- flight used it). 9.2h: not in raids or the boss farm either; with no mob named, their patrol flies the "spawn" goal too
+-- flight used it). 9.2h: not in raids or the boss farm either; with no mob named, their patrol flies the "spawn" goal too.
+-- 9.2k: also the level farm's flight straight at a mob it already sees far away (its quest's mob, or One Click's level 150
+-- mob from level 10 on): a loaded mob is never reached through the "spawn" patrol, so that 5000+ stud trip always flew.
+-- The caller still asks for MinDistance, and X.tpr.run for ground near an island point, so a near mob is flown to.
 function X.tpr.islandTrip(g)
     if g.island then return true end
-    return (g.key == "spawn" or string.sub(g.key, 1, 5) == "quest") and not (State.raidMode or State.farmBoss)
+    if State.raidMode or State.farmBoss then return false end
+    return g.key == "spawn" or string.sub(g.key, 1, 5) == "quest" or (State.levelFarm and string.sub(g.key, 1, 5) == "hover")
 end
 -- the nearest island point more than MinDistance away whose ground a reset can use
 function X.tpr.testTarget()
@@ -19560,11 +19564,13 @@ end)()
     function X.ocBoostQuest(level)
         local lv = X.ocBoostLevel(level)
         if not lv then return nil end
-        local q = QuestDB.pick(lv)
+        -- 9.2k: the user's rule names level 150, so Farm > quest level offset is taken back out; and the message names the
+        -- level of the quest picked (a lower one when the level 150 quest's mob is not in this server)
+        local q = QuestDB.pick(lv - (tonumber(State.questOffset) or 0))
         if q and q.mob and q ~= OC.boostTold then
             OC.boostTold = q
-            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d, then quests for your level.", level, q.mob, lv,
-                State.ocBoostUntil or Config.OneClickBoost.UntilLevel), "ok")
+            notify("One Click", string.format("Level %.0f: farming %s (the level %d quest's mob) until level %d, then quests for your level.", level, q.mob,
+                math.floor(tonumber(q.minLevel) or lv), State.ocBoostUntil or Config.OneClickBoost.UntilLevel), "ok")
         end
         return q
     end
