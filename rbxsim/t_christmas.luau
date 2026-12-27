@@ -323,3 +323,275 @@ table.insert(SIM.extraTests, { name = "christmas self-test (9.2h)", fn = functio
     santa:Destroy()
     c:Destroy()
 end })
+
+-- 9.2h Learn Christmas calls, the replay, the no-gift stop and a chimney room. Santa here is like the user's log: an NPC
+-- with nothing to interact with. rbxsim has no hookmetamethod: a stand-in namecall hook runs for these checks (every
+-- FireServer / InvokeServer passes through the hub's hook function; checkcaller is false only while SIM.gameScript is set,
+-- which is how a call of the game's own scripts is told apart here). All server rules below are invented.
+table.insert(SIM.extraTests, { name = "christmas learn calls (9.2h)", fn = function(H, reg, set, check, arena, threadErrors)
+    getfenv()
+    SIM.rules.mobsAttack = false
+    local X, CE, Cap = H.X, H.Config.ChristmasEvent, H.Cap
+    local L, C = X.xmasLearn, X.xmasC
+    check("learn: recorder, replay and room lookup exist", type(L) == "table" and type(C) == "table" and type(X.xmasCapture) == "function"
+        and type(X.inChimneyRoom) == "function" and type(Cap) == "table")
+    if not (L and C and Cap) then return end
+    local HS = getgenv().BFHub_HookState
+    local M = SIM.methods
+    local fire0, invoke0 = M.FireServer, M.InvokeServer
+    local saved = { hook = Cap.hook, cc = Cap.checkcaller, installed = HS.installed, commF = SIM.commF }
+    local hookFn, cur
+    hookmetamethod = function(_, name, fn)
+        if name ~= "__namecall" then return nil end
+        hookFn = fn
+        return function(self, ...)
+            if cur == "InvokeServer" then return invoke0(self, ...) end
+            return fire0(self, ...)
+        end
+    end
+    getnamecallmethod = function() return cur end
+    checkcaller = function() return not SIM.gameScript end
+    local function via(method, orig)
+        return function(self, ...)
+            if not hookFn then return orig(self, ...) end
+            local prev = cur
+            cur = method
+            local r = table.pack(pcall(hookFn, self, ...))
+            cur = prev
+            if not r[1] then error(r[2], 2) end
+            return table.unpack(r, 2, r.n)
+        end
+    end
+    M.FireServer, M.InvokeServer = via("FireServer", fire0), via("InvokeServer", invoke0)
+    Cap.hook, Cap.checkcaller, HS.installed = true, true, false
+    local function asGame(fn)
+        SIM.gameScript = true
+        local ok, e = pcall(fn)
+        SIM.gameScript = false
+        if not ok then error(e, 2) end
+    end
+    local function count(i0, pat)
+        local n = 0
+        for i = i0, #SIM.hubLog do if SIM.hubLog[i]:find(pat, 1, true) then n = n + 1 end end
+        return n
+    end
+    local function until_(i0, pat, maxT, n)
+        local t0 = SIM.now
+        while SIM.now - t0 < maxT and count(i0, pat) < (n or 1) do SIM.run(0.1) end
+        return count(i0, pat) >= (n or 1)
+    end
+
+    arena(0)
+    local base = Vector3.new(-2600, 20, 2600)
+    local santa = Instance.new("Model")
+    santa.Name = "Santa Claus"
+    local santaRoot = part("HumanoidRootPart", Vector3.new(2, 2, 1), base, santa)
+    Instance.new("Humanoid").Parent = santa
+    santa.Parent = workspace.NPCs
+    local chims = {}
+    for i = 1, 2 do chims[i] = part("Chimney", Vector3.new(6, 12, 6), base + Vector3.new(60 * i, 0, 40), workspace.Map) end
+    local remotes = game:GetService("ReplicatedStorage").Remotes
+    local commF = remotes.CommF_
+    local chimRemote = Instance.new("RemoteEvent")
+    chimRemote.Name = "SimChimneyDrop"
+    chimRemote.Parent = remotes
+    local bp = SIM.backpackOf()
+    local function gifts()
+        local n = 0
+        for _, t in ipairs(bp:GetChildren()) do if t.Name == "Gift" then n = n + 1 end end
+        return n
+    end
+    local function giveGifts(k) for _ = 1, k do local t = Instance.new("Tool") t.Name = "Gift" t.Parent = bp end end
+    local function dropGifts() for _, t in ipairs(bp:GetChildren()) do if t.Name == "Gift" then t:Destroy() end end end
+    -- invented server: CommF_ ("SimSanta", "Batch", Santa) hands over 3 gifts; the chimney remote ("Drop", chimney)
+    -- takes one gift for 5 Candy
+    local santaCalls, drops = {}, {}
+    SIM.commF = function(cmd, ...)
+        if cmd == "SimSanta" then
+            local a = table.pack(...)
+            santaCalls[#santaCalls + 1] = { by = SIM.gameScript and "game" or "hub", what = a[1], ref = a[2] }
+            if a[1] == "Batch" and a[2] == santa then giveGifts(3) end
+            return true
+        end
+        if saved.commF then return saved.commF(cmd, ...) end
+        return nil
+    end
+    SIM.D(chimRemote).server = function(what, chimney)
+        drops[#drops + 1] = { by = SIM.gameScript and "game" or "hub", ref = chimney }
+        if what == "Drop" and chimney and chimney.Name == "Chimney" then
+            for _, t in ipairs(bp:GetChildren()) do
+                if t.Name == "Gift" then
+                    t:Destroy()
+                    SIM.candy.Value = SIM.candy.Value + 5
+                    break
+                end
+            end
+        end
+    end
+
+    -- 1. the recorder: the game's calls at Santa and at a chimney are recorded and learned, the hub's own are not
+    SIM.placePlayer(base + Vector3.new(0, 5, 40))
+    local i0 = #SIM.hubLog + 1
+    set("Christmas/Learn Christmas calls", true)
+    SIM.run(0.6)
+    check("learn: the toggle installs the one namecall hook and turns it on", HS.installed == true and HS.enabled == true and H.State.learnXmas == true,
+        string.format("installed %s, enabled %s", tostring(HS.installed), tostring(HS.enabled)))
+    SIM.placePlayer(base + Vector3.new(0, 3, 5))
+    SIM.run(0.5)
+    check("learn: next to Santa opens a recording window", count(i0, "learn: you are next to Workspace.NPCs.Santa Claus") == 1, tostring(logFrom(i0, "learn: ")))
+    asGame(function() commF:InvokeServer("SimSanta", "Batch", santa) end)
+    commF:InvokeServer("SimSanta", "HubOwn", santa) -- checkcaller says: the hub
+    Cap.checkcaller = false
+    asGame(function() X.fireOwn(commF, "InvokeServer", table.pack("SimSanta", "HubOwn2", santa)) end) -- X.own says: the hub
+    Cap.checkcaller = true
+    SIM.run(1)
+    check("learn: the game's call at Santa is logged with path and arguments",
+        logFrom(i0, 'learn [santa] ReplicatedStorage.Remotes.CommF_:InvokeServer("SimSanta", "Batch", <Workspace.NPCs.Santa Claus>)') ~= nil, tostring(logFrom(i0, "learn [")))
+    check("learn: the hub's own calls are not recorded (checkcaller and X.own)", count(i0, "HubOwn") == 0 and #L.calls == 1, #L.calls .. " recorded")
+    local bs = L.best.santa
+    check("learn: it becomes the Santa call (it names Santa, 3 gift tools after it)", bs ~= nil and bs.mentions == true and bs.gave == 3, bs and C.evidence(bs) or "none")
+    local file = SIM.fs[CE.LearnFile]
+    check("learn: the calls are saved to a file", file ~= nil and file:find("best santa call: ReplicatedStorage.Remotes.CommF_:InvokeServer(\"SimSanta\"", 1, true) ~= nil,
+        file and file:sub(1, 160) or "no file")
+    SIM.placePlayer(chims[1].Position + Vector3.new(0, 8, 0))
+    SIM.run(0.5)
+    asGame(function() chimRemote:FireServer("Drop", chims[1]) end)
+    SIM.run(1)
+    local bc = L.best.chimney
+    check("learn: the game's chimney call is learned (it names the chimney, a gift and Candy went)", bc ~= nil and bc.mentions and bc.took
+        and logFrom(i0, 'learn [chimney] ReplicatedStorage.Remotes.SimChimneyDrop:FireServer("Drop", <Workspace.Map.Chimney>)') ~= nil, bc and C.evidence(bc) or tostring(logFrom(i0, "learn [")))
+
+    -- 2. the round sends the learned calls: to Santa (no prompt) and at each chimney, with the object it is at
+    dropGifts()
+    SIM.run(0.5)
+    local n0, sc0, d0 = L.n, #santaCalls, #drops
+    SIM.placePlayer(base + Vector3.new(0, 5, 30))
+    i0 = #SIM.hubLog + 1
+    set("Christmas/Auto chimney delivery", true)
+    until_(i0, "chimney round finished", 40)
+    set("Christmas/Auto chimney delivery", false)
+    local hubSanta, hubDrops, seenChim = 0, 0, {}
+    for i = sc0 + 1, #santaCalls do if santaCalls[i].by == "hub" and santaCalls[i].what == "Batch" and santaCalls[i].ref == santa then hubSanta = hubSanta + 1 end end
+    for i = d0 + 1, #drops do if drops[i].by == "hub" then hubDrops = hubDrops + 1 seenChim[drops[i].ref] = true end end
+    check("replay: Santa without a prompt gets the learned call", hubSanta >= 1 and logFrom(i0, "Santa has no prompt: sent the learned Santa call") ~= nil
+        and logFrom(i0, "after Santa: gift tools 0 -> 3") ~= nil, hubSanta .. " call(s); " .. tostring(logFrom(i0, "after Santa")))
+    check("replay: each chimney gets the learned call with that chimney", hubDrops >= 2 and seenChim[chims[1]] and seenChim[chims[2]], hubDrops .. " call(s)")
+    check("replay: both chimneys show the delivery", logFrom(i0, "chimney round finished, visited 2, 2 with a sign of a delivery") ~= nil, tostring(logFrom(i0, "chimney round finished")))
+    check("replay: what the hub sends is not recorded", L.n == n0, (L.n - n0) .. " new record(s)")
+
+    -- 3. no gift, no prompt, nothing learned: the round stops at Santa, says once what helps, and starts on a gift
+    set("Christmas/Learn Christmas calls", false)
+    L.best = {}
+    dropGifts()
+    SIM.placePlayer(base + Vector3.new(0, 5, 30))
+    i0 = #SIM.hubLog + 1
+    set("Christmas/Auto chimney delivery", true)
+    local stop1 = until_(i0, "chimney round stopped before the chimneys", 30)
+    C.nextBatch = 0 -- the next try at once
+    local stop2 = until_(i0, "chimney round stopped before the chimneys", 30, 2)
+    check("no gifts: the round stops before the chimneys, also the next time", stop1 and stop2 and count(i0, "chimney 1/") == 0, tostring(logFrom(i0, "after Santa")))
+    check("no gifts: told once to talk to Santa by hand with Learn Christmas calls on",
+        count(i0, "talk to Santa by hand with Learn Christmas calls on, then send the Console") == 1, count(i0, "talk to Santa by hand") .. " time(s)")
+    local i1 = #SIM.hubLog + 1
+    giveGifts(1)
+    check("no gifts: a gift in hand starts the round again", until_(i1, "chimney round: you hold gifts now, starting", 5), tostring(logFrom(i1, "chimney round")))
+    set("Christmas/Auto chimney delivery", false)
+    dropGifts()
+
+    -- 4. a chimney that puts you in a chimney room (as the user's log suggests): the presents are used, you get out.
+    -- The room is above the sea here: in rbxsim a room under the sea level is taken for the sea by water safety (it holds
+    -- you 6 studs over the water when a goal ends there); that is for water safety to check with X.inChimneyRoom.
+    chims[2]:Destroy()
+    local chim = chims[1]
+    chim:SetAttribute("SimDelivered", false)
+    prompt(santaRoot, 1) -- Santa has a prompt here: the round goes on
+    local rooms = Instance.new("Folder")
+    rooms.Name = "ChristmasChimneyRooms"
+    local room = Instance.new("Model")
+    room.Name = "ChimneyRoom"
+    local floorPos = base + Vector3.new(0, 380, 0)
+    part("Floor", Vector3.new(60, 2, 60), floorPos, room)
+    part("Ceiling", Vector3.new(60, 2, 60), floorPos + Vector3.new(0, 30, 0), room)
+    local present = Instance.new("Model")
+    present.Name = "Present"
+    local box = part("Box", Vector3.new(2, 2, 2), floorPos + Vector3.new(10, 2, 0), present)
+    local pp = prompt(box, 1)
+    present.Parent = room
+    part("GiftAnchor", Vector3.new(2, 1, 2), floorPos + Vector3.new(-10, 1.5, 0), room)
+    room.Parent = rooms
+    rooms.Parent = workspace.Map
+    local candy0, taken = SIM.candy.Value, false
+    SIM.onPrompt = function(q)
+        if q == pp and present.Parent then
+            SIM.candy.Value = SIM.candy.Value + 5
+            present:Destroy()
+        end
+    end
+    -- invented: once you are inside the chimney's shaft, the game puts you in the room
+    local cp = chim.Position
+    local function shaft()
+        if taken then return end
+        local p = SIM.char.HumanoidRootPart.Position
+        if math.abs(p.X - cp.X) < 3 and math.abs(p.Z - cp.Z) < 3 and p.Y < cp.Y + 3 and p.Y > cp.Y - 8 then
+            taken = true
+            SIM.placePlayer(floorPos + Vector3.new(0, 4, 0))
+        end
+    end
+    table.insert(SIM.postFrame, shaft)
+    SIM.placePlayer(base + Vector3.new(0, 5, 30))
+    i0 = #SIM.hubLog + 1
+    set("Christmas/Auto chimney delivery", true)
+    until_(i0, "chimney round finished", 40)
+    set("Christmas/Auto chimney delivery", false)
+    local endY = SIM.char.HumanoidRootPart.Position.Y
+    check("room: X.inChimneyRoom knows the room and nothing else", X.inChimneyRoom(floorPos + Vector3.new(0, 4, 0)) == room and X.inChimneyRoom(base) == nil)
+    check("room: the room is not taken for a chimney", logFrom(i0, "chimneys: 1 to visit") ~= nil, tostring(logFrom(i0, "chimneys: ")))
+    check("room: noticed after the drop", taken and logFrom(i0, "chimney 1/1 room: you are inside Workspace.Map.ChristmasChimneyRooms.ChimneyRoom") ~= nil,
+        tostring(logFrom(i0, "room: ")))
+    check("room: the present's prompt is used and it goes", present.Parent == nil and SIM.candy.Value > candy0
+        and logFrom(i0, "1/2 Model Workspace.Map.ChristmasChimneyRooms.ChimneyRoom.Present") ~= nil, tostring(logFrom(i0, "1/2 ")))
+    check("room: the GiftAnchor is visited last", logFrom(i0, "2/2 Part Workspace.Map.ChristmasChimneyRooms.ChimneyRoom.GiftAnchor") ~= nil, tostring(logFrom(i0, "2/2 ")))
+    check("room: out again over the chimney, and the round counts it", endY >= cp.Y + 6 and logFrom(i0, "chimney 1/1 room: out at") ~= nil
+        and logFrom(i0, "chimney round finished, visited 1, 1 with a sign") ~= nil, string.format("Y %.0f; %s", endY, tostring(logFrom(i0, "chimney round finished"))))
+    for i, fn in ipairs(SIM.postFrame) do if fn == shaft then table.remove(SIM.postFrame, i) break end end
+
+    -- 5. the probe dumps Santa's insides, chimney attributes, the room tree, Candy candidates and learned calls, bounded
+    local lines = {}
+    local done = false
+    task.spawn(function() X.selfTest["christmas"](function(kind, text) lines[#lines + 1] = kind .. " " .. text end, {}) done = true end)
+    local t0 = SIM.now
+    while not done and SIM.now - t0 < 25 do SIM.run(0.1) end
+    local function has(pat) for _, l in ipairs(lines) do if l:find(pat, 1, true) then return l end end return nil end
+    local function section(from, to)
+        local a, b
+        for i, l in ipairs(lines) do
+            if not a and l:find(from, 1, true) then a = i end
+            if a and not b and to and l:find(to, 1, true) then b = i end
+        end
+        return a and ((b or #lines + 1) - a) or 0
+    end
+    check("probe: Santa's insides with his prompt", done and has("santa dump: ") ~= nil and has("ProximityPrompt Workspace.NPCs.Santa Claus.HumanoidRootPart.ProximityPrompt") ~= nil,
+        tostring(has("santa ")))
+    check("probe: every chimney attribute", has("chimney 1 Workspace.Map.Chimney: {SimDelivered=false}") ~= nil, tostring(has("  chimney 1 ")))
+    check("probe: the chimney room tree", has("chimney rooms: 1 in Workspace.Map.ChristmasChimneyRooms") ~= nil and has("room Workspace.Map.ChristmasChimneyRooms.ChimneyRoom (Model)") ~= nil
+        and has("Part GiftAnchor at") ~= nil, tostring(has("room ")))
+    check("probe: Candy candidates and learned calls", has("Candy candidates: ") ~= nil and has("IntValue Players.SimPlayer.Data.Candy = ") ~= nil and has("learn christmas calls: hook yes") ~= nil,
+        tostring(has("Candy candidates")))
+    check("probe: each section is at most 41 lines", section("santa dump:", "chimney attributes:") <= 41 and section("chimney attributes:", "chimney rooms:") <= 41
+        and section("chimney rooms:", "Candy candidates:") <= 41, string.format("%d, %d, %d", section("santa dump:", "chimney attributes:"),
+        section("chimney attributes:", "chimney rooms:"), section("chimney rooms:", "Candy candidates:")))
+
+    -- back as it was
+    SIM.onPrompt = nil
+    SIM.commF = saved.commF
+    M.FireServer, M.InvokeServer = fire0, invoke0
+    Cap.hook, Cap.checkcaller, HS.installed = saved.hook, saved.cc, saved.installed
+    hookmetamethod, getnamecallmethod, checkcaller = nil, nil, nil
+    L.best = {}
+    rooms:Destroy()
+    chim:Destroy()
+    chimRemote:Destroy()
+    santa:Destroy()
+    SIM.run(0.5)
+    check("learn: nothing holds the wheel and learning is off at the end", X.xmasPriority.owner == nil and L.on == false and H.State.learnXmas == false, X.xmasPriority.text())
+end })
