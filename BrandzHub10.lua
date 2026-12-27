@@ -630,6 +630,41 @@ local Config = {
     XpCodeRedeemed = { "success", "redeemed", "claimed", "activated" },
     XpCodeTries = 2,
     XpCodesDroppedFile = "BFHub_codes_dropped_%s.json",
+    -- 9.2j One Click > Fighting styles (the user, Dec 2026: "get God Human ... all the styles"). calls: the arguments of
+    -- ReplicatedStorage.Remotes.CommF_:InvokeServer(...) exactly as vihieufarm's Shop buttons send them (read Dec 2026;
+    -- untrusted third-party code that never checks the answer, never takes you to the trainer and never checks a need).
+    -- Whether the server wants you near the trainer is not known. Tool names, seas, Beli, Fragments, mastery needs and
+    -- items: recalled, unverified. A style bought before is learned again with the same call (recalled, unverified), so
+    -- the same calls switch back to it for training. Items (keys, quests, materials) are never done for you, only named.
+    FightingStyles = {
+        Target = 400,        -- recalled, unverified: the mastery the later styles need (the slider's default)
+        Every = 5,           -- my choice: seconds between two looks
+        Timeout = 4,         -- my choice: seconds to wait for each answer
+        ToolWait = 3,        -- my choice: seconds to wait for the style's tool after its calls
+        RetryFirst = 60, RetryLater = 300, -- my choice: back-off after calls that gave no tool
+        InventoryCall = "getInventory", InventoryEvery = 30, -- vihieufarm reads e.Type, e.Name, e.Mastery of the entries
+        MasteryNames = { "Level", "Mastery" }, -- guessed: where a style's tool may keep its mastery (attribute or value child)
+        File = "BFHub_styles_%s.json",
+        Plan = {
+            { name = "Black Leg", calls = { { "BuyBlackLeg" } }, sea = 1, beli = 150000 },
+            { name = "Electro", calls = { { "BuyElectro" } }, sea = 1, beli = 550000 },
+            { name = "Fishman Karate", calls = { { "BuyFishmanKarate" } }, sea = 1, beli = 750000 },
+            { name = "Dragon Claw", calls = { { "BlackbeardReward", "DragonClaw", "1" }, { "BlackbeardReward", "DragonClaw", "2" } }, sea = 2, fragments = 1500 },
+            { name = "Superhuman", calls = { { "BuySuperhuman" } }, sea = 2, beli = 3000000,
+                needs = { { "Black Leg", 300 }, { "Electro", 300 }, { "Fishman Karate", 300 }, { "Dragon Claw", 300 } } },
+            { name = "Death Step", calls = { { "BuyDeathStep" } }, sea = 2, beli = 2500000, fragments = 5000,
+                needs = { { "Black Leg", 400 } }, items = { "the Library Key (Awakened Ice Admiral)" } },
+            { name = "Sharkman Karate", calls = { { "BuySharkmanKarate", true }, { "BuySharkmanKarate" } }, sea = 2, beli = 2500000, fragments = 5000,
+                needs = { { "Fishman Karate", 400 } }, items = { "the Water Key (Tide Keeper)" } },
+            { name = "Electric Claw", calls = { { "BuyElectricClaw" } }, sea = 3, beli = 3000000, fragments = 5000,
+                needs = { { "Electro", 400 } }, items = { "the Previous Hero's quest" } },
+            { name = "Dragon Talon", calls = { { "BuyDragonTalon" } }, sea = 3, beli = 3000000, fragments = 5000,
+                needs = { { "Dragon Claw", 400 } }, items = { "a Fire Essence" } },
+            { name = "Godhuman", calls = { { "BuyGodhuman" } }, sea = 3, beli = 5000000, fragments = 5000,
+                needs = { { "Superhuman", 400 }, { "Death Step", 400 }, { "Sharkman Karate", 400 }, { "Electric Claw", 400 }, { "Dragon Talon", 400 } },
+                items = { "20 Fish Tails", "20 Magma Ore", "10 Dragon Scales", "10 Mystic Droplets" } },
+        },
+    },
     -- Lighting.Sky.MoonTextureId asset id(s) shown on a full moon. Unverified; add ids if it never triggers.
     FullMoonTextures = { "9709149431" },
     TempleOfTimePatterns = { "temple of time", "templeoftime" },
@@ -19570,6 +19605,345 @@ end)()
         notifyOnce("seahint", "Auto farm", string.format("%s lives in another sea. Level %.0f fits %s%s. Until then I farm the best quest that exists here.",
             mob, level, want, here and "" or (" (place " .. tostring(game.PlaceId) .. " is not in my list, so I cannot tell which sea this is)")), "err")
     end
+    -- 9.2j fighting styles, asked by the user (Dec 2026): "do all the quests it needs to, like get God Human ... an option
+    -- ... to get all the styles". Config.FightingStyles holds the plan, vihieufarm's buy calls and the recalled needs. The
+    -- farm trains the style you hold (weapon Melee); mastery is read where the client sees it (the tool, getInventory).
+    -- A need that cannot be read here (keys, quests, materials, an unreadable mastery) is named, never faked: the server's
+    -- answer to the call decides, and is kept for the Test tab.
+    tab.Section("Fighting styles")
+    do
+        local FSC = Config.FightingStyles
+        local FS = { on = false, run = nil, target = FSC.Target, styles = {}, inv = nil, invTypes = {}, invN = 0, invT = -1e9,
+            invWhy = "not asked yet", held = nil, step = "off", prevWeapon = nil, prevRotate = nil, training = false,
+            file = string.format(FSC.File, tostring(LocalPlayer.UserId)) }
+        X.fs = FS
+        for _, st in ipairs(FSC.Plan) do
+            FS.styles[st.name] = { tries = 0, fails = 0, nextT = 0, answer = nil, owned = false, mastery = nil, from = nil }
+        end
+        local function planOf(name)
+            for _, st in ipairs(FSC.Plan) do if st.name == name then return st end end
+            return nil
+        end
+        -- what an earlier session learned (owned, last mastery seen), per account
+        local function save()
+            if not Cap.files then return end
+            local out = {}
+            for name, k in pairs(FS.styles) do
+                if k.owned or k.mastery then out[name] = { owned = k.owned, mastery = k.mastery, from = k.from } end
+            end
+            pcall(function() writefile(FS.file, HttpService:JSONEncode(out)) end)
+        end
+        if Cap.files then
+            local ok, d = pcall(function() return isfile(FS.file) and HttpService:JSONDecode(readfile(FS.file)) or nil end)
+            if ok and type(d) == "table" then
+                for name, v in pairs(d) do
+                    local k = FS.styles[name]
+                    if k and type(v) == "table" then
+                        k.owned = v.owned == true
+                        k.mastery = isFiniteNum(v.mastery) and v.mastery or nil
+                        k.from = type(v.from) == "string" and v.from or nil
+                    end
+                end
+            end
+        end
+        local function fmt(v, depth)
+            depth = depth or 0
+            if type(v) ~= "table" then return formatValue(v, 1) end
+            if depth >= 2 then return "{...}" end
+            local parts, n = {}, 0
+            for key, val in pairs(v) do
+                n = n + 1
+                if n > 12 then parts[#parts + 1] = "..." break end
+                parts[#parts + 1] = tostring(key) .. "=" .. fmt(val, depth + 1)
+            end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        local function callText(call)
+            local parts = {}
+            for _, a in ipairs(call) do parts[#parts + 1] = type(a) == "string" and ("\"" .. a .. "\"") or tostring(a) end
+            return "CommF_(" .. table.concat(parts, ", ") .. ")"
+        end
+        local function num(n)
+            local s = tostring(math.floor(n))
+            local out = string.reverse((string.gsub(string.reverse(s), "(%d%d%d)", "%1,")))
+            return (string.gsub(out, "^(%-?),", "%1"))
+        end
+        -- one CommF_ call of the hub's own (X.own: the remote logger and the learners skip it), at most `timeout` s
+        local function invoke(call, timeout)
+            local rf = Res.CommF()
+            if not rf then return false, "ReplicatedStorage.Remotes.CommF_ not found" end
+            local box = { done = false }
+            X.own = true
+            task.spawn(function()
+                local ok, r = pcall(function() return rf:InvokeServer(table.unpack(call)) end)
+                box.ok, box.r, box.done = ok, r, true
+            end)
+            X.own = false
+            local t0 = os.clock()
+            while not box.done and os.clock() - t0 < timeout do task.wait(0.1) end
+            if not box.done then return false, string.format("no answer in %d s", timeout) end
+            if not box.ok then return false, "error: " .. tostring(box.r) end
+            return true, box.r
+        end
+        -- CommF_("getInventory"), at most every InventoryEvery s; its entries by Name, and how many of each Type it had
+        function X.fsInventory(force)
+            if not force and os.clock() - FS.invT < FSC.InventoryEvery then return FS.inv end
+            FS.invT = os.clock()
+            local ok, r = invoke({ FSC.InventoryCall }, FSC.Timeout)
+            if not ok then FS.invWhy = r return FS.inv end
+            if type(r) ~= "table" then FS.invWhy = "answered " .. fmt(r) return FS.inv end
+            local byName, types, n = {}, {}, 0
+            for _, e in pairs(r) do
+                n = n + 1
+                if n > 3000 then break end
+                if type(e) == "table" then
+                    local ty = tostring(e.Type or "?")
+                    types[ty] = (types[ty] or 0) + 1
+                    if type(e.Name) == "string" then byName[e.Name] = e end
+                end
+            end
+            FS.inv, FS.invTypes, FS.invN, FS.invWhy = byName, types, n, nil
+            return byName
+        end
+        -- a style tool's mastery and where it was read, or nil
+        function X.fsMasteryOf(tool)
+            for _, key in ipairs(FSC.MasteryNames) do
+                local a = tool:GetAttribute(key)
+                if isFiniteNum(a) then return a, "tool attribute " .. key end
+                local v = tool:FindFirstChild(key)
+                if v and v:IsA("ValueBase") then
+                    local okV, val = pcall(function() return tonumber(v.Value) end)
+                    if okV and isFiniteNum(val) then return val, "tool child " .. key end
+                end
+            end
+            local e = FS.inv and FS.inv[tool.Name]
+            local m = e and tonumber(e.Mastery)
+            if isFiniteNum(m) then return m, "getInventory" end
+            return nil, nil
+        end
+        -- the melee tools in your Backpack and Character
+        function X.fsHeld()
+            local out = {}
+            local function scan(c)
+                for _, t in ipairs(c and c:GetChildren() or {}) do
+                    if t:IsA("Tool") and (t.ToolTip == TipOf["Melee"] or t:GetAttribute("WeaponType") == "Melee") then
+                        local m, from = X.fsMasteryOf(t)
+                        out[#out + 1] = { tool = t, name = t.Name, mastery = m, from = from, plan = planOf(t.Name) ~= nil }
+                    end
+                end
+            end
+            scan(LocalPlayer.Character)
+            scan(LocalPlayer:FindFirstChildOfClass("Backpack"))
+            return out
+        end
+        local function haveTool(name)
+            for _, h in ipairs(X.fsHeld()) do if h.name == name then return true end end
+            return false
+        end
+        -- what you hold and what getInventory lists go into the memory; returns the plan style you hold
+        local function learn()
+            local changed, cur = false, nil
+            for _, h in ipairs(X.fsHeld()) do
+                if h.plan then
+                    cur = cur or h
+                    local k = FS.styles[h.name]
+                    if not k.owned then k.owned, changed = true, true end
+                    if h.mastery and k.mastery ~= h.mastery then k.mastery, k.from, changed = h.mastery, h.from, true end
+                end
+            end
+            for name, e in pairs(FS.inv or {}) do
+                local k = FS.styles[name]
+                if k then
+                    local m = tonumber(e.Mastery)
+                    if not k.owned then k.owned, changed = true, true end
+                    if isFiniteNum(m) and k.mastery ~= m and not (cur and cur.name == name and cur.mastery) then
+                        k.mastery, k.from, changed = m, "getInventory", true
+                    end
+                end
+            end
+            FS.held = cur
+            if changed then save() end
+            return cur
+        end
+        local function seaNum()
+            local s = X.seaName()
+            return s and tonumber(string.match(s, "%d+")) or nil
+        end
+        -- what a plan style waits for: block (read and not met) and unknown (not readable here)
+        function X.fsMissing(st)
+            local block, unknown = {}, {}
+            local sea = seaNum()
+            if st.sea then
+                if not sea then unknown[#unknown + 1] = "which sea this is"
+                elseif sea < st.sea then block[#block + 1] = "Sea " .. st.sea end
+            end
+            local beli = X.beli()
+            if st.beli then
+                if not beli then unknown[#unknown + 1] = "your Beli"
+                elseif beli < st.beli then block[#block + 1] = string.format("%s Beli (you have %s)", num(st.beli), num(beli)) end
+            end
+            local frags = numberValue(LocalPlayer:FindFirstChild("Data"), "Fragments")
+            if st.fragments then
+                if not frags then unknown[#unknown + 1] = "your Fragments"
+                elseif frags < st.fragments then block[#block + 1] = string.format("%s Fragments (you have %s)", num(st.fragments), num(frags)) end
+            end
+            for _, need in ipairs(st.needs or {}) do
+                local k = FS.styles[need[1]]
+                if not (k and k.owned) then block[#block + 1] = need[1]
+                elseif not k.mastery then unknown[#unknown + 1] = need[1] .. " mastery"
+                elseif k.mastery < need[2] then block[#block + 1] = string.format("%s mastery %d (now %d)", need[1], need[2], k.mastery) end
+            end
+            return block, unknown
+        end
+        local function itemsText(st)
+            return (st.items and #st.items > 0) and ("; also needs " .. table.concat(st.items, ", ") .. " (not done for you)") or ""
+        end
+        -- the style's calls, then up to ToolWait s for its tool; a miss waits RetryFirst, then RetryLater s
+        local function buy(st, why, run)
+            local k = FS.styles[st.name]
+            k.tries = k.tries + 1
+            FS.step = why .. " " .. st.name
+            local answers = {}
+            for _, call in ipairs(st.calls) do
+                if FS.run ~= run then return false end
+                local ok, r = invoke(call, FSC.Timeout)
+                answers[#answers + 1] = callText(call) .. " -> " .. (ok and fmt(r) or tostring(r))
+            end
+            k.answer = table.concat(answers, " | ")
+            local t0, got = os.clock(), false
+            while os.clock() - t0 < FSC.ToolWait do
+                if haveTool(st.name) then got = true break end
+                task.wait(0.2)
+            end
+            if got then
+                k.owned, k.fails, k.nextT = true, 0, 0
+                save()
+                Log.add("info", string.format("fighting styles: %s %s: done (%s)", why, st.name, k.answer))
+                notify("Fighting styles", (why == "buying" and "Got " or "Holding ") .. st.name .. ".", "ok")
+                return true
+            end
+            k.fails = k.fails + 1
+            local wait = k.fails == 1 and FSC.RetryFirst or FSC.RetryLater
+            k.nextT = os.clock() + wait
+            Log.add("info", string.format("fighting styles: %s %s: no %s tool after %d s; the server answered: %s; again in %d s",
+                why, st.name, st.name, FSC.ToolWait, k.answer, wait))
+            return false
+        end
+        -- while a style is trained the farm hits with Melee (rotation off); the user's choice comes back afterwards
+        local function setWeapon(train)
+            if train then
+                if FS.prevWeapon == nil then FS.prevWeapon, FS.prevRotate = State.weaponType, State.weaponRotate end
+                if State.weaponType ~= "Melee" then setReg("Farm/Weapon", "Melee") end
+                if State.weaponRotate then setReg("Farm/Rotate weapon types", false) end
+                FS.training = true
+            elseif FS.prevWeapon ~= nil then
+                local w, r = FS.prevWeapon, FS.prevRotate
+                FS.prevWeapon, FS.prevRotate, FS.training = nil, nil, false
+                if State.weaponType ~= w then setReg("Farm/Weapon", w) end
+                if r and not State.weaponRotate then setReg("Farm/Rotate weapon types", true) end
+            end
+        end
+        local function tick(run)
+            X.fsInventory(false)
+            local cur = learn()
+            local target, last = FS.target, FSC.Plan[#FSC.Plan].name
+            -- 1. an owned style below the target (plan order; the last one is the goal and is not trained)
+            local trainee
+            for _, st in ipairs(FSC.Plan) do
+                local k = FS.styles[st.name]
+                if st.name ~= last and k.owned and k.mastery and k.mastery < target then trainee = st break end
+            end
+            if trainee then
+                local k = FS.styles[trainee.name]
+                if cur and cur.name == trainee.name then
+                    setWeapon(true)
+                    FS.step = string.format("training %s: mastery %d of %d (%s)%s", trainee.name, k.mastery, target, tostring(k.from),
+                        farmActive() and "" or "; no farm is running: start Auto farm to max")
+                    return
+                end
+                if os.clock() >= k.nextT then
+                    buy(trainee, "switching to", run)
+                    return
+                end
+            end
+            setWeapon(false)
+            -- 2. the first style you do not own
+            for _, st in ipairs(FSC.Plan) do
+                local k = FS.styles[st.name]
+                if not k.owned then
+                    local block, unknown = X.fsMissing(st)
+                    if #block > 0 then
+                        FS.step = "next " .. st.name .. ": waiting for " .. table.concat(block, ", ") .. itemsText(st)
+                        return
+                    end
+                    if os.clock() < k.nextT then
+                        FS.step = string.format("next %s: no tool after the calls (answer %s); asking again in %d s%s", st.name, tostring(k.answer),
+                            math.ceil(k.nextT - os.clock()), itemsText(st))
+                        return
+                    end
+                    buy(st, "buying", run)
+                    if not k.owned then
+                        FS.step = string.format("next %s: no tool after the calls (answer %s)%s%s", st.name, tostring(k.answer),
+                            #unknown > 0 and ("; not readable here: " .. table.concat(unknown, ", ")) or "", itemsText(st))
+                    end
+                    return
+                end
+            end
+            local unread = cur and not cur.mastery
+            FS.step = string.format("all %d styles owned%s", #FSC.Plan, unread and ("; the mastery of " .. cur.name .. " is not readable here") or "")
+        end
+        tab.Toggle("Get every fighting style (up to Godhuman)", false, function(v)
+            FS.on = v
+            if v then
+                local run = {}
+                FS.run = run
+                task.spawn(function()
+                    while FS.on and FS.run == run and not State.unloaded do
+                        local ok, err = pcall(tick, run)
+                        if not ok then
+                            FS.step = "stopped by an error: " .. tostring(err)
+                            Log.add("warn", "fighting styles: " .. tostring(err))
+                        end
+                        if FS.run == run then UI.fsLbl.Set("Fighting styles: " .. FS.step) end
+                        local t0 = os.clock()
+                        while FS.on and FS.run == run and os.clock() - t0 < FSC.Every do task.wait(0.25) end
+                    end
+                end)
+            else
+                FS.run = nil
+                setWeapon(false)
+                FS.step = "off"
+                UI.fsLbl.Set("Fighting styles: OFF")
+            end
+        end, "Buys Black Leg, Electro, Fishman Karate, Dragon Claw, Superhuman, Death Step, Sharkman Karate, Electric Claw, Dragon Talon and Godhuman in that order and trains each with the farm (weapon Melee) to the mastery below. Keys, quests and materials are not done for you: the status names them")
+        tab.Slider("Train each style to mastery", 1, 600, FSC.Target, function(v) FS.target = v end, 1)
+        UI.fsLbl = tab.Label("Fighting styles: OFF")
+        -- the Test tab: what is held, where its mastery comes from, what getInventory has, the plan's state. Read-only:
+        -- one getInventory call, no buying.
+        X.selfTest["styles"] = function(report, opts)
+            local held = X.fsHeld()
+            if #held == 0 then report("warn", "melee tools: none in Backpack or Character (ToolTip Melee or WeaponType Melee)") end
+            for _, h in ipairs(held) do
+                report(h.mastery and "pass" or "warn", string.format("melee tool: %s | %s | %s", h.name, h.plan and "in the plan" or "not in the plan",
+                    h.mastery and string.format("mastery %d from %s", h.mastery, h.from) or "mastery not readable (no Level or Mastery attribute or child, no getInventory entry)"))
+            end
+            X.fsInventory(true)
+            local types = {}
+            for ty, n in pairs(FS.invTypes) do types[#types + 1] = ty .. " " .. n end
+            table.sort(types)
+            report(FS.invWhy and "warn" or "pass", "CommF_(\"getInventory\"): " .. (FS.invWhy or string.format("%d entries; Types: %s", FS.invN,
+                #types > 0 and table.concat(types, ", ") or "none")))
+            for _, st in ipairs(FSC.Plan) do
+                local k = FS.styles[st.name]
+                local block, unknown = X.fsMissing(st)
+                report("info", string.format("%s: %s, mastery %s%s, tries %d%s | missing: %s%s%s", st.name, k.owned and "owned" or "not known as owned",
+                    k.mastery and tostring(k.mastery) or "?", k.from and (" (" .. k.from .. ")") or "", k.tries,
+                    k.answer and (", last answer: " .. k.answer) or "", #block > 0 and table.concat(block, ", ") or "nothing readable",
+                    #unknown > 0 and ("; not readable: " .. table.concat(unknown, ", ")) or "", itemsText(st)))
+            end
+            report("info", string.format("driver: %s | %s | target mastery %d | Farm > Weapon: %s", FS.on and "on" or "off", FS.step, FS.target, tostring(State.weaponType)))
+        end
+    end
     -- From level 2800 quests and mobs give no more levels (told by the user). Said once per start, then the choice below.
     tab.Section("At max level")
     OC.atMax = "Keep farming"
@@ -20269,7 +20643,7 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         KeepLines = 400,    -- Console lines kept for the report (the Console tab itself keeps 150)
         SendLines = 200,
         RespawnWait = 20,   -- full test: how long to wait for a live character after a probe
-        Order = { "teleport", "sea", "hitting", "mobs", "christmas", "pvp", "raid" },
+        Order = { "teleport", "sea", "hitting", "mobs", "styles", "christmas", "pvp", "raid" },
     }
     X.testCfg = TC
     X.selfTest = X.selfTest or {}
