@@ -577,6 +577,25 @@ local Config = {
         -- ends), a chimney batch waits for you at Santa (no timer known), so the fruit goes first. A raid in progress
         -- (it has its own timer) is never interrupted: both wait for it. My choice, change the order here.
         Priority = { "free fruit", "chimney delivery" },
+        -- 9.2h, from the user's 9.2h log (Sea 3, Candy Cane): Models SealedKingPresent, Gift, GiftRare, Present and
+        -- GiftLegendary and a Part GiftAnchor in Workspace.Map.ChristmasChimneyRooms.ChimneyRoom, about 6190 studs from the
+        -- player; water safety once held the player at (-1506, -5729, -13937), under the map. The folder path is read from
+        -- that log. That going down a chimney puts you in such a room, and what the room wants, is unverified.
+        RoomFolder = { "Map", "ChristmasChimneyRooms" },
+        RoomPatterns = { "chimneyroom" },                         -- a room's own name ("ChimneyRoom" in that log)
+        RoomAnchorPatterns = { "anchor" },                        -- visited after the presents ("GiftAnchor" in that log)
+        -- my choices, unverified: studs around a room's box that still count as inside, and the shortest move that is the
+        -- game's (not the hub's own steps down a chimney)
+        RoomMargin = 8, RoomJump = 150,
+        -- 9.2h Learn Christmas calls, my choices (not game data, unverified): how long after you reach Santa, a chimney or a
+        -- present (or your gift tools change) the game's calls are recorded, how near counts as "at", the words that make
+        -- a call look like Christmas, and the file the calls are saved to (the executor's workspace folder)
+        LearnSeconds = 10,
+        LearnNear = { santa = 15, chimney = 10, present = 10 },
+        LearnWords = { "santa", "chimney", "gift", "present", "christmas", "xmas", "candy", "deliver", "batch", "sleigh" },
+        LearnFile = "BFHub_christmas_calls.txt",
+        -- names that make a value a Candy candidate in the Christmas report (my choice; the user's log: "Candy: not found")
+        CandyWords = { "candy", "cane", "christmas", "xmas", "gift", "present", "festive" },
     },
 
     -- Raid data. Recalled from public scripts, unverified on a live build.
@@ -777,6 +796,7 @@ State.tpRespawnWait = Config.TpReset.RespawnWait
 -- [defaults: hitting and farm]
 
 -- [defaults: christmas]
+State.learnXmas = false -- Christmas > Learn Christmas calls (needs the namecall hook)
 
 -- [defaults: self test]
 State.testBuy = false
@@ -3570,7 +3590,7 @@ function Macro.play(name)
 end
 
 local function updateHookEnabled()
-    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack
+    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas
 end
 
 HookState.sink = function(remote, method, args)
@@ -3582,6 +3602,7 @@ HookState.sink = function(remote, method, args)
         if Macro.recording then recordMacroStep(remote, method, args) end
         if State.fastAttack then X.fastCapture(remote, method, args) end
         if X.giftCapture then X.giftCapture(remote, method, args) end
+        if X.xmasCapture then X.xmasCapture(remote, method, args) end
         if State.remoteLog and remoteLimiter(name, os.clock()) then
             local parts = {}
             for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
@@ -16099,7 +16120,7 @@ local christmasTab = win.Tab("Christmas")
         -- Chimney delivery. Guides: take a batch of gifts from Santa Claus at the North Pole, then jump down
         -- 8 chimneys. A new batch every 30 minutes. How Santa hands the batch over is unknown, so if he has no
         -- usable prompt the hub parks next to him and waits for you to accept it.
-        local C = { step = "idle", done = {}, count = 0, run = 0, nextBatch = 0 }
+        local C = { step = "idle", done = {}, count = 0, run = 0, nextBatch = 0, giftNames = {} }
         -- 9.2h, my choices (not game data): one chimney is never wider than MaxWidth studs (wider is a group of chimneys
         -- or a house), the drop goes at most MaxDepth studs below its opening, a delivery shows within SignWait seconds
         -- and a chimney without any sign that is taller than MaxTall is smoke, a tower or a pole, never a target
@@ -16194,8 +16215,9 @@ local christmasTab = win.Tab("Christmas")
             end
             return false
         end
-        -- the box around an object's own parts (9.2g used the model pivot, which can be anywhere)
-        local function boxOf(inst)
+        -- the box around an object's own parts (9.2g used the model pivot, which can be anywhere); at most limit
+        -- descendants are looked at (600 when not given)
+        local function boxOf(inst, limit)
             local lo, hi, n = nil, nil, 0
             local function add(p)
                 local cf, sz = p.CFrame, p.Size
@@ -16214,11 +16236,72 @@ local christmasTab = win.Tab("Christmas")
             if inst:IsA("BasePart") then add(inst) end
             for _, d in ipairs(inst:GetDescendants()) do
                 n = n + 1
-                if n > 600 then break end
+                if n > (limit or 600) then break end
                 if d:IsA("BasePart") then add(d) end
             end
             if not (lo and isFiniteVec(lo) and isFiniteVec(hi)) then return nil end
             return { lo = lo, hi = hi, center = (lo + hi) / 2, size = hi - lo }
+        end
+        -- 9.2h: chimney rooms (Config.ChristmasEvent.RoomFolder, from the user's 9.2h log). Looked up at most every 15 s
+        -- and without walking the map, so X.inChimneyRoom is cheap enough for every frame (water safety may use it).
+        local R = { t = -1e9, list = {} }
+        function C.rooms(force)
+            local now = os.clock()
+            if not force and now - R.t < (#R.list > 0 and 15 or 3) then return R.list, R.folder end
+            R.t = now
+            local f = Workspace
+            for _, name in ipairs(CE.RoomFolder) do f = f and f:FindFirstChild(name) end
+            local cands = {}
+            if f then
+                for _, c in ipairs(f:GetChildren()) do cands[#cands + 1] = c end
+            else
+                -- not under that path: a room named like CE.RoomPatterns among the children of Workspace.Map or Workspace
+                -- (a folder of rooms that is named like one too gives its children)
+                for _, root in ipairs({ Workspace:FindFirstChild("Map") or false, Workspace }) do
+                    for _, c in ipairs(root and root:GetChildren() or {}) do
+                        if nameHas(c.Name, CE.RoomPatterns) then
+                            local inner = 0
+                            for _, k in ipairs(c:GetChildren()) do
+                                if nameHas(k.Name, CE.RoomPatterns) then
+                                    inner = inner + 1
+                                    cands[#cands + 1] = k
+                                end
+                            end
+                            if inner == 0 then cands[#cands + 1] = c else f = f or c end
+                        end
+                    end
+                end
+            end
+            local list = {}
+            for _, c in ipairs(cands) do
+                if #list >= 40 then break end
+                local b = (c:IsA("Model") or c:IsA("Folder") or c:IsA("BasePart")) and boxOf(c, 4000)
+                if b then list[#list + 1] = { inst = c, box = b } end
+            end
+            R.list, R.folder = list, f
+            return list, f
+        end
+        -- the chimney room whose box (CE.RoomMargin studs wider) holds pos, and that box; nil when pos is in none
+        function X.inChimneyRoom(pos)
+            if typeof(pos) ~= "Vector3" then return nil end
+            local m = CE.RoomMargin
+            for _, r in ipairs((C.rooms())) do
+                local lo, hi = r.box.lo, r.box.hi
+                if r.inst.Parent and pos.X >= lo.X - m and pos.X <= hi.X + m and pos.Y >= lo.Y - m and pos.Y <= hi.Y + m
+                    and pos.Z >= lo.Z - m and pos.Z <= hi.Z + m then
+                    return r.inst, r.box
+                end
+            end
+            return nil
+        end
+        -- is inst a chimney room, their folder, or inside one
+        function C.inRoomObj(inst)
+            local list, f = C.rooms()
+            if f and f ~= Workspace and (inst == f or inst:IsDescendantOf(f)) then return true end
+            for _, r in ipairs(list) do
+                if inst == r.inst or inst:IsDescendantOf(r.inst) then return true end
+            end
+            return false
         end
         -- what makes a chimney look like part of the event: prompts, click detectors, touch parts, markers, attributes
         local function hintsOf(inst)
@@ -16263,7 +16346,9 @@ local christmasTab = win.Tab("Christmas")
         function C.findChimneys(near, radius)
             local raw = {}
             eachWorkspaceDescendant(function(inst)
-                if (inst:IsA("Model") or inst:IsA("BasePart")) and nameHas(inst.Name, CE.ChimneyPatterns) and not onCharacter(inst) then raw[#raw + 1] = inst end
+                -- 9.2h: never a chimney room or what is in it ("ChimneyRoom" has "chimney" in its name)
+                if (inst:IsA("Model") or inst:IsA("BasePart")) and nameHas(inst.Name, CE.ChimneyPatterns) and not onCharacter(inst)
+                    and not C.inRoomObj(inst) then raw[#raw + 1] = inst end
                 return false
             end)
             local roots, seen = {}, {}
@@ -16369,10 +16454,21 @@ local christmasTab = win.Tab("Christmas")
             local n = 0
             for _, holder in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack") or false, LocalPlayer.Character or false }) do
                 for _, t in ipairs(holder and holder:GetChildren() or {}) do
-                    if t:IsA("Tool") and nameHas(t.Name, Config.PresentPatterns) then n = n + 1 end
+                    -- 9.2h: also a tool name that first showed up right after Santa (C.giftNames)
+                    if t:IsA("Tool") and (nameHas(t.Name, Config.PresentPatterns) or C.giftNames[t.Name]) then n = n + 1 end
                 end
             end
             return n
+        end
+        -- every tool you hold, name -> count (what Santa handed over may not be named like a gift)
+        function C.toolNames()
+            local s = {}
+            for _, holder in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack") or false, LocalPlayer.Character or false }) do
+                for _, t in ipairs(holder and holder:GetChildren() or {}) do
+                    if t:IsA("Tool") then s[t.Name] = (s[t.Name] or 0) + 1 end
+                end
+            end
+            return s
         end
         -- quest text on screen after Santa (what the game says to do), at most 3 lines
         local function questText()
@@ -16409,8 +16505,117 @@ local christmasTab = win.Tab("Christmas")
             return nil
         end
         local NOSIGN = "no sign of a delivery"
+        -- 9.2h: what is in a chimney room: every present (Config.PresentPatterns, the whole present, not each part) and
+        -- every part with a prompt, click detector or touch part, presents first, the anchors (CE.RoomAnchorPatterns) last
+        local function roomItems(room)
+            local items, anchors, seen = {}, {}, {}
+            local function covered(inst)
+                for s in pairs(seen) do
+                    if inst == s or inst:IsDescendantOf(s) then return true end
+                end
+                return false
+            end
+            local function add(inst)
+                if #items + #anchors >= 16 or covered(inst) then return end
+                local cf = getInstanceCFrame(inst)
+                if not (cf and isFiniteVec(cf.Position)) then return end
+                seen[inst] = true
+                local e = { inst = inst, pos = cf.Position }
+                if nameHas(inst.Name, CE.RoomAnchorPatterns) then anchors[#anchors + 1] = e else items[#items + 1] = e end
+            end
+            for i, d in ipairs(room:GetDescendants()) do
+                if i > 4000 then break end
+                if (d:IsA("Model") or d:IsA("BasePart")) and G.named(d.Name) then
+                    local top, p = d, d.Parent
+                    while p and p ~= room do
+                        if (p:IsA("Model") or p:IsA("BasePart")) and G.named(p.Name) then top = p end
+                        p = p.Parent
+                    end
+                    add(top)
+                elseif (d:IsA("ProximityPrompt") or d:IsA("ClickDetector") or d:IsA("TouchTransmitter")) and d.Parent and d.Parent ~= room then
+                    local at = d.Parent
+                    if at:IsA("Attachment") then at = at.Parent end
+                    if at and (at:IsA("BasePart") or at:IsA("Model")) then add(at) end
+                end
+            end
+            for _, a in ipairs(anchors) do items[#items + 1] = a end
+            return items
+        end
+        -- 9.2h: inside a chimney room (X.inChimneyRoom) after going down a chimney: each present is used (its prompt,
+        -- click or touch part, and the learned present call), then the hub waits 1.5 s for the game to take you out and
+        -- else flies back over the chimney. Every step goes to the log.
+        local function roomVisit(ch, run, idx, total, room, at, going)
+            local b = ch.box
+            local cx, cz, top = b.center.X, b.center.Z, b.hi.Y
+            local tag = string.format("chimney %d/%d room", idx, total)
+            clearGoal("event")
+            local items = roomItems(room)
+            Log.add("christmas", string.format("%s: you are inside %s at %s (moved %.0f studs from the chimney top); %d present(s) or part(s) to use",
+                tag, room:GetFullName(), v3s(at), (at - Vector3.new(cx, top, cz)).Magnitude, #items))
+            deliverStatus.Set("Chimneys: inside a chimney room")
+            local fph = tonumber(Workspace.FallenPartsDestroyHeight) or -500
+            local got = 0
+            -- no hold goal in here: a room under the sea level is not the sea, and a goal there would be moved over the
+            -- water by water safety (seen in rbxsim); you are put next to each item and kept there
+            local function put(cf)
+                local hrp = getHRP()
+                if hrp then
+                    hrp.CFrame = cf
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                end
+            end
+            for i, it in ipairs(items) do
+                if not going() then break end
+                if it.inst.Parent then
+                    local p, name, class = it.pos, it.inst:GetFullName(), it.inst.ClassName
+                    local cf = CFrame.new(p.X, math.max(p.Y + 2, fph + 50), p.Z)
+                    put(cf)
+                    task.wait(0.1)
+                    local t0, c0 = giftTools(), readCandy()
+                    local used = interact(it.inst)
+                    local rep = C.replay("present", it.inst)
+                    local sign
+                    local w0 = os.clock()
+                    while os.clock() - w0 < 0.8 and going() do
+                        local c1 = readCandy()
+                        if G.gone(it.inst) then sign = "it went away"
+                        elseif giftTools() ~= t0 then sign = string.format("gift tools %d -> %d", t0, giftTools())
+                        elseif c0 and c1 and c1 > c0 then sign = "Candy +" .. tostring(c1 - c0) end
+                        if sign then break end
+                        put(cf)
+                        task.wait(0.1)
+                    end
+                    if sign then got = got + 1 end
+                    Log.add("christmas", string.format("%s: %d/%d %s %s at %s: %s%s; %s", tag, i, #items, class, name, v3s(p),
+                        used > 0 and (used .. " prompt/click/touch used") or "nothing to use, stood on it",
+                        rep and ", sent the learned present call" or "", sign or "no sign"))
+                end
+            end
+            clearGoal("event")
+            if not going() then return false end
+            -- out: the game may take you out by itself
+            local function stillIn()
+                local h = getHRP()
+                return h and X.inChimneyRoom(h.Position) ~= nil
+            end
+            local w0 = os.clock()
+            while stillIn() and os.clock() - w0 < 1.5 and going() do task.wait(0.1) end
+            if not going() then return false end
+            if stillIn() then
+                Log.add("christmas", tag .. ": still inside after 1.5 s, flying back over the chimney")
+                deliverStatus.Set("Chimneys: flying out of the chimney room")
+                if not go(CFrame.new(cx, top + 6, cz), run) then return false end
+            else
+                Log.add("christmas", tag .. ": the game took you out")
+            end
+            local hrp = getHRP()
+            Log.add("christmas", string.format("%s: out at %s; %d of %d gave a sign", tag, hrp and v3s(hrp.Position) or "?", got, #items))
+            return true, got > 0 and string.format("chimney room: %d of %d gave a sign", got, #items) or NOSIGN
+        end
         -- one chimney: over its opening, down its shaft (touch parts fire when you pass through them, also without
-        -- firetouchinterest), through each of its touch parts, interact, wait for a sign, kill what came out, up again
+        -- firetouchinterest), through each of its touch parts, interact, wait for a sign, kill what came out, up again.
+        -- 9.2h: the learned chimney call (Learn Christmas calls) is sent at the bottom, and a chimney room the game puts
+        -- you in on the way is noticed within a frame (the hold over the chimney is let go, so it never pulls you out)
         local function dropInto(ch, run, idx, total)
             local b = ch.box
             local cx, cz, top = b.center.X, b.center.Z, b.hi.Y
@@ -16426,7 +16631,36 @@ local christmasTab = win.Tab("Christmas")
             -- an "event" goal holds you where the hub puts you, with collisions off (no fling out of the roof)
             local holdCF = CFrame.new(cx, top + 2, cz)
             setGoal("eventchimney", function() return holdCF end, State.speed, false)
+            local function going() return S.chimney and C.run == run and not State.unloaded end
+            local watch, t0 = { on = true }, os.clock()
+            -- did the game move you into a chimney room? (looked at every frame and before each step down, so a step
+            -- never takes you back out of it)
+            local function look()
+                if watch.room then return true end
+                local hrp = getHRP()
+                local d = hrp and (hrp.Position - holdCF.Position).Magnitude or 0
+                if d > CE.RoomJump then
+                    local room = X.inChimneyRoom(hrp.Position)
+                    if room then
+                        watch.room, watch.at = room, hrp.Position
+                        clearGoal("event")
+                        return true
+                    elseif not watch.told then
+                        watch.told = true
+                        Log.add("christmas", string.format("chimney %d/%d: you were moved %.0f studs to %s, not into a chimney room", idx, total, d, v3s(hrp.Position)))
+                    end
+                end
+                return false
+            end
+            task.spawn(function()
+                while watch.on and going() and os.clock() - t0 < 60 do
+                    if look() then break end
+                    task.wait()
+                end
+            end)
+            local function on() return going() and not watch.room end
             local function place(cf)
+                if look() then return end
                 holdCF = cf
                 local hrp = getHRP()
                 if hrp then
@@ -16434,19 +16668,22 @@ local christmasTab = win.Tab("Christmas")
                     hrp.AssemblyLinearVelocity = Vector3.zero
                 end
             end
-            local function going() return S.chimney and C.run == run and not State.unloaded end
             local y = top + 2
-            while y > floor do
+            while y > floor and on() do
                 y = math.max(floor, y - 3)
                 place(CFrame.new(cx, y, cz))
                 task.wait()
-                if not going() then clearGoal("event") return false end
+            end
+            if not going() then
+                watch.on = false
+                clearGoal("event")
+                return false
             end
             -- each touch part (stand in it) and each prompt / click detector (stand next to it, use that one), at most 8
             -- (a trigger deeper than the drop is still visited: you are held there with collisions off and taken up
             -- after; never lower than 50 studs over the map's kill height)
             for i, t in ipairs(ch.touch) do
-                if i > 8 or not going() then break end
+                if i > 8 or not on() then break end
                 if t.part and t.part.Parent then
                     local tp = t.part.Position
                     place(CFrame.new(tp.X, math.max(tp.Y, fph + 50), tp.Z))
@@ -16458,20 +16695,30 @@ local christmasTab = win.Tab("Christmas")
                     task.wait(0.05)
                 end
             end
-            interact(ch.inst)
-            for _, e in ipairs(ch.extra or {}) do interact(e) end
+            if not watch.room then
+                interact(ch.inst)
+                for _, e in ipairs(ch.extra or {}) do interact(e) end
+                local rep = C.replay("chimney", ch.inst)
+                if rep then Log.add("christmas", string.format("chimney %d/%d: sent the learned chimney call %s", idx, total, rep.short)) end
+            end
             sp.open, sp.done = os.clock(), os.clock()
             local sign
-            while os.clock() - sp.open < C.SignWait and going() do
+            while os.clock() - sp.open < C.SignWait and on() do
                 sign = signSince(ch, s0)
                 if sign then break end
                 task.wait(0.1)
             end
             local function status(text) deliverStatus.Set("Chimneys: " .. text) end
-            if going() then
-                waitForSpawn(sp, going, status, false, 1)
-                killSpawned(going, status)
+            if on() then waitForSpawn(sp, going, status, false, 1) end
+            watch.on = false
+            if watch.room and going() then
+                local ok, rsign = roomVisit(ch, run, idx, total, watch.room, watch.at, going)
+                if not ok then return false end
+                sign = (rsign ~= NOSIGN and rsign) or signSince(ch, s0) or NOSIGN
+                Log.add("christmas", string.format("chimney %d/%d result: %s", idx, total, sign))
+                return true, sign
             end
+            if going() then killSpawned(going, status) end
             sign = sign or signSince(ch, s0) or (sp.enemies and (sp.enemies .. " enemies came out")) or NOSIGN
             Log.add("christmas", string.format("chimney %d/%d result: %s", idx, total, sign))
             -- up again; the goal is cleared first, so the jump up is not taken for a server pull-back
@@ -16482,6 +16729,11 @@ local christmasTab = win.Tab("Christmas")
             return true, sign
         end
         local function deliverRound(run)
+            -- 9.2h: a round stopped for want of gifts starts again as soon as you hold a gift or a call to Santa is learned
+            if C.waitGifts and os.clock() < C.nextBatch and (giftTools() > 0 or C.learn.best.santa) then
+                C.waitGifts, C.nextBatch = false, 0
+                Log.add("christmas", "chimney round: " .. (giftTools() > 0 and "you hold gifts now" or "a call to Santa was learned") .. ", starting")
+            end
             if os.clock() < C.nextBatch then
                 deliverStatus.Set(string.format("Chimneys: %s. Next round in %d min", C.lastRound or "waiting", math.ceil((C.nextBatch - os.clock()) / 60)))
                 return
@@ -16492,6 +16744,7 @@ local christmasTab = win.Tab("Christmas")
             end
             local _, npCf = XM.northPole(false)
             local near = npCf and npCf.Position
+            C.rooms(true) -- 9.2h: rooms made since the last look are known (and never taken for chimneys)
             local hrp = getHRP()
             if near and hrp and (hrp.Position - near).Magnitude > 1500 then
                 deliverStatus.Set("Chimneys: flying to the North Pole")
@@ -16503,8 +16756,9 @@ local christmasTab = win.Tab("Christmas")
                 deliverStatus.Set("Chimneys: going to Santa")
                 P.take("chimney delivery", "taking the batch from Santa")
                 if not go(CFrame.new(santa.pos + Vector3.new(0, 1, 6)), run) then return end
-                local tools0 = giftTools()
+                local tools0, names0 = giftTools(), C.toolNames()
                 local used = interact(santa.inst)
+                local sent, heard
                 if used > 0 then
                     -- the hub talked to Santa itself (prompt / click): twice more within half a second in case the first
                     -- came before the prompt was in reach, then straight on (the user: "talk to it really fast and then go back")
@@ -16514,11 +16768,53 @@ local christmasTab = win.Tab("Christmas")
                         interact(santa.inst)
                     end
                 else
-                    notify("Chimneys", "Santa has no prompt the hub can use: talk to him and take the gifts. Deliveries start in 8 seconds.", "ok")
-                    deliverStatus.Set("Chimneys: accept the gifts from Santa now")
-                    if not hold(8, run) then return end
+                    -- 9.2h: no prompt (the user's log: "an NPC, nothing to interact with"): the call the game sent when you
+                    -- talked to him by hand (Learn Christmas calls), else 8 s for you to do it
+                    sent = C.replay("santa", santa.inst)
+                    if sent then
+                        Log.add("christmas", "Santa has no prompt: sent the learned Santa call " .. sent.short)
+                        deliverStatus.Set("Chimneys: asked Santa with the learned call")
+                        if not hold(1.5, run) then return end
+                    else
+                        notify("Chimneys", "Santa has no prompt the hub can use: talk to him and take the gifts. Deliveries start in 8 seconds.", "ok")
+                        deliverStatus.Set("Chimneys: accept the gifts from Santa now")
+                        local heard0 = C.learn.n
+                        if not hold(8, run) then return end
+                        heard = C.learn.n - heard0
+                    end
                 end
-                Log.add("christmas", string.format("after Santa: gift tools %d -> %d%s", tools0, giftTools(), questText()))
+                -- a tool that showed up while at Santa is what he handed over, whatever its name
+                local newNames = {}
+                for name, k in pairs(C.toolNames()) do
+                    if k > (names0[name] or 0) then
+                        newNames[#newNames + 1] = name
+                        if not C.giftNames[name] and not nameHas(name, Config.PresentPatterns) then
+                            C.giftNames[name] = true
+                            Log.add("christmas", "a new tool after Santa: " .. name .. " (counted as a gift from now on)")
+                        end
+                    end
+                end
+                local tools1 = giftTools()
+                Log.add("christmas", string.format("after Santa: gift tools %d -> %d%s%s%s", tools0, tools1,
+                    #newNames > 0 and (" | new tools: " .. table.concat(newNames, ", ")) or "",
+                    heard and heard > 0 and string.format(" | %d game call(s) recorded at Santa", heard) or "", questText()))
+                -- 9.2h, the user's log: gift tools 0 -> 0 and then 17 chimneys with no sign. Without a gift, a way to ask
+                -- Santa (prompt, click or a learned call) or a call the game sent while you stood at him, the chimneys
+                -- would be visited for nothing: stop here and say once what helps
+                if tools1 == 0 and used == 0 and not sent and (heard or 0) == 0 and #newNames == 0 then
+                    C.noGift = (C.noGift or 0) + 1
+                    C.nextBatch = os.clock() + (C.noGift == 1 and 60 or C.noGift == 2 and 300 or CE.BatchSeconds)
+                    C.waitGifts, C.lastRound = true, "stopped: Santa gave no gifts"
+                    Log.add("christmas", string.format("chimney round stopped before the chimneys: Santa gave no gifts (gift tools 0 -> 0), he has no prompt and no call to him is learned; next try in %d s",
+                        math.floor(C.nextBatch - os.clock() + 0.5)))
+                    if not C.noGiftTold then
+                        C.noGiftTold = true
+                        notify("Chimneys", "talk to Santa by hand with Learn Christmas calls on, then send the Console", "warn")
+                    end
+                    deliverStatus.Set("Chimneys: Santa gave no gifts. Turn on Learn Christmas calls and talk to him by hand")
+                    return
+                end
+                C.noGift = 0
             else
                 notifyOnce("xmasnosanta", "Chimneys", "Santa was not found. If you already hold the gifts this still works.", "warn")
             end
@@ -16564,6 +16860,7 @@ local christmasTab = win.Tab("Christmas")
             S.chimney = v
             C.run = C.run + 1
             C.nextBatch, C.noSign = 0, 0
+            C.noGift, C.noGiftTold, C.waitGifts = 0, false, false
             local run = C.run
             if v then
                 startLoop("xmasChimney", 1, function()
@@ -16583,6 +16880,447 @@ local christmasTab = win.Tab("Christmas")
                 deliverStatus.Set("Chimneys: stopped")
             end
         end, "Goes to Santa, drops down every chimney and kills what spawns. New batch every 30 min. Has priority: farms and gifts pause during a round")
+
+        -- 9.2h: Learn Christmas calls. The user's log: "Santa: Workspace.NPCs.Santa Claus ... (an NPC, nothing to interact
+        -- with)", gift tools 0 -> 0 and 17 chimneys with "no sign of a delivery"; no script the hub knows calls Santa or a
+        -- chimney. So the calls are learned in game: while this is on, every FireServer / InvokeServer the game's own scripts
+        -- send (the one namecall hook, installRemoteHook: checkcaller and X.own keep the hub's own calls out) within
+        -- CE.LearnSeconds after you reach Santa, a chimney, a chimney room or a present, or after your gift tools or Candy
+        -- change (the calls of the 3 s before count too), is logged and saved to CE.LearnFile. The best call per job is
+        -- sent by the chimney round: to Santa when he has no prompt, at each chimney, to each present of a chimney room.
+        local L = { on = false, calls = {}, recent = {}, shapes = {}, best = {}, n = 0, untilT = 0, replays = 0, t0 = os.clock() }
+        C.learn, X.xmasLearn, X.xmasC = L, L, C
+        local function wordy(v, depth)
+            if type(v) == "string" then return nameHas(v, CE.LearnWords) end
+            if type(v) == "table" and depth < 3 then
+                for k, x in pairs(v) do
+                    if wordy(k, depth + 1) or wordy(x, depth + 1) then return true end
+                end
+            end
+            return false
+        end
+        function C.evidence(r)
+            local t = {}
+            if r.gave then t[#t + 1] = "gift tools +" .. r.gave .. " after it" end
+            if r.took then t[#t + 1] = "a gift or Candy changed after it" end
+            if r.mentions then t[#t + 1] = "it names " .. tostring(r.refPath) end
+            if r.words then t[#t + 1] = "a Christmas word in it" end
+            if (L.shapes[r.shape] or 0) > 3 then t[#t + 1] = "sent " .. L.shapes[r.shape] .. " times (too often to be the one)" end
+            return #t > 0 and table.concat(t, ", ") or "no sign yet"
+        end
+        -- the best call per job: a gift or Candy change right after it beats naming the object, which beats a Christmas
+        -- word; a call the game sends over and over (more than 3 times) or the keyed hit call is never the one
+        local function promote(r)
+            r.score = ((r.gave or r.took) and 10 or 0) + (r.mentions and 5 or 0) + (r.words and 3 or 0)
+            local job = r.ctx == "room" and "present" or r.ctx
+            if not (job == "santa" or job == "chimney" or job == "present") then return end
+            local cur = L.best[job]
+            if cur and (L.shapes[cur.shape] or 0) > 3 then
+                L.best[job], cur = nil, nil
+            end
+            if r.score < 3 or not r.tpl or (L.shapes[r.shape] or 0) > 3 or r.remote == X.keyRemotes() then return end
+            if cur and r.score < cur.score then return end
+            if cur ~= r then
+                Log.add("christmas", string.format("learn: the %s call is now %s (%s)", job, r.short, C.evidence(r)))
+                L.dirty = true
+            end
+            L.best[job] = r
+        end
+        local function credit(r, ch)
+            if ch.up then r.gave = (r.gave or 0) + ch.delta else r.took = true end
+            promote(r)
+        end
+        local function keep(c)
+            c.kept = true
+            L.n = L.n + 1
+            local path = c.remote:GetFullName()
+            local a1 = c.args[1]
+            local shape = path .. ":" .. c.method .. "/" .. c.args.n .. "/" .. (type(a1) == "string" and a1 or typeof(a1))
+            local seen = L.shapes[shape] or 0
+            L.shapes[shape] = seen + 1
+            if seen >= 3 then
+                -- the same call again: counted, not logged again (a best call that turns out to repeat is dropped)
+                for job, r in pairs(L.best) do
+                    if r.shape == shape then promote(r) if L.best[job] == nil then Log.add("christmas", "learn: dropped the " .. job .. " call, the game sends it over and over") end end
+                end
+                return
+            end
+            -- slot 1: the object you were at (Santa, the chimney, the present); slot 2: your character (a new one after
+            -- a respawn), so the call can be sent again later with the objects of that moment
+            local ref, mentions, char = L.ref, false, LocalPlayer.Character
+            local tpl = { n = c.args.n }
+            local okT = pcall(function()
+                for i = 1, c.args.n do
+                    tpl[i] = X.template(c.args[i], function(v)
+                        if ref and (v == ref or v:IsDescendantOf(ref)) then
+                            mentions = true
+                            return 1, v ~= ref and v.Name or nil
+                        end
+                        if char and (v == char or v:IsDescendantOf(char)) then return 2, v ~= char and v.Name or nil end
+                        return nil
+                    end, 0)
+                end
+            end)
+            local parts = {}
+            for i = 1, c.args.n do parts[i] = formatValue(c.args[i], 0) end
+            local r = { t = c.t, ctx = L.ctx, ref = ref, refPath = L.refPath, remote = c.remote, method = c.method, n = c.args.n, shape = shape,
+                tpl = okT and tpl or nil, mentions = mentions, words = nameHas(c.remote.Name, CE.LearnWords) or wordy(c.args, 0) }
+            r.short = path .. ":" .. c.method .. "(" .. table.concat(parts, ", ") .. ")"
+            if #L.calls >= 80 then table.remove(L.calls, 1) end
+            L.calls[#L.calls + 1] = r
+            L.dirty = true
+            Log.add("christmas", string.format("learn [%s] %s", r.ctx, r.short))
+            -- a gift tool seen just before this record (the hook hands calls over a moment late) counts for it
+            local ch = L.change
+            if ch and c.t - ch.t < 0.5 and ch.t - c.t < 3 then credit(r, ch) else promote(r) end
+        end
+        -- called by the namecall hook's sink (HookState.sink) for every call of the game's own scripts
+        function X.xmasCapture(remote, method, args)
+            if not L.on or State.unloaded or typeof(remote) ~= "Instance" or type(args) ~= "table" then return end
+            local now = os.clock()
+            local c = { t = now, remote = remote, method = method, args = args }
+            for i = #L.recent, 1, -1 do
+                if now - L.recent[i].t > 3 then table.remove(L.recent, i) end
+            end
+            if #L.recent >= 30 then table.remove(L.recent, 1) end
+            L.recent[#L.recent + 1] = c
+            if L.ctx and now < L.untilT then keep(c) end
+        end
+        local function arm(ctx, ref, why)
+            local now = os.clock()
+            local fresh = not (L.ctx == ctx and L.ref == ref and now < L.untilT)
+            L.ctx, L.ref, L.untilT = ctx, ref, now + CE.LearnSeconds
+            if not fresh then return end
+            L.refPath = ref and ref:GetFullName() or "nothing near"
+            Log.add("christmas", string.format("learn: %s, recording the game's calls for %d s", why, CE.LearnSeconds))
+            for _, c in ipairs(L.recent) do
+                if not c.kept and now - c.t <= 3 then keep(c) end
+            end
+        end
+        -- how far pos is from a box (0 inside it)
+        local function boxGap(bx, pos)
+            local q = Vector3.new(math.clamp(pos.X, bx.lo.X, bx.hi.X), math.clamp(pos.Y, bx.lo.Y, bx.hi.Y), math.clamp(pos.Z, bx.lo.Z, bx.hi.Z))
+            return (q - pos).Magnitude
+        end
+        function L.save()
+            L.savedT, L.dirty = os.clock(), false
+            if not Cap.files then return false end
+            local out = { string.format("Brandz Hub %s | Christmas calls the game sent (Learn Christmas calls) | place %d | %s", VERSION, game.PlaceId, os.date("!%Y-%m-%d %H:%M:%S UTC")) }
+            for _, job in ipairs({ "santa", "chimney", "present" }) do
+                local r = L.best[job]
+                out[#out + 1] = "best " .. job .. " call: " .. (r and (r.short .. " | " .. C.evidence(r)) or "none yet")
+            end
+            for _, r in ipairs(L.calls) do
+                out[#out + 1] = string.format("%.1f s [%s at %s] %s | %s", r.t - L.t0, r.ctx, tostring(r.refPath), r.short, C.evidence(r))
+            end
+            return (pcall(writefile, CE.LearnFile, table.concat(out, "\n")))
+        end
+        local function learnTick()
+            if not L.on then return end
+            local hrp = getHRP()
+            if not hrp then return end
+            local now, pos = os.clock(), hrp.Position
+            if now - (L.scanT or -1e9) > 15 then
+                L.scanT = now
+                local _, npCf = XM.northPole(false)
+                local s = C.findSanta(npCf and npCf.Position)
+                L.santa = s and s.inst
+                L.chims = C.findChimneys(npCf and npCf.Position, 4000)
+                now, pos = os.clock(), (getHRP() or hrp).Position
+            end
+            -- where you are: Santa, a chimney room, a chimney, a present (nearest kind first)
+            local near, ref, why
+            if L.santa and L.santa.Parent then
+                local cf = getInstanceCFrame(L.santa)
+                if cf and (cf.Position - pos).Magnitude <= CE.LearnNear.santa then near, ref, why = "santa", L.santa, "you are next to " .. L.santa:GetFullName() end
+            end
+            if not near then
+                local room = X.inChimneyRoom(pos)
+                if room then near, ref, why = "room", room, "you are in " .. room:GetFullName() end
+            end
+            if not near then
+                for _, c in ipairs(L.chims or {}) do
+                    if c.inst.Parent and boxGap(c.box, pos) <= CE.LearnNear.chimney then
+                        near, ref, why = "chimney", c.inst, "you are at " .. c.inst:GetFullName()
+                        break
+                    end
+                end
+            end
+            if not near then
+                local best, bd = nil, CE.LearnNear.present
+                for _, p in ipairs(G.scan()) do
+                    local d = (p.pos - pos).Magnitude
+                    if d <= bd and p.inst.Parent then best, bd = p, d end
+                end
+                if best then near, ref, why = "present", best.inst, "you are next to " .. best.inst:GetFullName() end
+            end
+            if near then arm(near, ref, why) end
+            -- gift tools or Candy changed: the calls of the last 3 s get the credit, and a window opens
+            local tools, candy = giftTools(), readCandy()
+            local ch
+            if L.tools and tools ~= L.tools then
+                ch = { t = now, up = tools > L.tools, delta = math.abs(tools - L.tools), text = string.format("gift tools %d -> %d", L.tools, tools) }
+            elseif L.candy and candy and candy > L.candy then
+                ch = { t = now, up = false, delta = 0, text = string.format("Candy %s -> %s", tostring(L.candy), tostring(candy)) }
+            end
+            if ch then
+                L.change = ch
+                Log.add("christmas", "learn: " .. ch.text)
+                for i = #L.calls, 1, -1 do
+                    local r = L.calls[i]
+                    if now - r.t > 3 then break end
+                    credit(r, ch)
+                end
+                if L.ctx and now < L.untilT then L.untilT = now + CE.LearnSeconds
+                else arm(near or (ch.up and "present" or "chimney"), ref, "your " .. ch.text) end
+            end
+            L.tools, L.candy = tools, candy
+            if L.dirty and now - (L.savedT or -1e9) > 2 then L.save() end
+        end
+        local learnToggle
+        learnToggle = christmasTab.Toggle("Learn Christmas calls", false, function(v)
+            if v and not installRemoteHook() then
+                notify("Learn Christmas calls", "This executor has no hookmetamethod, so the game's calls cannot be seen here. Talk to Santa by hand and tap Copy Christmas report.", "err")
+                learnToggle.Set(false, true)
+                return
+            end
+            L.on, State.learnXmas = v, v
+            updateHookEnabled()
+            if v then
+                L.t0, L.scanT, L.tools, L.candy, L.ctx, L.change = os.clock(), nil, nil, nil, nil, nil
+                if not Cap.checkcaller then notify("Learn Christmas calls", "No checkcaller in this executor: calls the hub sends itself may be listed too.", "warn") end
+                notify("Learn Christmas calls", "On. Talk to Santa, go down a chimney or pick up a present by hand. Each call the game sends is in the Console"
+                    .. (Cap.files and (" and in " .. CE.LearnFile) or "") .. "; the chimney round uses them.", "ok")
+                startLoop("xmasLearn", 0.25, learnTick)
+            else
+                stopLoop("xmasLearn")
+                L.ctx = nil
+                local saved = L.n > 0 and L.save()
+                notify("Learn Christmas calls", string.format("Off. %d call(s) recorded%s.", L.n, saved and (", saved to " .. CE.LearnFile) or ""), "ok")
+            end
+        end, "Needs hookmetamethod (Delta). Logs and saves what the game sends when you talk to Santa, use a chimney or pick up a present by hand; the chimney round sends it again")
+        christmasTab.Button("Forget learned Christmas calls", function()
+            L.calls, L.recent, L.shapes, L.best, L.n, L.change = {}, {}, {}, {}, 0, nil
+            notify("Learn Christmas calls", "Forgotten.", "ok")
+        end)
+        -- sends the learned call of a job ("santa", "chimney" or "present") with target in place of the object it named.
+        -- Checked first: the remote and every object in the arguments must still be in the game.
+        local function alive(v, depth)
+            if typeof(v) == "Instance" then return v.Parent ~= nil end
+            if type(v) == "table" and depth < 5 then
+                for _, x in pairs(v) do
+                    if not alive(x, depth + 1) then return false end
+                end
+            end
+            return true
+        end
+        function C.replay(job, target)
+            local r, char = L.best[job], LocalPlayer.Character
+            if not (r and r.tpl and r.remote.Parent and typeof(target) == "Instance" and target.Parent and char) then return nil end
+            local part = target:IsA("BasePart") and target or target:FindFirstChildWhichIsA("BasePart", true)
+            local targets = { { model = target, part = part }, { model = char, part = getHRP() } }
+            local args = { n = r.n }
+            for i = 1, r.n do args[i] = X.subst(r.tpl[i], 0, targets) end
+            for i = 1, args.n do
+                if not alive(args[i], 0) then
+                    Log.add("christmas", "the learned " .. job .. " call was not sent: an object in it is gone (" .. r.short .. ")")
+                    return nil
+                end
+            end
+            X.fireOwn(r.remote, r.method, args)
+            L.replays = L.replays + 1
+            return r
+        end
+
+        -- 9.2h: what the next fix needs (the self-test probe and Copy Christmas report), each section at most about 40
+        -- lines: Santa's insides, every chimney attribute, one chimney room, the Candy candidates, the learned calls.
+        -- Only looks: nothing moves, nothing is used. add(kind, text) like the self-test's report.
+        local function prop(d, k)
+            local ok, v = pcall(function() return d[k] end)
+            if ok then return v end
+            return nil
+        end
+        local function attrText(inst, max)
+            local t = {}
+            for name, v in pairs(inst:GetAttributes()) do t[#t + 1] = name .. "=" .. formatValue(v, 0) end
+            table.sort(t)
+            max = max or 12
+            if #t > max then
+                local n = #t
+                for i = n, max + 1, -1 do t[i] = nil end
+                t[#t + 1] = "... " .. (n - max) .. " more"
+            end
+            return t
+        end
+        local function useText(d)
+            local function q(k) return formatValue(prop(d, k), 0) end
+            if d:IsA("ProximityPrompt") then
+                return string.format("ProximityPrompt %s: action %s, object %s, hold %s s, reach %s, enabled %s", d:GetFullName(), q("ActionText"), q("ObjectText"),
+                    q("HoldDuration"), q("MaxActivationDistance"), q("Enabled"))
+            elseif d:IsA("ClickDetector") then
+                return string.format("ClickDetector %s, reach %s", d:GetFullName(), q("MaxActivationDistance"))
+            elseif d.ClassName == "Dialog" then
+                return string.format("Dialog %s: prompt %s, purpose %s, distance %s", d:GetFullName(), q("InitialPrompt"), q("Purpose"), q("ConversationDistance"))
+            elseif d.ClassName == "DialogChoice" then
+                return string.format("DialogChoice %s: %s -> %s", d:GetFullName(), q("UserDialog"), q("ResponseDialog"))
+            elseif d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("BindableEvent") or d:IsA("BindableFunction") or d.ClassName == "UnreliableRemoteEvent" then
+                return d.ClassName .. " " .. d:GetFullName()
+            elseif d.ClassName == "Script" or d.ClassName == "LocalScript" or d.ClassName == "ModuleScript" then
+                return d.ClassName .. " " .. d:GetFullName()
+            elseif d:IsA("ValueBase") then
+                return string.format("%s %s = %s", d.ClassName, d:GetFullName(), q("Value"))
+            elseif d:IsA("TouchTransmitter") then
+                return "TouchTransmitter in " .. (d.Parent and d.Parent:GetFullName() or "?")
+            end
+            return nil
+        end
+        function C.candyCandidates()
+            local out = {}
+            local function want(s) return type(s) == "string" and nameHas(s, CE.CandyWords) end
+            local function attrs(inst)
+                for name, v in pairs(inst:GetAttributes()) do
+                    if #out < 38 and (want(name) or want(v)) then out[#out + 1] = string.format("attribute %s of %s = %s", name, inst:GetFullName(), formatValue(v, 0)) end
+                end
+            end
+            local function one(d)
+                if d:IsA("ValueBase") and want(d.Name) and #out < 38 then out[#out + 1] = string.format("%s %s = %s", d.ClassName, d:GetFullName(), formatValue(prop(d, "Value"), 0)) end
+                attrs(d)
+            end
+            attrs(LocalPlayer)
+            if LocalPlayer.Character then attrs(LocalPlayer.Character) end
+            -- the player's own folders (Data, leaderstats, ...), not the GUI, scripts or tools
+            for _, c in ipairs(LocalPlayer:GetChildren()) do
+                if not (c:IsA("PlayerGui") or c:IsA("PlayerScripts") or c:IsA("Backpack")) then
+                    one(c)
+                    for i, d in ipairs(c:GetDescendants()) do
+                        if i > 5000 or #out >= 30 then break end
+                        one(d)
+                    end
+                end
+            end
+            -- text on the game's screen that says Candy, or a label named like it (the counter)
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            local n = 0
+            for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+                n = n + 1
+                if n > 20000 or #out >= 38 then break end
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
+                    local txt = prop(d, "Text")
+                    if type(txt) == "string" and (string.find(string.lower(txt), "candy", 1, true) or (want(d.Name) and txt ~= "")) then
+                        out[#out + 1] = string.format("text %s: \"%s\"%s", d:GetFullName(), string.sub(string.gsub(txt, "%c", " "), 1, 60), prop(d, "Visible") == false and " (hidden)" or "")
+                    end
+                end
+            end
+            return out
+        end
+        function C.dump(add, near)
+            local budget = 0
+            local function line(kind, text)
+                if budget > 0 then
+                    budget = budget - 1
+                    add(kind, text)
+                elseif budget == 0 then
+                    budget = -1
+                    add("info", "  ... (cut at 40 lines)")
+                end
+            end
+            -- Santa: the objects named santa, then the one the round uses, inside out
+            budget = 40
+            local santa = C.findSanta(near)
+            local all = findRoots(CE.SantaPatterns, nil, 0)
+            line("info", string.format("santa dump: %d object(s) named santa", #all))
+            for i = 1, math.min(#all, 6) do
+                local c = all[i]
+                line("info", string.format("  %s %s at %s%s", c.inst.ClassName, c.inst:GetFullName(), v3s(c.pos), santa and c.inst == santa.inst and " (the one the round uses)" or ""))
+            end
+            if santa then
+                local list = santa.inst:GetDescendants()
+                local a = attrText(santa.inst)
+                line("info", string.format("santa %s: %d descendant(s), %s", santa.inst:GetFullName(), #list, #a > 0 and ("attributes " .. table.concat(a, ", ")) or "no attributes"))
+                local plain, uses = {}, 0
+                for i, d in ipairs(list) do
+                    if i > 1500 then break end
+                    local u = useText(d)
+                    local da = attrText(d, 6)
+                    if u then
+                        uses = uses + 1
+                        line("info", "  " .. u)
+                    else
+                        plain[#plain + 1] = d.ClassName .. ":" .. d.Name
+                    end
+                    if #da > 0 then line("info", string.format("  attributes of %s:%s: %s", d.ClassName, d.Name, table.concat(da, ", "))) end
+                end
+                if uses == 0 then line("info", "  no ProximityPrompt, ClickDetector, Dialog, remote, script or value inside") end
+                for i = 1, #plain, 8 do line("info", "  " .. table.concat(plain, ", ", i, math.min(i + 7, #plain))) end
+            end
+            -- every chimney attribute (and of the parts inside)
+            budget = 40
+            local chims = C.findChimneys(near, 4000)
+            line("info", string.format("chimney attributes: %d chimney(s)", #chims))
+            for i, c in ipairs(chims) do
+                local a, inner = attrText(c.inst), {}
+                for j, d in ipairs(c.inst:GetDescendants()) do
+                    if j > 300 or #inner >= 3 then break end
+                    local da = attrText(d, 4)
+                    if #da > 0 then inner[#inner + 1] = d.ClassName .. ":" .. d.Name .. " {" .. table.concat(da, ", ") .. "}" end
+                end
+                for _, e in ipairs(c.extra or {}) do
+                    local ea = attrText(e, 4)
+                    if #ea > 0 then inner[#inner + 1] = e:GetFullName() .. " {" .. table.concat(ea, ", ") .. "}" end
+                end
+                line("info", string.format("  chimney %d %s: %s%s", i, c.inst:GetFullName(), #a > 0 and ("{" .. table.concat(a, ", ") .. "}") or "no attributes",
+                    #inner > 0 and (" | inside: " .. table.concat(inner, "; ")) or ""))
+            end
+            -- one chimney room (the nearest): its presents, anchor and anything to use, then the rest by name
+            budget = 40
+            local rooms, folder = C.rooms(true)
+            line(#rooms > 0 and "pass" or "info", string.format("chimney rooms: %d in %s", #rooms, folder and folder:GetFullName() or ("Workspace." .. table.concat(CE.RoomFolder, ".") .. " (not found)")))
+            local me = getHRP()
+            local room = rooms[1]
+            for _, r in ipairs(rooms) do
+                if me and (r.box.center - me.Position).Magnitude < (room.box.center - me.Position).Magnitude then room = r end
+            end
+            if room then
+                local desc = room.inst:GetDescendants()
+                line("info", string.format("room %s (%s): box %.0fx%.0fx%.0f at %s, %d descendant(s)%s", room.inst:GetFullName(), room.inst.ClassName, room.box.size.X,
+                    room.box.size.Y, room.box.size.Z, v3s(room.box.center), #desc, me and string.format(", %.0f studs from you", (room.box.center - me.Position).Magnitude) or ""))
+                local items, mark = roomItems(room.inst), {}
+                for _, it in ipairs(items) do
+                    mark[it.inst] = true
+                    local a, inside = attrText(it.inst, 6), {}
+                    for j, d in ipairs(it.inst:GetDescendants()) do
+                        if j > 200 or #inside >= 3 then break end
+                        local u = useText(d)
+                        if u then inside[#inside + 1] = u end
+                    end
+                    line("info", string.format("  %s %s at %s%s; %s", it.inst.ClassName, it.inst.Name, v3s(it.pos), #a > 0 and (" {" .. table.concat(a, ", ") .. "}") or "",
+                        #inside > 0 and table.concat(inside, "; ") or "nothing to use inside"))
+                end
+                local rest = {}
+                for _, c in ipairs(room.inst:GetChildren()) do
+                    if not mark[c] then rest[#rest + 1] = c.ClassName .. ":" .. c.Name end
+                end
+                for i = 1, #rest, 8 do line("info", "  other: " .. table.concat(rest, ", ", i, math.min(i + 7, #rest))) end
+            end
+            -- Candy
+            budget = 40
+            local cands = C.candyCandidates()
+            local cv, csrc = X.xmasCandy()
+            line("info", string.format("Candy candidates: %d (the hub reads %s)", #cands, cv and (tostring(cv) .. " from " .. tostring(csrc)) or "nothing"))
+            for _, t in ipairs(cands) do line("info", "  " .. t) end
+            -- the learned calls
+            budget = 40
+            line("info", string.format("learn christmas calls: hook %s, %s, %d call(s) recorded, %d sent by the hub", Cap.hook and "yes" or "no", L.on and "on" or "off", L.n, L.replays))
+            for _, job in ipairs({ "santa", "chimney", "present" }) do
+                local r = L.best[job]
+                line("info", "  best " .. job .. " call: " .. (r and (r.short .. " | " .. C.evidence(r)) or "none yet"))
+            end
+            for i = math.max(1, #L.calls - 20), #L.calls do
+                local r = L.calls[i]
+                line("info", string.format("  [%s at %s] %s | %s", r.ctx, tostring(r.refPath), r.short, C.evidence(r)))
+            end
+        end
+        X.xmasDump = C.dump
 
         -- free hourly fruit at the North Pole
         local function fruitWindow()
@@ -16753,6 +17491,8 @@ local christmasTab = win.Tab("Christmas")
             if candy then report("pass", string.format("Candy: %s (%s)", tostring(candy), tostring(src))) else report("warn", "Candy: not found in Data, leaderstats or the player") end
             local w, left = fruitWindow()
             report("info", string.format("free fruit window: %s%s | %s", w, w ~= "after" and string.format(", %.0f min", left / 60) or "", P.text()))
+            -- 9.2h: Santa's insides, chimney attributes, a chimney room, Candy candidates, learned calls (only looks)
+            C.dump(report, near)
             if not (opts and opts.live) then return end
             -- live: the nearest gift, with the wheel borrowed like a priority job (farms and gifts pause, come back after)
             local p = X.findPresents(1)[1]
@@ -16834,6 +17574,13 @@ local christmasTab = win.Tab("Christmas")
                 end
                 return n >= 60
             end)
+            -- 9.2h: Santa's insides, chimney attributes, a chimney room, Candy candidates and the learned calls
+            if X.xmasDump then
+                add("-- christmas dump")
+                local _, npCf = XM.northPole(false)
+                local okD, errD = pcall(X.xmasDump, function(_, text) add("%s", text) end, npCf and npCf.Position)
+                if not okD then add("dump failed: %s", tostring(errD)) end
+            end
             add("-- player data")
             local data = LocalPlayer:FindFirstChild("Data")
             for _, c in ipairs(data and data:GetChildren() or {}) do add("%s:%s", c.ClassName, c.Name) end
