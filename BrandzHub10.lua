@@ -76,6 +76,11 @@
     are left alone, and the hub learns how far hits count. Islands: World > Island lists every island (Locations zones,
     map models, spawn parts merged), each with a landing that works before the island has loaded.
 
+    9.2m: 9.2l did not start on Delta (the user's console: "attempt to call a nil value" on line 1 of the loadstring, so
+    loadstring gave nil). Compiled without optimization (luau-compile -O0), the main chunk needed 207 locals and Luau
+    allows 200; 9.2k needed fewer. 32 self-contained sections are now do ... end blocks: 157 locals at -O0, room for 40
+    more. Nothing else changed. Check before each release: luau-compile -O0 --null BrandzHub10.lua.
+
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
       use only public Roblox APIs and no Blox Fruits data.
@@ -108,7 +113,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2l"
+local VERSION = "9.2m"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
@@ -1712,6 +1717,7 @@ function X.islands.groundAt(x, z, fromY, toY)
     if not isFiniteVec(hit.Position) then return nil, "no ground under it" end
     return hit.Position + Vector3.new(0, 4, 0)
 end
+do
 local function islandFlat(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 -- where an island is landed on: the ground under its map model, its zone's centre or a spawn part (it is loaded here);
 -- else its player spawn part nearest its centre; else above its centre. Returns pos, kind, loaded, words
@@ -1883,6 +1889,7 @@ function X.islands.build(force)
         #list, counts.loc, counts.map, counts.ps, counts.spawnLoc, nG, nS, nT, #skipped)
     return list
 end
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 function X.islands.names()
     local out = {}
     for _, e in ipairs(X.islands.build()) do out[#out + 1] = e.name end
@@ -3128,6 +3135,7 @@ end
 -- range is named again for 1.5 s; HP lost out there lifts the limit. It starts with the whole range: the user's report
 -- shows hits counting from 8 studs, and an open server must not lose its far hits while the bands fill.
 X.mh = { cut = nil, cutB = nil, s0 = {}, h0 = {}, winT = -1e9, probeUntil = -1e9, probeAt = 0, gap = 20, pS = nil, pH = nil, l0 = nil }
+do
 local function mhCopy(t)
     local c = {}
     for k, v in pairs(t) do c[k] = v end
@@ -3201,6 +3209,7 @@ function X.mhBands(reset)
     if reset then M.l0 = { s = mhCopy(f.sent), h = mhCopy(f.hurtN), d = mhCopy(f.byDist) } end
     return #out > 0 and table.concat(out, " | ") or "-"
 end
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 -- standing at what you hit (not flying to it): the once-a-minute line is only written then
 function X.mhInPlace()
     local t = X.focus or Farm.target
@@ -4933,7 +4942,9 @@ local function listChildrenNames(parent, wantPV)
     table.sort(out)
     return out
 end
+do
 local function listIslands() return listChildrenNames(Res.Map(), true) end
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 local function listNPCs() return listChildrenNames(Res.NPCs(), true) end
 local function pivotOf(folder, name)
     local inst = folder and name and folder:FindFirstChild(name)
@@ -5921,6 +5932,7 @@ end
 X.bdrive = { way = nil, trial = nil, tried = {}, works = nil, sign = 1, keys = {}, track = {}, failT = nil,
     log = "not used yet", fwd = {}, left = {}, right = {}, idle = nil, capN = 0, replayT = 0 }
 State.sailWith = State.sailWith or "Auto"
+do
 local BD_WAYS = { "keys", "move", "replay" }
 local BD_NAME = { keys = "the W/A/D keys (VirtualInputManager)", move = "the joystick (PlayerModule move vector)",
     replay = "your own recorded boat input (UE/BoatInput)" }
@@ -6161,6 +6173,7 @@ function X.bdriveStatus()
         tostring(B.works and BD_NAME[B.works] or "not known yet"), B.sign, B.capN, hex(B.idle), #B.fwd, #B.left, #B.right, hex(B.fwd[#B.fwd]))
         .. " | " .. B.log .. (B.progText and (" | last 12 s: " .. B.progText) or "")
 end
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
 local function restoreSeats()
@@ -6176,6 +6189,7 @@ local function restoreSeats()
     end
 end
 
+do
 local function driveTarget()
     local mode = State.seaAuto and "Patrol spots" or State.driveMode
     local sea = Config.Places[game.PlaceId]
@@ -6353,6 +6367,7 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         end
     end
 end))
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Auto sea beast / auto sea event: engage the nearest target, otherwise (sea event only) get back on the boat and let auto drive patrol.
 -- ============================================================================
@@ -14803,6 +14818,7 @@ end)()
 QuestDB.rebuild()
 
 -- Info tab
+do
 local infoTab = win.Tab("Info")
 ;(function()
     local order = { "level", "sea", "fruit", "race", "melee", "sword", "gun", "beli", "bounty", "server", "device", "session", "plan",
@@ -14909,6 +14925,7 @@ local infoTab = win.Tab("Info")
     end)
     X.infoUpdate()
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Farm tab
 local farmTab = win.Tab("Farm")
@@ -14942,6 +14959,7 @@ farmTab.Dropdown("Hit speed", X.hitSpeedNames, State.hitSpeed, function(v)
 end)
 UI.hitSpeedLbl = farmTab.Label(X.hitSpeedHelp(State.hitSpeed))
 farmTab.Section("Auto farm")
+do
 local farmMobToggle = farmTab.Toggle("Auto farm selected mob", false, function(v)
     State.farmMob = v
     refreshFarmLoop()
@@ -15328,8 +15346,10 @@ end)()
         notify("Farm", "Kill counter and session timer reset.", "ok")
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Fruits tab
+do
 local fruitTab = win.Tab("Fruits")
 fruitTab.Section("Fruit finder")
 fruitTab.Toggle("Auto collect nearest", false, function(v)
@@ -15418,8 +15438,10 @@ end)()
         if v and (State.fruitWebhookUrl == "" or string.sub(State.fruitWebhookUrl, 1, 8) ~= "https://") then notify("Webhook", "Paste an https:// webhook URL first.", "warn") end
     end, "Alerts need the fruit loop running (turn on ESP or the notifier)")
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Player tab
+do
 local playerTab = win.Tab("Player")
 playerTab.Section("Movement")
 playerTab.Toggle("Walk speed", true, function(v)
@@ -15579,6 +15601,7 @@ end)()
         if tg then tg.obj.Set(speeds[v] ~= 16) end
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Teleport tab
 local tpTab = win.Tab("Teleport")
@@ -15615,8 +15638,10 @@ tpTab.Button("Delete selected spot", function()
     spotDD.Set(nil, true)
 end)
 tpTab.Section("Server")
+do
 local placeLbl = tpTab.Label("")
 placeLbl.Set((Config.Places[game.PlaceId] or "Unknown place") .. "  |  PlaceId " .. tostring(game.PlaceId))
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 tpTab.Button("Server hop", function() task.spawn(serverHop) end)
 tpTab.Button("Rejoin this server", rejoin)
 tpTab.Button("Copy JobId", function()
@@ -15801,6 +15826,7 @@ questTab.Button("Print quests around my level", function()
     notify("Quests", shown .. " entries printed to Console.")
 end)
 questTab.Section("Quest givers")
+do
 local learnToggle
 learnToggle = questTab.Toggle("Learn giver positions", State.learnQuests, function(v)
     if v and not installRemoteHook() then
@@ -15811,6 +15837,7 @@ learnToggle = questTab.Toggle("Learn giver positions", State.learnQuests, functi
     State.learnQuests = v
     updateHookEnabled()
 end, "Accept quests by hand next to the NPC; positions are saved")
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 questTab.Button("Clear learned givers", function()
     QuestDB.givers = {}
     QuestDB.saveGivers()
@@ -15818,6 +15845,7 @@ questTab.Button("Clear learned givers", function()
 end)
 questTab.Section("Macros (secret quests)")
 local macroDD
+do
 local recToggle
 recToggle = questTab.Toggle("Record remote calls", false, function(v)
     if v and not installRemoteHook() then
@@ -15832,6 +15860,7 @@ recToggle = questTab.Toggle("Record remote calls", false, function(v)
     updateHookEnabled()
     if not v then notify("Macro", #Macro.steps .. " step(s) recorded. Press Save to keep them.") end
 end, "Do the quest steps by hand; spammy remotes are dropped")
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 macroDD = questTab.Dropdown("Macro", Macro.names(), nil, function() end, Macro.names)
 questTab.Button("Save recording as new macro", function()
     if #Macro.steps == 0 then notify("Macro", "Nothing recorded.", "warn") return end
@@ -16014,6 +16043,7 @@ end)()
 end)()
 
 -- First Sea Island Secrets tracker and boss helper
+do
 local secretTab = win.Tab("First Sea Secrets")
 ;(function()
     local secretTasks = {
@@ -16161,8 +16191,10 @@ local secretTab = win.Tab("First Sea Secrets")
         notify("First Sea Secrets", "All 40 task hints printed to Console.", "ok")
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- World tab
+do
 local worldTab = win.Tab("World")
 worldTab.Section("Islands")
 -- 9.2k: every island of the sea (X.islands: Locations zones, map models, spawn parts), not only those loaded near you
@@ -16336,8 +16368,10 @@ end)()
         end)
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Sea tab
+do
 local seaTab = win.Tab("Sea")
 -- 9.2i: one control at the top does it all (the user did not know which button buys, boards and sails); everything
 -- else is in the Advanced sections, each with a line on what it does
@@ -16754,8 +16788,10 @@ end)()
         if v then startLoop("resit", 1, X.resitTick) else stopLoop("resit") end
     end, "Only when the seat is within 80 studs")
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Stats tab
+do
 local statsTab = win.Tab("Stats")
 statsTab.Section("Auto allocate points")
 statsTab.Dropdown("Stat", Config.Stats, State.stat, function(v) State.stat = v end)
@@ -16856,8 +16892,10 @@ end)()
         notify("Stats", "Plan printed to Console.")
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- PvP tab
+do
 local pvpTab = win.Tab("PvP")
 ;(function()
     UI.fovCircle = new("Frame", {
@@ -16981,8 +17019,10 @@ end)()
         X.setSpectate(v)
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- ESP tab
+do
 local espTab = win.Tab("ESP")
 ;(function()
     espTab.Section("Players and enemies")
@@ -17084,8 +17124,10 @@ end)()
         end
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Shop tab
+do
 local shopTab = win.Tab("Shop")
 ;(function()
     shopTab.Section("Shops")
@@ -17189,8 +17231,10 @@ end)()
         if copyText(table.concat(rows, "\n")) then notify("Shop", #rows .. " item(s) copied.", "ok") else notify("Shop", "No clipboard API.", "err") end
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Raids tab
+do
 local raidTab = win.Tab("Raids")
 ;(function()
     raidTab.Section("Auto raid")
@@ -17279,8 +17323,10 @@ end)()
     end)
     raidTab.Label("Lock keeps you on that island for the whole raid.")
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Islands tab
+do
 local isleTab = win.Tab("Islands")
 ;(function()
     isleTab.Section("Status")
@@ -17390,8 +17436,10 @@ local isleTab = win.Tab("Islands")
         notify("Islands", n .. " children, first 120 in Console.")
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Bosses tab
+do
 local bossTab = win.Tab("Bosses")
 ;(function()
     bossTab.Section("Boss finder")
@@ -17435,8 +17483,10 @@ local bossTab = win.Tab("Bosses")
     end)
     bossTab.Slider("Wait before hopping", 5, 60, State.bossHuntDelay, function(v) State.bossHuntDelay = v end, 1, " s")
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Dedicated raid boss tab
+do
 local raidBossTab = win.Tab("Raid Bosses")
 ;(function()
     raidBossTab.Section("Tyrant of the Skies — Tiki Outpost")
@@ -17519,9 +17569,11 @@ local raidBossTab = win.Tab("Raid Bosses")
         for _, b in ipairs(X.bossList()) do Log.add("boss", string.format("%s — %.0f / %.0f HP", b.name, b.inst:FindFirstChildOfClass("Humanoid").Health, b.maxhp)) end
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 
 -- Mastery finisher tab
+do
 local masteryTab = win.Tab("Mastery")
 ;(function()
     masteryTab.Section("NPC mastery finisher")
@@ -17531,8 +17583,10 @@ local masteryTab = win.Tab("Mastery")
     masteryTab.Dropdown("Mastery with", WeaponTypes, State.masteryType, function(v) State.masteryType = v end)
     masteryTab.Label("Choose Devil Fruit, Sword, Gun or Melee. The matching tool must be in your inventory; NPC health checks are client-side.")
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Materials farming tab
+do
 local materialsTab = win.Tab("Materials")
 ;(function()
     materialsTab.Section("Choose a material to farm")
@@ -18144,7 +18198,9 @@ end)()
         end
     end
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
+do
 local christmasTab = win.Tab("Christmas")
 ;(function()
     christmasTab.Section("Christmas event")
@@ -21998,7 +22054,9 @@ end)()
         stats.Set(string.format("Level: %s | Points: %s | Kills: %d | Quests: %d%s", tostring(lv or "?"), tostring(pts or "?"), Farm.kills or 0, QuestDB.accepted, rate))
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
+do
 local serverTab = win.Tab("Server")
 ;(function()
     serverTab.Section("Server browser")
@@ -22038,8 +22096,10 @@ local serverTab = win.Tab("Server")
         if copyText(text) then notify("Servers", "Join script copied.", "ok") else notify("Servers", "No clipboard API.", "err") end
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Join User tab: look up a Roblox username and try to join their current public game.
+do
 local joinUserTab = win.Tab("Join User")
 ;(function()
     joinUserTab.Section("Join a user's game")
@@ -22074,8 +22134,10 @@ local joinUserTab = win.Tab("Join User")
         end)
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Alerts tab
+do
 local alertTab = win.Tab("Alerts")
 ;(function()
     alertTab.Section("Discord webhook")
@@ -22105,8 +22167,10 @@ local alertTab = win.Tab("Alerts")
     end)
     alertTab.Toggle("I die", false, function(v) State.alerts.death = v end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Automation tab
+do
 local autoTab = win.Tab("Automation")
 ;(function()
     autoTab.Section("Timers (0 = off)")
@@ -22119,8 +22183,10 @@ local autoTab = win.Tab("Automation")
     autoTab.Label("Hop and rejoin need Misc > Re-execute after teleport to keep going.")
     startLoop("automation", 1, X.automationTick)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
 -- Misc tab
+do
 local miscTab = win.Tab("Misc")
 miscTab.Section("Speed")
 miscTab.Dropdown("Speed", { "250", "275", "320", "325", "350", "375" }, tostring(State.speed), function(v)
@@ -22924,7 +22990,9 @@ miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also wh
         if copyText(X.loaderLine()) then notify("Build", "Loadstring copied: " .. X.loaderLine(), "ok") else notify("Build", X.loaderLine(), "warn") end
     end)
 end)()
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 
+do
 local consoleTab = win.Tab("Console")
 consoleTab.Section("Log")
 UI.logCountLbl = consoleTab.Label("0 lines stored")
@@ -23227,6 +23295,7 @@ function X.uiTick()
         end
     end
 end
+end -- 9.2m scope: keeps the main chunk under Luau's 200 locals when compiled without optimization
 startLoop("ui", 0.5, X.uiTick)
 win.onTab = function()
     X.lastFruitCount, X.bossLabelT, X.isleLabelT, X.lastWorldCount = nil, nil, nil, nil
