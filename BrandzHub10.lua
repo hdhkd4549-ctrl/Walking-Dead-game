@@ -19,6 +19,28 @@
     reads the seat's joystick input on phones and turns the boat's float movers off, Teleport and reset only on
     island trips (never Santa, chimneys, gifts or the sea) with two ways to die there, One Click brings and hits every
     kind of mob. Again rbxsim only: none of it ran in Roblox.
+    9.2h: a Test tab (quick or full self test of every area, one report with the last 200 Console lines to send, and
+    a check that you run the newest build). Re-execute after a server hop loads this file (it loaded 9.1 from old
+    branches). Every trip stays above the sea, a trip that ends over the sea leaves you floating, and places behind
+    a door (Cursed Ship and others) are reached through the game's own entrance call. Anti snap-back keeps the lower
+    speed for the rest of the trip. Teleport and reset has three ways per place and counts a reset only after a new
+    character. Turning a farm off stops its trip; farm spots stay out of the water. Sea: your boat is found by owner,
+    UserId or seat, no repeat purchases, skill aim also without hookmetamethod. PvP silent aim rewrites the skill and
+    gun calls (camera fallback without a hook). Raids stop when the raid ends. Christmas: real chimneys instead of
+    the sky; chimney delivery and the free North Pole fruit take priority. Panic keeps settings that start on.
+    Again rbxsim only: none of it ran in Roblox.
+    9.2i hitting: every enemy in range is in each hit call (Farm > Multi-hit, on by default: most enemies and body
+    parts per call are sliders), the state line says how many enemies are hit and the damage per second. Weapon
+    "Best measured" measures each owned melee, sword and fruit on real targets and farms with the best. Skills on
+    bosses and crowds (off by default). The storm also hits with a "Demon Fruit" weapon, puts the gift or chimney
+    enemy you fight first, swings when that enemy takes no damage from the calls, and logs why one took none.
+    9.2i sea: today's boats have a plain Part named VehicleSeat; seated now means SeatPart, Humanoid.Sit at the seat or
+    a weld (the Occupant errors and "no boat" are gone), and Sea > "Start: get a boat, board it and sail (one tap)"
+    does the whole run with a step-by-step status. Christmas: "Learn Christmas calls" records what the game sends
+    when you talk to Santa, use a chimney or pick up a present by hand and repeats it; no round without gifts;
+    chimney rooms. Travel: the speed that held is kept for the next trips; the sea level comes from the plane under
+    you, never one in a chimney room. One Click: codes count only when accepted, waits while a Christmas job holds
+    its farm, and its stop turns no farm back on. Again rbxsim only: none of it ran in Roblox.
 
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
@@ -52,7 +74,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2g"
+local VERSION = "9.2i"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
@@ -353,8 +375,20 @@ local Config = {
         -- per weapon type the keys pressed, in this order; the tool is picked by its ToolTip (TipOf)
         Skills = { { "Melee", { "Z", "X", "C" } }, { "Sword", { "Z", "X" } }, { "Devil Fruit", { "Z", "X", "C", "V", "F" } }, { "Gun", { "Z", "X" } } },
         SkillGap = 0.35, EquipWait = 0.2, KeyHold = 0.1,
+        -- 9.2h: the cursor aim (no hook) counts as on target within this angle, seen from the camera
+        AimMaxAngle = 4,
+        -- 9.2h: after this many failed purchases in a row the automatic buying waits BuyFailPause s ("Buy boat now" still works)
+        BuyFailMax = 3, BuyFailPause = 300,
+        -- 9.2h: a boat that shows up this close to the dealer right after a purchase is taken as yours, even when its
+        -- Owner value does not match you (so a different Owner format cannot make the hub buy boat after boat)
+        AdoptRadius = 400,
         -- Sea 2 has no danger-zone list: sail this far straight out from where sailing started, then wait there (my choice)
         SailOut = 4000,
+        -- 9.2i seats (the hub's own numbers, not game data): Humanoid.Sit counts as seated on a boat when your root is
+        -- this close to its seat part; boarding holds you on the seat part this long for the game to seat you
+        -- (vihieufarm boards with VehicleSeat.CFrame * (0, 1, 0) and waits for Humanoid.Sit; how the game seats you on
+        -- that Part is unverified)
+        SitReach = 10, SitWait = 1.5, BoardOffset = Vector3.new(0, 1, 0),
         Zones = { -- Sea 3 only
             ["Lv 1"] = Vector3.new(-21998.375, 30.0006084, -682.309143),
             ["Lv 2"] = Vector3.new(-26779.5215, 30.0005474, -822.858032),
@@ -378,9 +412,10 @@ local Config = {
     RemoteLogRatePerSecond = 3,
     -- Where "Re-execute after teleport" gets the hub from: the first address that answers with a script is run, then
     -- BFHub.lua in the executor's workspace folder. Put your own address first if you change the script.
+    -- 9.2h: this branch's file. Until 9.2g these were BrandzHub9.lua on main and on another branch, which serve version
+    -- 9.1: every server hop with "Re-execute after teleport" on started that old hub instead of this one.
     LoaderUrls = {
-        "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/main/BrandzHub9.lua",
-        "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/claude/wonderful-mccarthy-bg9kzf/BrandzHub9.lua",
+        "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/claude/keen-keller-t19olz/BrandzHub10.lua",
     },
     SpotsFile = "BFHub_spots.json",
     GiversFile = "BFHub_givers.json",
@@ -429,11 +464,39 @@ local Config = {
         NotHitCalls = { ["RE/EnemyPlaces"] = true, ["EnemyPlaces"] = true },
         -- Hit storm (9.2). Also taken from vihieufarm, NOT measured: it hits only while the held tool's attribute
         -- "WeaponType" is one of these; a tool without that attribute counts as a weapon unless its ToolTip is "Gun".
-        WeaponAttr = "WeaponType", WeaponTypes = { Melee = true, Sword = true, ["Blox Fruit"] = true, DevilFruit = true },
+        -- 9.2i: "Demon Fruit" read from the user's self-test (9.2h, Delta, Dec 2026): Kitsune-Kitsune has WeaponType
+        -- "Demon Fruit" and ToolTip "Blox Fruit". 9.2h's list lacked it, so the storm stood still with the fruit in hand.
+        WeaponAttr = "WeaponType", WeaponTypes = { Melee = true, Sword = true, ["Blox Fruit"] = true, DevilFruit = true, ["Demon Fruit"] = true },
         -- vihieufarm puts every BasePart of every mob in range into one RegisterHit. Caps here only bound the table size.
+        -- 9.2i: StormMaxMobs and StormPairsPerCall are the defaults of Farm > Multi-hit "Most enemies per hit" and
+        -- "Body parts per hit call" (State.hitMaxMobs / State.hitPairs), used by the storm and by fast attack.
         StormMaxParts = 20, StormMaxMobs = 40,
+        -- 9.2h, my choice (not measured): {model, part} pairs in one storm call. Every mob in range keeps one part (its
+        -- Head, else its root, as vihieufarm's auto melee sends one part per mob); more parts only while the call stays
+        -- under this. 9.2g sent up to 40 x 20 = 800 pairs per call, several calls a frame, when One Click pulled every
+        -- kind of mob together: crowds then got the biggest calls of all.
+        StormPairsPerCall = 60,
         -- vihieufarm calls Net:RemoteEvent("RegisterHit", true) before hitting; the hub calls it only while RegisterHit is missing
         EnsureFn = "RemoteEvent", EnsureName = "RegisterHit",
+    },
+    -- 9.2i "Best measured" weapon (Farm > Weapon). All numbers my choice, not measured: each owned type is held for
+    -- TrialSeconds of hitting (time counts only while hit calls go out), its damage per second per enemy is read from
+    -- HP drops; damage of the weapon before arrives late, so the first Settle s after a switch do not count; a type
+    -- with no damage after ZeroCut s is given up (0); a trial that cannot run for Timeout s is skipped.
+    BestWeapon = { Types = { "Melee", "Sword", "Devil Fruit" }, TrialSeconds = 4, Settle = 0.6, ZeroCut = 1.2, Timeout = 30, RecheckMinutes = 10 },
+    -- 9.2i skills on bosses and crowds (Farm > Skills on bosses and crowds). The skill bar path is recalled from public
+    -- scripts and UNVERIFIED: PlayerGui.Main.Skills.<tool name>.<key>, with a frame "Cooldown" that is wider than 0
+    -- while the key cools down. Used only when it is there; else every key waits Cooldown s after a press (my choice).
+    -- Keys per weapon type (my choice): no V or F, on many fruits those transform or fly instead of hitting.
+    FarmSkills = {
+        Gui = { "Main", "Skills" }, CooldownFrame = "Cooldown",
+        Keys = { Melee = { "Z", "X", "C" }, Sword = { "Z", "X" }, ["Devil Fruit"] = { "Z", "X", "C" }, Gun = { "Z", "X" } },
+        Cooldown = 6, Range = 60, GroupRadius = 20, Crowd = 4, KeyHold = 0.1, Gap = 0.3,
+    },
+    -- 9.2h: farm points over the sea (user: "auto farm level just drags you in water, which you die")
+    FarmWater = {
+        Plane = "WaterBase-Plane", -- workspace.Map child that is the sea (recalled, unverified; the sea code reads the same part)
+        Above = 8,                 -- my choice: studs your root stays over the water where no land or deck is under the point
     },
     MaxNormalLevel = 2800,
     -- One Click early boost, asked by the user (Dec 2026): from level 10, farm the mobs of the level 150 quest (without
@@ -446,24 +509,106 @@ local Config = {
     TpReset = { MinDistance = 2500, Interval = 0.5, Arrive = 2000, MaxTries = 12,
         -- 9.2f: the user saw it put them in the water. It now dies only over land: the island point (workspace._WorldOrigin
         -- .Locations children, SpawnLocations) nearest to the goal, checked by a ray down that must hit ground, not water.
-        -- One death per trip; respawn wait up to RespawnWait s. Saves at least MinSaving studs or it flies.
-        RespawnWait = 12, MinSaving = 1500, RayHeight = 900,
+        -- One death per trip. Saves at least MinSaving studs or it flies. RespawnWait: the most it waits for the new
+        -- character, the default of Farm > "Respawn wait" (State.tpRespawnWait). 9.2h: 20 s (was 12, and a slower respawn
+        -- was then taken for success: the dead body was still held on the island); uncalibrated, the game's respawn
+        -- time is not measured here (vihieufarm waits 8 s after its own reset).
+        RespawnWait = 20, MinSaving = 1500, RayHeight = 900,
         -- 9.2g: "islands only": the goal must lie within IslandRadius of an island (workspace.Map island models,
         -- _WorldOrigin.Locations, SpawnLocations); trips anywhere else fly. Only island trips use it (World > Teleport
         -- to island, the farm's flights to quests and mob spawns), never gifts, chimneys, Santa, sea or bosses.
         IslandRadius = 1500,
-        -- Two ways to die there; "Auto" tries both and keeps the one after which you respawned on the island:
-        --   "Die there"  vihieufarm's BTP: put the body on the island, Health = 0, keep the body there until the respawn
-        --   "Set spawn"  stand on the island StandTime s, then CommF_(SetSpawnCommand), then die. The command name is
-        --                recalled from older public scripts (it is not in vihieufarm) and unverified.
-        SetSpawnCommand = "SetSpawnPoint", StandTime = 1.2, PulledBack = 40,
+        -- 9.2h: three ways, tried in this order by "Auto", one per trip; the first after which you respawn on that
+        -- island is kept per place id in File. What is known (Dec 2026): vihieufarm resets with Humanoid.Health = 0 (its
+        -- auto reset; BTP() also keeps the body on the target), gbzyuu's Sea 1 module reads LocalPlayer.Data
+        -- .LastSpawnPoint and .SpawnPoint (strings, inferred) and sends a request, whose remote is not readable, to make
+        -- SpawnPoint = LastSpawnPoint (pirates only). Nothing on disk says how the game picks where you respawn.
+        --   "Die there"    put the body on the island's ground, Health = 0, keep the body there until the respawn
+        --   "Touch spawn"  stand on the island's spawn object (_WorldOrigin[PlayerSpawns][team] parts, recalled and
+        --                  unverified, or a SpawnLocation), firetouchinterest it, wait StandTime s, then die there
+        --   "Set spawn"    the same, then CommF_(SetSpawnCommand) before dying. The command name is recalled from older
+        --                  public scripts (in neither vihieufarm nor gbzyuu) and unverified.
+        -- Death: Health = 0; still alive after DeathFallback s: ChangeState(Dead), then BreakJoints(). The child of
+        -- _WorldOrigin.Locations named "Sea" is no island (vihieufarm's island list skips it).
+        Methods = { "Die there", "Touch spawn", "Set spawn" },
+        SetSpawnCommand = "SetSpawnPoint", StandTime = 1.2, PulledBack = 40, DeathFallback = 1.5,
+        PlayerSpawns = "PlayerSpawns", LocationsSkip = { Sea = true },
         File = "BFHub_tpreset.json" },
+    -- 9.2h water safety for every trip (movement layer), asked by the user (Dec 2026: "auto farm level just drags you in
+    -- water, which you die"). The sea level is workspace.Map["WaterBase-Plane"] (its top; searched in the whole map, and
+    -- again every 5 s while it is not streamed in), else the last ray that hit Water, else DefaultY (assumed, logged).
+    -- "Under a point" is a ray down ProbeDepth studs through collidable parts (your character, _WorldOrigin, Enemies and
+    -- Characters ignored; boats count as ground): land when it hits something solid above the sea level.
+    --   crossing: while there is no land under you or Lookahead studs ahead and the goal is more than NearDest studs away
+    --             (flat), you fly at least Height studs above the sea (straight up first when lower)
+    --   the goal: never less than MinClear studs above the sea unless the ray finds land under it (the boat seat and the
+    --             Sea tab's own spots keep their height)
+    --   holding:  when a trip ends over the sea (a farm switched off, One Click stopped, Panic) you float where you are
+    --             until you move, a new trip starts or HoldTime s pass; pull-back pauses hold you in place too.
+    -- The numbers are this hub's choice, uncalibrated.
+    -- 9.2i, the user's Delta log (Sea 3, Christmas): "the trip ended over the sea at (-1506, -5729, -13937) (sea at Y
+    -- -6293, from Map.WaterBase-Plane)" while the self test read the sea at Y -20: a second WaterBase-Plane far below
+    -- (most likely in workspace.Map[ChimneyRooms], where a chimney delivery puts you) was taken for the sea. Planes in
+    -- ChimneyRooms never count; a plane more than FarBelow studs under the highest one seen is no sea either; and you
+    -- are never held over the sea while more than FarBelow studs under it or inside a chimney room. The folder name is
+    -- from the coordinator's reading of that log (unverified); FarBelow and RoomMargin are this hub's choice, unverified.
+    WaterSafe = { Height = 50, MinClear = 6, NearDest = 150, Lookahead = 40, ProbeDepth = 3000, HoldTime = 120, Moved = 6,
+        DefaultY = 0, ChimneyRooms = "ChristmasChimneyRooms", FarBelow = 200, RoomMargin = 10 },
+    -- 9.2i anti snap-back speed, kept for the session and per place id in File (the user's Delta log, Sea 3, Dec 2026:
+    -- "16 pull-backs this session", every long trip stepped down 350 > 297 > 252 and the next one began at 350 again).
+    -- 3 pull-backs within 10 s: Step times the speed, never under Floor. Each trip starts at the last speed that held;
+    -- a clean trip (no pull-back, at least CleanTrip studs flown at that speed) raises it by Rise, never above your
+    -- travel speed. Step and Floor are 9.2h's numbers; Rise (the coordinator's example, +5 %) and CleanTrip are this
+    -- hub's choice; all uncalibrated and unverified.
+    AntiSnap = { Step = 0.85, Floor = 150, Rise = 0.05, CleanTrip = 1000, File = "BFHub_snapback.json" },
+    -- 9.2h portals: CommF_:InvokeServer(Command, Vector3) as vihieufarm calls it (read Dec 2026; untrusted third-party code:
+    -- every position below and the command are from it, unverified). Its quest table asks for an entrance when the quest
+    -- giver is far away (Sea 1 sky and underwater quests: more than 10000 studs, Cursed Ship quests: more than 500), waits
+    -- 0.1-0.5 s and flies the last few hundred studs; it passes the entrance next to where it wants to be, so this expects
+    -- the server to put you near `at`. Every quest, farm and island trip uses it (movement layer, Farm > "Use portals"):
+    -- when the goal lies within `radius` of an entrance and you are outside it, it asks once, holds you still up to Wait s
+    -- for the move, then flies on. Not moved: it flies, and that entrance waits FailCooldown s (doubled after each further
+    -- failure, at most 1800 s). The radii, MinTrip and MinSaving are this hub's choice, uncalibrated.
+    Portals = { Command = "requestEntrance", MinTrip = 3000, MinSaving = 1500, Wait = 4, Cooldown = 15, FailCooldown = 120,
+        List = {
+            -- vihieufarm 2029 (Shanda quest, level 475), 10191 "Sky"
+            { sea = "Sea 1", name = "Upper Skylands", at = Vector3.new(-7894.6176757813, 5547.1416015625, -380.29119873047), radius = 2500 },
+            -- vihieufarm 2019 (God's Guard quest, level 450, asked only from more than 10000 studs away), 2605 (Angel Wings)
+            { sea = "Sea 1", name = "Skylands (God's Guard)", at = Vector3.new(-4607.82275, 872.54248, -1667.55688), radius = 800 },
+            -- vihieufarm 1999 and 2009 (Fishman quests, levels 375-449), 10193 "UnderWater"
+            { sea = "Sea 1", name = "Underwater City", at = Vector3.new(61163.8515625, 11.6796875, 1819.7841796875), radius = 3000 },
+            -- vihieufarm 10195 "SwanRoom"
+            { sea = "Sea 2", name = "Swan's room", at = Vector3.new(2285, 15, 905), radius = 300 },
+            -- vihieufarm 2167-2197 (Ship Deckhand to Ship Officer quests, levels 1250-1349), 2641, 10197, 10473, 11537
+            { sea = "Sea 2", name = "Cursed Ship", at = Vector3.new(923.21252441406, 126.9760055542, 32852.83203125), radius = 2000 },
+            -- vihieufarm 4561, 10199, 11891 "Castle On The Sea"
+            { sea = "Sea 3", name = "Castle on the Sea", at = Vector3.new(-5097.93164, 316.447021, -3142.66602), radius = 1000 },
+            -- vihieufarm 5693, 6101, 10201, 11702 "Mansion Cafe"
+            { sea = "Sea 3", name = "Mansion Cafe", at = Vector3.new(-12471.169921875, 374.94024658203, -7551.677734375), radius = 1500 },
+            -- vihieufarm 6073, 7010, 10203 "Hydra Teleport"
+            { sea = "Sea 3", name = "Hydra", at = Vector3.new(5643.4526367188, 1013.0858154297, -340.51025390625), radius = 1000 },
+            -- vihieufarm 6114, 10205 "Canvendish Room"
+            { sea = "Sea 3", name = "Cavendish room", at = Vector3.new(5314.5463867188, 22.562219619751, -127.06755065918), radius = 300 },
+            -- vihieufarm 10207 "Temple of Time" (8085 asks for (28286, 14895, 103))
+            { sea = "Sea 3", name = "Temple of Time", at = Vector3.new(28310.0234, 14895.1123, 109.456741), radius = 3000 },
+        } },
     SecretLevelsText = "secret levels available",
     XpCodes = {
         { "SUB2GAMERROBOT_EXP1", 30 }, { "EASTEREXP", 20 }, { "LIGHTNINGABUSE", 20 }, { "SUB2CAPTAINMAUI", 20 }, { "Axiore", 20 }, { "Bluxxy", 20 }, { "JCWK", 20 }, { "TantaiGaming", 15 },
         { "Sub2Fer999", 20 }, { "Enyu_is_Pro", 20 }, { "Magicbus", 20 }, { "Starcodeheo", 20 }, { "StrawHatMaine", 20 }, { "THEGREATACE", 20 },
         { "SUB2NOOBMASTER123", 20 }, { "Sub2Daigrock", 15 }, { "Sub2OfficialNoobie", 20 }, { "kittgaming", 20 },
     },
+    -- 9.2i: what a Redeem answer means (lower case, plain text). Refused: dropped for good, kept per account in
+    -- XpCodesDroppedFile. "must be exactly" and "already used" are the server's own words in the user's Delta log (Dec 2026:
+    -- 'Code "EASTEREXP" already used.', "Code must be exactly 12 characters.", which 9.2h counted as sent); the other
+    -- refusals are recalled, unverified. Redeemed: recalled words, unverified (no success answer has been seen), and
+    -- only without a word of XpCodeUnsure. Any other answer counts as unclear: the next code waits this code's minutes
+    -- (it may have worked) and this one is asked again then; after XpCodeTries unclear answers it is dropped too.
+    XpCodeRefused = { "must be exactly", "already used", "already redeemed", "invalid", "expired", "not found", "doesn't exist", "does not exist", "not valid" },
+    XpCodeUnsure = { "not", "n't", "fail", "error" },
+    XpCodeRedeemed = { "success", "redeemed", "claimed", "activated" },
+    XpCodeTries = 2,
+    XpCodesDroppedFile = "BFHub_codes_dropped_%s.json",
     -- Lighting.Sky.MoonTextureId asset id(s) shown on a full moon. Unverified; add ids if it never triggers.
     FullMoonTextures = { "9709149431" },
     TempleOfTimePatterns = { "temple of time", "templeoftime" },
@@ -481,9 +626,38 @@ local Config = {
         FreeFruitStart = 1798174800,                              -- 2026-12-25 05:00 UTC (guides)
         FreeFruitEnd = 1798340400,                                -- 2026-12-27 03:00 UTC (guides)
         EventEnd = 1799038800,                                    -- 2027-01-04 05:00 UTC (guides)
+        -- 9.2i, my choice: seconds an enemy gets when one of its kind (same folder and name) took no damage at all before
+        -- (user's log, 9.2h: Workspace.ChimneyElves.Elf, 10 s without damage); others keep 10 s
+        DeadKindTry = 3,
         -- Names of the enemies that come out of gifts, from fan guides (Dec 2026): Boxed Snowman, Present Goon, Runaway Elf.
         -- Present Thief: seen on the user's screenshot at the North Pole (Lv. 1790)
         EnemyTokens = { "boxed snowman", "present goon", "runaway elf", "present thief", "krampus", "elf", "christmas", "festive" },
+        -- 9.2h, the user: "make auto chimney delivery and auto collect north pole gift prioritied" (the hub's feature for
+        -- the second is "Auto grab the free North Pole fruit"). While one of these has work it pauses every farm mode and
+        -- Auto open gifts (their toggles go off), and turns back on what it paused when the work is done.
+        -- Order, first wins: the free fruit can be missed (it lies on the ground for anyone, and the free-fruit window
+        -- ends), a chimney batch waits for you at Santa (no timer known), so the fruit goes first. A raid in progress
+        -- (it has its own timer) is never interrupted: both wait for it. My choice, change the order here.
+        Priority = { "free fruit", "chimney delivery" },
+        -- 9.2h, from the user's 9.2h log (Sea 3, Candy Cane): Models SealedKingPresent, Gift, GiftRare, Present and
+        -- GiftLegendary and a Part GiftAnchor in Workspace.Map.ChristmasChimneyRooms.ChimneyRoom, about 6190 studs from the
+        -- player; water safety once held the player at (-1506, -5729, -13937), under the map. The folder path is read from
+        -- that log. That going down a chimney puts you in such a room, and what the room wants, is unverified.
+        RoomFolder = { "Map", "ChristmasChimneyRooms" },
+        RoomPatterns = { "chimneyroom" },                         -- a room's own name ("ChimneyRoom" in that log)
+        RoomAnchorPatterns = { "anchor" },                        -- visited after the presents ("GiftAnchor" in that log)
+        -- my choices, unverified: studs around a room's box that still count as inside, and the shortest move that is the
+        -- game's (not the hub's own steps down a chimney)
+        RoomMargin = 8, RoomJump = 150,
+        -- 9.2h Learn Christmas calls, my choices (not game data, unverified): how long after you reach Santa, a chimney or a
+        -- present (or your gift tools change) the game's calls are recorded, how near counts as "at", the words that make
+        -- a call look like Christmas, and the file the calls are saved to (the executor's workspace folder)
+        LearnSeconds = 10,
+        LearnNear = { santa = 15, chimney = 10, present = 10 },
+        LearnWords = { "santa", "chimney", "gift", "present", "christmas", "xmas", "candy", "deliver", "batch", "sleigh" },
+        LearnFile = "BFHub_christmas_calls.txt",
+        -- names that make a value a Candy candidate in the Christmas report (my choice; the user's log: "Candy: not found")
+        CandyWords = { "candy", "cane", "christmas", "xmas", "gift", "present", "festive" },
     },
 
     -- Raid data. Recalled from public scripts, unverified on a live build.
@@ -491,7 +665,19 @@ local Config = {
         Chips = { "Flame", "Ice", "Quake", "Light", "Dark", "String", "Rumble", "Magma", "Human: Buddha", "Sand", "Bird: Phoenix", "Dough" },
         SelectCmd = { "RaidsNpc", "Select" },          -- then the chip name
         ChipTool = "microchip",                          -- substring of the chip tool name
-        SummonPatterns = { "raidsummon" },               -- ClickDetectors whose parents contain this
+        -- ClickDetectors whose parents contain these, best first. vihieufarm presses Map.CircleIsland.RaidSummon2 (Sea 2) and
+        -- Map["Boat Castle"].RaidSummon2 (Sea 3) for chip raids, and Map.CircleIsland.RaidSummon for the Law raid only:
+        -- 9.2g took the first "raidsummon" it met, which could be the Law button, so the raid never started.
+        SummonPatterns = { "raidsummon2", "raidsummon" },
+        -- 9.2h: "a raid is running" = the raid timer on your screen. vihieufarm reads PlayerGui.Main.TopHUDList.RaidTimer.Visible,
+        -- older public scripts PlayerGui.Main.Timer.Visible. Recalled from those scripts, unverified on a live build: the
+        -- Raids tab status and the Test tab say which one this build has. With neither, raid islands near you decide.
+        TimerPaths = { "Main.TopHUDList.RaidTimer", "Main.Timer" },
+        -- only raid islands this close to you count (vihieufarm's 4500): other players' raids have islands of their own
+        IslandRange = 4500,
+        -- after a press of the summon button the raid must show up within this many seconds, or the press failed
+        StartTimeout = 40,
+        MaxFailedStarts = 3,
         AwakenCheck = { "Awakener", "Check" },
         AwakenDo = { "Awakener", "Awaken" },
     },
@@ -661,6 +847,41 @@ local State = {
     srvMin = 1, srvMax = 20,
     autoHopMin = 0, autoRejoinMin = 0, autoMacroMin = 0, autoEquipSec = 0, autoResetMin = 0, autoStopMin = 0,
 }
+-- 9.2h: new settings go below the marker of their area, one field per line (several agents edit this file at once)
+-- [defaults: teleport]
+State.waterSafe = true
+State.portals = true
+State.tpRespawnWait = Config.TpReset.RespawnWait
+
+-- [defaults: sea]
+State.seaStart = false -- 9.2i Sea > Start (one tap)
+
+-- [defaults: hitting and farm]
+-- 9.2i multi-hit: every enemy in range goes into each hit call (Farm > Multi-hit), at most hitMaxMobs enemies and
+-- hitPairs {model, part} pairs per call (defaults: Config.HitKey.StormMaxMobs / StormPairsPerCall)
+State.hitAll = true
+State.hitMaxMobs = Config.HitKey.StormMaxMobs
+State.hitPairs = Config.HitKey.StormPairsPerCall
+-- 9.2i best weapon: measured again every bestEvery minutes while "Weapon" is "Best measured"
+State.bestEvery = Config.BestWeapon.RecheckMinutes
+-- 9.2i skills on bosses (max HP >= State.bossMinHP) and crowds (skillCrowd enemies around the target)
+State.farmSkills = false
+State.skillCrowd = Config.FarmSkills.Crowd
+
+-- [defaults: christmas]
+State.learnXmas = false -- Christmas > Learn Christmas calls (needs the namecall hook)
+
+-- [defaults: self test]
+State.testBuy = false
+
+-- [defaults: compatibility]
+
+-- [defaults: pvp and raid]
+State.silentMode = "Auto"
+State.silentGuns = true
+State.silentWide = false
+State.silentLinger = 0.3
+
 
 local Loops = {}
 local function startLoop(name, interval, fn)
@@ -709,6 +930,109 @@ local function getHum()
 end
 local function isFiniteVec(v)
     return isFiniteNum(v.X) and isFiniteNum(v.Y) and isFiniteNum(v.Z)
+end
+-- 9.2i seats. Blox Fruits boats sit you on a Part named "VehicleSeat" (the user's Sea diagnose, Dec 2026: "seat Part
+-- VehicleSeat" on all 6 boats in workspace.Boats), not on a VehicleSeat object. A Part has no Occupant, Throttle or
+-- MaxSpeed (reading Occupant threw "Occupant is not a valid member of Part" and stopped boat fly and Auto sea event),
+-- and Humanoid.SeatPart can stay empty on it. Seat-only properties are read only from a real Seat / VehicleSeat.
+function X.isSeat(p) return typeof(p) == "Instance" and (p:IsA("VehicleSeat") or p:IsA("Seat")) end
+function X.seatProp(seat, prop)
+    if not X.isSeat(seat) then return nil end
+    local ok, v = pcall(function() return seat[prop] end)
+    if ok then return v end
+    return nil
+end
+-- the two parts a weld or constraint joins; nothing for other objects or a joint that is switched off
+function X.jointEnds(j)
+    local ok, a, b = pcall(function()
+        if j:IsA("JointInstance") or j:IsA("WeldConstraint") then
+            if j.Enabled == false then return nil, nil end
+            return j.Part0, j.Part1
+        end
+        if j:IsA("Constraint") then
+            if j.Enabled == false then return nil, nil end
+            local a0, a1 = j.Attachment0, j.Attachment1
+            return a0 and a0.Parent, a1 and a1.Parent
+        end
+        return nil, nil
+    end)
+    if ok and typeof(a) == "Instance" and typeof(b) == "Instance" then return a, b end
+    return nil, nil
+end
+-- the boat (a child of workspace.Boats) that holds this part
+function X.boatOfPart(p)
+    local folder = Workspace:FindFirstChild("Boats")
+    if not (typeof(p) == "Instance" and folder and p:IsDescendantOf(folder)) then return nil end
+    local b = p
+    while b.Parent and b.Parent ~= folder do b = b.Parent end
+    return b.Parent == folder and b or nil
+end
+-- Seated on a boat, one of: Humanoid.SeatPart; Humanoid.Sit with your root near a boat's seat part (vihieufarm checks
+-- Humanoid.Sit only); a weld or constraint that joins your character to a boat (how a script-made seat holds you).
+-- Returns the seat part, its boat (nil for a seat outside workspace.Boats) and how ("SeatPart", "Sit" or "weld").
+function X.seatedOn(hum)
+    hum = hum or getHum()
+    if not hum then return nil end
+    local sp = hum.SeatPart
+    if sp then return sp, X.boatOfPart(sp), "SeatPart" end
+    local char = hum.Parent
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local folder = Workspace:FindFirstChild("Boats")
+    if not (hrp and folder) then return nil end
+    local function joined(j) -- the boat part a joint ties your character to
+        local a, b = X.jointEnds(j)
+        if not a then return nil end
+        local inA, inB = a:IsDescendantOf(char), b:IsDescendantOf(char)
+        if inA == inB then return nil end
+        return inA and b or a
+    end
+    local sit, reach = hum.Sit, Config.SeaEvent.SitReach
+    local best, bestD, bestBoat
+    for _, boat in ipairs(folder:GetChildren()) do
+        local seat = X.boatSeatOf and X.boatSeatOf(boat)
+        if seat then
+            for _, j in ipairs(seat:GetChildren()) do
+                if joined(j) then return seat, boat, "weld" end
+            end
+            if sit then
+                local d = (seat.Position - hrp.Position).Magnitude
+                if d <= reach and (not bestD or d < bestD) then best, bestD, bestBoat = seat, d, boat end
+            end
+        end
+    end
+    if best then return best, bestBoat, "Sit" end
+    for _, list in ipairs({ hrp:GetChildren(), char:GetChildren() }) do
+        for _, j in ipairs(list) do
+            local other = joined(j)
+            local boat = other and X.boatOfPart(other)
+            if boat then return (X.boatSeatOf and X.boatSeatOf(boat)) or other, boat, "weld" end
+        end
+    end
+    return nil
+end
+-- someone else sits on this seat: Occupant on a real seat; on a seat part, another character joined to it or sitting on it
+function X.seatTaken(seat, hum)
+    if not seat then return false end
+    if X.isSeat(seat) then
+        local occ = X.seatProp(seat, "Occupant")
+        return occ ~= nil and occ ~= hum
+    end
+    local mine = hum and hum.Parent
+    for _, j in ipairs(seat:GetChildren()) do
+        local a, b = X.jointEnds(j)
+        local other = (a == seat and b) or (b == seat and a) or nil
+        if other and not (mine and other:IsDescendantOf(mine)) then
+            local m = other:FindFirstAncestorOfClass("Model")
+            if m and m:FindFirstChildOfClass("Humanoid") then return true end
+        end
+    end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local c = plr ~= LocalPlayer and plr.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        local r = c and c:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Sit and (r.Position - seat.Position).Magnitude <= Config.SeaEvent.SitReach then return true end
+    end
+    return false
 end
 local function copyText(s)
     if Cap.clipboard then
@@ -803,6 +1127,367 @@ local function stepToward(hrp, goalCF, speed, dt)
     return false
 end
 
+-- Water safety for every trip (Config.WaterSafe, Farm > "Stay above the sea")
+X.mv = { hadGoal = false, hold = nil, holds = 0, raised = 0, rises = 0, probeCache = {}, probeN = 0, water = { t = -1e9 } }
+function X.v3s(v) return v and string.format("(%.0f, %.0f, %.0f)", v.X, v.Y, v.Z) or "?" end
+-- 9.2i: which WaterBase-Plane is the sea (Config.WaterSafe). The user's Delta log (Sea 3, Christmas): "the trip ended
+-- over the sea at (-1506, -5729, -13937) (sea at Y -6293, from Map.WaterBase-Plane)" while the self test had read
+-- the sea at Y -20: 9.2h took the first plane of that name anywhere in the map, and once the one at Y -20 was gone
+-- (streamed out) that was a second one far below, most likely in a chimney room. Now the planes are the children of
+-- workspace.Map with that name (none: the first one in each child of the map), never one in Map[ChimneyRooms], and
+-- never one more than FarBelow studs under the highest plane seen this session. For a point: the highest plane whose
+-- extent (X and Z) holds it, else the highest plane, else the highest one seen earlier.
+function X.mv.rooms()
+    local map = Res.Map()
+    local ok, f = pcall(function() return map and map:FindFirstChild(Config.WaterSafe.ChimneyRooms) end)
+    return ok and f or nil
+end
+function X.mv.planes()
+    local W, now = X.mv.water, os.clock()
+    local fresh = W.list ~= nil and now - W.t < (#W.list > 0 and 30 or 5)
+    if fresh then for _, p in ipairs(W.list) do if not p.Parent then fresh = false break end end end
+    if fresh then return W.list end
+    W.t = now
+    local name, rooms, found = Config.FarmWater.Plane, Config.WaterSafe.ChimneyRooms, {}
+    local map = Res.Map()
+    local okK, kids = pcall(function() return map and map:GetChildren() or {} end)
+    kids = okK and kids or {}
+    for _, c in ipairs(kids) do
+        if c.Name == name and c:IsA("BasePart") then found[#found + 1] = c end
+    end
+    if #found == 0 then
+        for _, c in ipairs(kids) do
+            if c.Name ~= rooms then
+                local ok, p = pcall(function() return c:FindFirstChild(name, true) end)
+                if ok and p and p:IsA("BasePart") then found[#found + 1] = p end
+            end
+        end
+    end
+    W.list = {}
+    for _, p in ipairs(found) do
+        local ok, top = pcall(function() return p.Position.Y + p.Size.Y / 2 end)
+        if ok and top == top then
+            W.list[#W.list + 1] = p
+            if not W.mainY or top > W.mainY then W.mainY = top end
+        end
+    end
+    return W.list
+end
+-- the plane that is the sea at pos (nil: where you are): the part and its top
+function X.mv.planeAt(pos)
+    local W, cfg = X.mv.water, Config.WaterSafe
+    if not pos then
+        local hrp = getHRP()
+        pos = hrp and hrp.Position
+    end
+    local inPart, inTop, anyPart, anyTop
+    for _, p in ipairs(X.mv.planes()) do
+        local ok, top, inside = pcall(function()
+            local t = p.Position.Y + p.Size.Y / 2
+            if not pos then return t, false end
+            local lp = p.CFrame:PointToObjectSpace(pos)
+            return t, math.abs(lp.X) <= p.Size.X / 2 and math.abs(lp.Z) <= p.Size.Z / 2
+        end)
+        if ok and top == top and not (W.mainY and top < W.mainY - cfg.FarBelow) then
+            if inside and (not inTop or top > inTop) then inPart, inTop = p, top end
+            if not anyTop or top > anyTop then anyPart, anyTop = p, top end
+        end
+    end
+    if inPart then return inPart, inTop end
+    return anyPart, anyTop
+end
+function X.mv.waterLevel(pos)
+    local W = X.mv.water
+    local _, top = X.mv.planeAt(pos)
+    if top then return top, "Map.WaterBase-Plane" end
+    if W.mainY then return W.mainY, "Map.WaterBase-Plane, seen earlier" end
+    if W.seenY then return W.seenY, "a ray that hit Water" end
+    if not W.warned then
+        W.warned = true
+        Log.add("warn", string.format("water safety: no WaterBase-Plane in workspace.Map and no ray hit Water yet: the sea is assumed at Y %d (not measured)", Config.WaterSafe.DefaultY))
+    end
+    return Config.WaterSafe.DefaultY, "assumed"
+end
+-- inside a Christmas chimney room: X.inChimneyRoom when another part of the hub has it, else the boxes of the
+-- children of Map[ChimneyRooms] (each one's parts, RoomMargin studs wider), measured again every 10 s
+function X.mv.inRoom(pos)
+    if X.inChimneyRoom then
+        local ok, r = pcall(X.inChimneyRoom, pos)
+        if ok and r then return true end
+    end
+    local f = X.mv.rooms()
+    if not f then return false end
+    local R, now = X.mv.roomBoxes, os.clock()
+    if not R or R.f ~= f or now - R.t > 10 then
+        R = { f = f, t = now, boxes = {} }
+        X.mv.roomBoxes = R
+        local okC, kids = pcall(function() return f:GetChildren() end)
+        for _, c in ipairs(okC and kids or {}) do
+            local lo, hi
+            local function add(p)
+                local okP, cp, h = pcall(function() return p.Position, p.Size.Magnitude / 2 end)
+                if not okP then return end
+                local a, b = cp - Vector3.new(h, h, h), cp + Vector3.new(h, h, h)
+                lo = lo and Vector3.new(math.min(lo.X, a.X), math.min(lo.Y, a.Y), math.min(lo.Z, a.Z)) or a
+                hi = hi and Vector3.new(math.max(hi.X, b.X), math.max(hi.Y, b.Y), math.max(hi.Z, b.Z)) or b
+            end
+            if c:IsA("BasePart") then add(c) end
+            local okD, desc = pcall(function() return c:GetDescendants() end)
+            for i, d in ipairs(okD and desc or {}) do
+                if i > 3000 then break end
+                if d:IsA("BasePart") then add(d) end
+            end
+            if lo then R.boxes[#R.boxes + 1] = { lo = lo, hi = hi } end
+        end
+    end
+    local m = Config.WaterSafe.RoomMargin
+    for _, b in ipairs(R.boxes) do
+        if pos.X >= b.lo.X - m and pos.X <= b.hi.X + m and pos.Y >= b.lo.Y - m and pos.Y <= b.hi.Y + m
+            and pos.Z >= b.lo.Z - m and pos.Z <= b.hi.Z + m then return true end
+    end
+    return false
+end
+-- no sea to keep you out of: more than FarBelow studs under the sea there, or inside a chimney room
+function X.mv.deep(pos)
+    return pos.Y < X.mv.waterLevel(pos) - Config.WaterSafe.FarBelow or X.mv.inRoom(pos)
+end
+-- solid ground under pos: land (boats count) or a chimney room's floor
+function X.mv.dry(pos)
+    local kind = X.mv.under(pos)
+    return kind == "land" or kind == "room"
+end
+-- what is under a point: "land" (solid above the sea; boats count), "room" (9.2i: a Christmas chimney room, never
+-- the sea), "water" or "none"
+function X.mv.under(pos)
+    local cfg, M, now = Config.WaterSafe, X.mv, os.clock()
+    local key = math.floor(pos.X / 16) .. "," .. math.floor(pos.Y / 16) .. "," .. math.floor(pos.Z / 16)
+    local c = M.probeCache[key]
+    if c and now - c.t < 1 then return c.kind, c.y end
+    if M.inRoom(pos) then
+        M.probeCache[key] = { t = now, kind = "room" }
+        return "room", nil
+    end
+    local ignore = {}
+    if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
+    for _, n in ipairs({ "_WorldOrigin", "Enemies", "Characters" }) do
+        local f = Workspace:FindFirstChild(n)
+        if f then ignore[#ignore + 1] = f end
+    end
+    if X.waterPlatform then ignore[#ignore + 1] = X.waterPlatform end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignore
+    pcall(function() params.RespectCanCollide = true end)
+    local ok, r = pcall(function() return Workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -cfg.ProbeDepth, 0), params) end)
+    local kind, y = "none", nil
+    if ok and r then
+        y = r.Position.Y
+        local rooms = M.rooms()
+        local okR, inRooms = pcall(function() return rooms ~= nil and r.Instance ~= nil and r.Instance:IsDescendantOf(rooms) end)
+        if okR and inRooms then
+            kind = "room"
+        elseif r.Material == Enum.Material.Water then
+            M.water.seenY, kind = y, "water"
+        else
+            kind = y > M.waterLevel(pos) + 0.5 and "land" or "water"
+        end
+    end
+    M.probeN = M.probeN + 1
+    if M.probeN > 400 then M.probeCache, M.probeN = {}, 0 end
+    M.probeCache[key] = { t = now, kind = kind, y = y }
+    return kind, y
+end
+-- something other than gravity moved the root more than lim studs from pos (gravity only pulls it down)
+function X.mv.jumped(cur, pos, lim)
+    local d = cur - pos
+    return Vector3.new(d.X, 0, d.Z).Magnitude > lim or d.Y > lim
+end
+-- keep the root at pos; with follow, a real move (the server, a teleport) moves the hold there; returns the hold point
+function X.mv.holdAt(hrp, pos, follow)
+    local ok, cur = pcall(function() return hrp.Position end)
+    if not ok then return pos end
+    if follow and X.mv.jumped(cur, pos, follow) then pos = cur end
+    pcall(function()
+        if (cur - pos).Magnitude > 0.05 then hrp.CFrame = CFrame.new(pos) * hrp.CFrame.Rotation end
+        hrp.AssemblyLinearVelocity = Vector3.zero
+    end)
+    return pos
+end
+-- where to fly this frame: the goal, or a point at the safe height while the way crosses the sea; true = the goal
+function X.mv.safeAim(g, pos, cf)
+    if not State.waterSafe then return cf, true end
+    local cfg, M = Config.WaterSafe, X.mv
+    local dest, rot = cf.Position, cf.Rotation
+    local W = M.waterLevel(dest)
+    local destSafe = dest
+    if dest.Y < W + cfg.MinClear and g.key ~= "boatseat" and string.sub(g.key, 1, 3) ~= "sea" and not M.dry(dest) then
+        destSafe = Vector3.new(dest.X, W + cfg.MinClear, dest.Z)
+        if g.waterRaised == nil then
+            g.waterRaised = true
+            M.raised = M.raised + 1
+            Log.add("info", string.format("water safety: the %s goal %s is at or under the sea (Y %.0f) with no land under it: going to %.0f studs above the sea there instead", g.key, X.v3s(dest), W, cfg.MinClear))
+        end
+    end
+    local flatV = Vector3.new(destSafe.X - pos.X, 0, destSafe.Z - pos.Z)
+    local safeY = M.waterLevel(pos) + cfg.Height
+    if flatV.Magnitude > cfg.NearDest and (pos.Y < safeY or destSafe.Y < safeY) then
+        local ahead = pos + flatV.Unit * cfg.Lookahead
+        if not M.dry(pos) or not M.dry(ahead) then
+            if not g.waterRise then
+                g.waterRise = true
+                M.rises = M.rises + 1
+            end
+            if pos.Y < safeY - 1 then return CFrame.new(Vector3.new(pos.X, safeY, pos.Z)) * rot, false end
+            return CFrame.new(Vector3.new(destSafe.X, math.max(destSafe.Y, safeY), destSafe.Z)) * rot, false
+        end
+    end
+    return CFrame.new(destSafe) * rot, true
+end
+function X.mv.release(why)
+    local h = X.mv.hold
+    X.mv.hold = nil
+    if h then X.mv.lastRelease = why end
+    if h then Log.add("info", string.format("water safety: stopped holding you after %.1f s (%s)", os.clock() - h.t, why)) end
+end
+-- no goal this frame: when a trip just ended over the sea, keep you floating there
+function X.mv.idle()
+    local M, cfg = X.mv, Config.WaterSafe
+    local ended = M.hadGoal
+    M.hadGoal = false
+    if not State.waterSafe then
+        if M.hold then M.release("Stay above the sea is off") end
+        return
+    end
+    local hrp, hum = getHRP(), getHum()
+    if not (hrp and hum) or hum.Health <= 0 or X.tpr.active then M.hold = nil return end
+    -- 9.2i: boarding a boat too (X.sitOnBoat holds you on the seat part for the game's touch; this hold pulled you
+    -- back a few studs, so the touch never came)
+    local free = X.seatedOn(hum) ~= nil or State.fly or (X.waterPlatform ~= nil and X.waterPlatform.Parent ~= nil)
+        or (X.sit ~= nil and os.clock() < (X.sit.waitUntil or 0))
+    local W, src = M.waterLevel(hrp.Position)
+    -- 9.2i: never over the sea far under it or in a chimney room (the user's log: held at Y -5729 in a chimney room,
+    -- with a plane at Y -6293 taken for the sea)
+    local deep = ended and not M.hold and not free and M.deep(hrp.Position)
+    if deep then
+        Log.add("info", string.format("water safety: the trip ended at %s, %s: not held there (the sea is at Y %.0f, from %s)", X.v3s(hrp.Position),
+            M.inRoom(hrp.Position) and "inside a chimney room" or ("more than " .. cfg.FarBelow .. " studs under the sea"), W, src))
+    end
+    if ended and not M.hold and not free and not deep and not M.dry(hrp.Position) then
+        local at = hrp.Position
+        if at.Y < W + cfg.MinClear then at = Vector3.new(at.X, W + cfg.MinClear, at.Z) end
+        M.holds = M.holds + 1
+        M.hold = { pos = at, t = os.clock() }
+        Log.add("info", string.format("water safety: the trip ended over the sea at %s (sea at Y %.0f, from %s): holding you there until you move, a new trip starts or %d s pass", X.v3s(at), W, src, cfg.HoldTime))
+        notifyOnce("waterhold", "Stay above the sea", "Your trip ended over the sea, so you float there. Move to let go (you fall into the water), or start a trip.", "info")
+    end
+    local h = M.hold
+    if not h then return end
+    if free then return M.release("you sit or fly") end
+    -- your own input: walking or jumping after at least one idle frame (a Jump left set by a script, as the Sea tab's
+    -- "stand up" does, is no move of yours)
+    local okM, md = pcall(function() return hum.MoveDirection end)
+    local input = (okM and md and md.Magnitude > 0.1) or hum.Jump
+    if not input then h.idle = true elseif h.idle then return M.release("you moved") end
+    if os.clock() - h.t > cfg.HoldTime then return M.release(cfg.HoldTime .. " s passed") end
+    if M.jumped(hrp.Position, h.pos, cfg.Moved) then
+        -- something else moved you (the server, a teleport): float on there while it is still over the sea
+        if M.dry(hrp.Position) then return M.release("you were moved onto land") end
+        if M.deep(hrp.Position) then return M.release("you were moved far under the sea or into a chimney room") end
+        local p = hrp.Position
+        h.pos = Vector3.new(p.X, math.max(p.Y, W + cfg.MinClear), p.Z)
+    end
+    M.holdAt(hrp, h.pos)
+end
+function X.mv.status()
+    local W, src = X.mv.waterLevel()
+    local M = X.mv
+    local s = string.format("Stay above the sea: %s | sea at Y %.0f (%s; %d water plane(s) in the map, chimney rooms skipped) | %d trips lifted, %d goals raised, held %d times",
+        State.waterSafe and "on" or "off", W, src, #(M.water.list or {}), M.rises, M.raised, M.holds)
+    if M.hold then s = s .. string.format(" | holding you now (%d s left)", math.max(0, math.ceil(Config.WaterSafe.HoldTime - (os.clock() - M.hold.t)))) end
+    return s
+end
+
+-- Portals (Config.Portals, Farm > "Use portals"): one CommF_ request instead of a long flight across the sea
+X.portal = { busy = false, holdPos = nil, cool = {}, fails = {}, uses = 0, worked = 0, last = nil }
+function X.portal.entries()
+    local sea = Config.Places[game.PlaceId]
+    local out = {}
+    for _, e in ipairs(Config.Portals.List) do
+        if sea == nil or e.sea == sea then out[#out + 1] = e end
+    end
+    return out, sea
+end
+-- the entrance for a trip from `from` to `dest`: the goal lies within its radius and you are outside it
+function X.portal.pick(from, dest)
+    local cfg = Config.Portals
+    local trip = (dest - from).Magnitude
+    if trip < cfg.MinTrip then return nil end
+    local best, bd
+    for _, e in ipairs((X.portal.entries())) do
+        local dd = (dest - e.at).Magnitude
+        if dd <= e.radius and (from - e.at).Magnitude > e.radius and trip - dd >= cfg.MinSaving and (not bd or dd < bd) then best, bd = e, dd end
+    end
+    return best, bd
+end
+-- quest, farm and island trips (not raids, the boat seat, the Sea tab, Christmas, follow or orbit)
+function X.portal.usable(g)
+    if not State.portals or State.raidMode or g.noPortal then return false end
+    local k = g.key
+    return k == "travel" or k == "spawn" or k == "spawnwait" or string.sub(k, 1, 5) == "quest" or string.sub(k, 1, 5) == "hover"
+end
+function X.portal.check(g, hrp, dest)
+    local P = X.portal
+    if P.busy or not P.usable(g) then return false end
+    local e = P.pick(hrp.Position, dest)
+    if not e or os.clock() < (P.cool[e.name] or 0) then return false end
+    g.portalTried = g.portalTried or {}
+    if g.portalTried[e.name] then return false end
+    local hum = getHum()
+    if not hum or hum.Health <= 0 or X.seatedOn(hum) then return false end
+    g.portalTried[e.name] = true
+    P.busy, P.holdPos, P.uses = true, hrp.Position, P.uses + 1
+    local from, n, key = hrp.Position, P.uses, g.key
+    task.spawn(function()
+        local cfg = Config.Portals
+        local t0 = os.clock()
+        Log.add("info", string.format("portal #%d: %s (%s) for a %s trip from %s to %s, %.0f studs: CommF_:InvokeServer(%q, %s)",
+            n, e.name, e.sea, key, X.v3s(from), X.v3s(dest), (dest - from).Magnitude, cfg.Command, X.v3s(e.at)))
+        local res = table.pack(invokeCommF(cfg.Command, e.at))
+        local parts = {}
+        for i = 1, math.min(res.n, 4) do parts[#parts + 1] = tostring(res[i]) end
+        local answer, tAns = table.concat(parts, ", "), os.clock() - t0
+        local t1, moved, at = os.clock(), false, nil
+        repeat
+            local r = getHRP()
+            at = r and r.Position
+            if at and (at - e.at).Magnitude <= e.radius then moved = true break end
+            task.wait(0.1)
+        until State.unloaded or os.clock() - t1 > cfg.Wait
+        if moved then
+            P.fails[e.name], P.cool[e.name], P.worked = 0, os.clock() + cfg.Cooldown, P.worked + 1
+            P.last = string.format("%s worked: moved %.0f studs in %.1f s", e.name, (at - from).Magnitude, os.clock() - t0)
+            Log.add("ok", string.format("portal #%d: %s (pcall/answer: %s after %.1f s; now %s, %.0f studs from the entrance, %.0f from the goal)",
+                n, P.last, answer, tAns, X.v3s(at), (at - e.at).Magnitude, (at - dest).Magnitude))
+        else
+            local k = (P.fails[e.name] or 0) + 1
+            local wait = math.min(cfg.FailCooldown * 2 ^ (k - 1), 1800)
+            P.fails[e.name], P.cool[e.name] = k, os.clock() + wait
+            P.last = string.format("%s: the server did not move you (pcall/answer: %s); flying instead, next try in %d s", e.name, answer, wait)
+            Log.add("warn", string.format("portal #%d: %s (you are at %s, %s from the entrance, %.1f s after asking)",
+                n, P.last, X.v3s(at), at and string.format("%.0f studs", (at - e.at).Magnitude) or "?", os.clock() - t0))
+        end
+        X.rb.last, X.rb.dir = nil, nil
+        P.busy, P.holdPos = false, nil
+    end)
+    return true
+end
+function X.portal.status()
+    local P = X.portal
+    if not State.portals then return "Portals: off" end
+    local list, sea = P.entries()
+    return string.format("Portals (%s, %d entrances, from vihieufarm, unverified): %s", tostring(sea or "unknown sea"), #list, P.last or "not used yet")
+end
+
 -- Teleport and reset (Config.TpReset, Farm > "Teleport and reset (islands)")
 X.tpr = { active = false, doneT = -1e9, uses = 0, fails = 0 }
 function X.tpr.recent() return X.tpr.active or os.clock() - X.tpr.doneT < 15 end
@@ -825,35 +1510,48 @@ function X.tpr.ground(pos)
     if hit.Material == Enum.Material.Water then return nil, "water" end
     return hit.Position + Vector3.new(0, 4, 0)
 end
-X.tpr.cache = { t = -1e9, list = {} }
+X.tpr.cache = { t = -1e9, list = {}, probe = "" }
 function X.tpr.islandPoints()
-    local C = X.tpr.cache
+    local C, cfg = X.tpr.cache, Config.TpReset
     if os.clock() - C.t < 60 then return C.list end
-    local list = {}
+    local list, nMap, nLoc, nSkip, nSpawn = {}, 0, 0, 0, 0
     local map = Res.Map()
     for _, c in ipairs(map and map:GetChildren() or {}) do
         if c:IsA("Model") then
             local ok, cf = pcall(function() return c:GetPivot() end)
-            if ok and cf and isFiniteVec(cf.Position) then list[#list + 1] = { name = c.Name, pos = cf.Position } end
+            if ok and cf and isFiniteVec(cf.Position) then
+                list[#list + 1] = { name = c.Name, pos = cf.Position, src = "Map" }
+                nMap = nMap + 1
+            end
         end
     end
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     local loc = wo and wo:FindFirstChild("Locations")
     for _, c in ipairs(loc and loc:GetChildren() or {}) do
-        local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or c:IsA("Model") and c:GetPivot() or nil end)
-        if ok and cf and isFiniteVec(cf.Position) then list[#list + 1] = { name = c.Name, pos = cf.Position } end
+        if cfg.LocationsSkip[c.Name] then
+            nSkip = nSkip + 1
+        else
+            local ok, cf = pcall(function() return c:IsA("BasePart") and c.CFrame or c:IsA("Model") and c:GetPivot() or nil end)
+            if ok and cf and isFiniteVec(cf.Position) then
+                list[#list + 1] = { name = c.Name, pos = cf.Position, src = "Locations" }
+                nLoc = nLoc + 1
+            end
+        end
     end
     for _, sp in ipairs(X.bfs(function(i) return i:IsA("SpawnLocation") end, 5, 200)) do
-        list[#list + 1] = { name = sp.Name, pos = sp.Position }
+        list[#list + 1] = { name = sp.Name, pos = sp.Position, src = "SpawnLocation" }
+        nSpawn = nSpawn + 1
     end
     C.t, C.list = os.clock(), list
+    C.probe = string.format("workspace.Map models %d, _WorldOrigin.Locations %d%s, SpawnLocations %d", nMap, nLoc,
+        nSkip > 0 and (" (" .. nSkip .. " named Sea skipped)") or "", nSpawn)
     return list
 end
 -- where to die for a trip to dest: { pos = ground point, name = island } or nil, why
 function X.tpr.landSpot(dest, from)
     local cfg = Config.TpReset
     local cands = {}
-    for _, p in ipairs(X.tpr.islandPoints()) do cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude } end
+    for _, p in ipairs(X.tpr.islandPoints()) do cands[#cands + 1] = { name = p.name, pos = p.pos, d = (p.pos - dest).Magnitude, src = p.src } end
     table.sort(cands, function(a, b) return a.d < b.d end)
     if not cands[1] or cands[1].d > cfg.IslandRadius then
         return nil, string.format("the goal is not on an island (nearest island point %s)", cands[1] and string.format("%.0f studs away", cands[1].d) or "none found")
@@ -861,127 +1559,498 @@ function X.tpr.landSpot(dest, from)
     local trip = (from - dest).Magnitude
     local why = "no ground found on the island"
     -- the goal's own ground first (you asked for that spot), then the island points around it
-    table.insert(cands, 1, { name = cands[1].name, pos = dest, d = 0 })
+    table.insert(cands, 1, { name = cands[1].name, pos = dest, d = 0, own = true })
     for i = 1, math.min(#cands, 6) do
         local c = cands[i]
         if c.d <= cfg.IslandRadius and trip - (c.pos - dest).Magnitude >= cfg.MinSaving then
             local g, w = X.tpr.ground(c.pos)
-            if g then return { pos = g, name = c.name } end
+            if g then
+                return { pos = g, name = c.name, why = c.own and "the ground under the goal" or string.format("the ground at the %s point %.0f studs from the goal", tostring(c.src), c.d) }
+            end
             why = c.name .. ": " .. tostring(w)
         end
     end
     return nil, why
 end
-X.tpr.good, X.tpr.failed = nil, {}
+X.tpr.good, X.tpr.failed, X.tpr.places, X.tpr.history = nil, {}, {}, {}
+function X.tpr.placeKey() return tostring(game.PlaceId) end
+function X.tpr.known(m) return type(m) == "string" and table.find(Config.TpReset.Methods, m) ~= nil end
 if Cap.files then
     pcall(function()
         local d = isfile(Config.TpReset.File) and HttpService:JSONDecode(readfile(Config.TpReset.File))
-        if type(d) == "table" and (d.good == "Die there" or d.good == "Set spawn") then X.tpr.good = d.good end
+        if type(d) ~= "table" then return end
+        if type(d.places) == "table" then
+            for k, m in pairs(d.places) do if X.tpr.known(m) then X.tpr.places[tostring(k)] = m end end
+        elseif X.tpr.known(d.good) then
+            X.tpr.places[X.tpr.placeKey()] = d.good -- a 9.2g file: one way for every place
+        end
     end)
 end
-function X.tpr.pickMethod()
+X.tpr.good = X.tpr.places[X.tpr.placeKey()]
+function X.tpr.save()
+    if Cap.files then pcall(function() writefile(Config.TpReset.File, HttpService:JSONEncode({ places = X.tpr.places })) end) end
+end
+function X.tpr.pickMethod(skip)
     local T = X.tpr
     if State.tpResetMethod ~= "Auto" then return State.tpResetMethod end
-    if T.good then return T.good end
-    for _, m in ipairs({ "Die there", "Set spawn" }) do if not T.failed[m] then return m end end
+    if T.good and not (skip and skip[T.good]) then return T.good end
+    for _, m in ipairs(Config.TpReset.Methods) do
+        if not T.failed[m] and not (skip and skip[m]) then return m end
+    end
     return nil
 end
-function X.tpr.run(dest)
+-- spawn objects: _WorldOrigin[PlayerSpawns][your team] parts (recalled, unverified), then every SpawnLocation
+X.tpr.spawnCache = { t = -1e9, list = {}, probe = "" }
+function X.tpr.spawnObjects()
+    local C, cfg = X.tpr.spawnCache, Config.TpReset
+    if os.clock() - C.t < 60 then return C.list, C.probe end
+    local list, notes = {}, {}
+    local wo = Workspace:FindFirstChild("_WorldOrigin")
+    local ps = wo and wo:FindFirstChild(cfg.PlayerSpawns)
+    local team = LocalPlayer.Team and LocalPlayer.Team.Name
+    if ps then
+        local tf = team and ps:FindFirstChild(team)
+        local root, n = tf or ps, 0
+        for _, d in ipairs(root:GetDescendants()) do
+            if d:IsA("BasePart") then
+                n = n + 1
+                list[#list + 1] = { name = d.Name, pos = d.Position, part = d, src = "_WorldOrigin." .. cfg.PlayerSpawns .. (tf and ("." .. team) or "") }
+                if n >= 200 then break end
+            end
+        end
+        notes[#notes + 1] = string.format("_WorldOrigin.%s found%s, %d parts", cfg.PlayerSpawns,
+            tf and (" with a " .. team .. " folder") or (team and (", no " .. team .. " folder") or ", no team"), n)
+    else
+        notes[#notes + 1] = "_WorldOrigin." .. cfg.PlayerSpawns .. " not found"
+    end
+    local sl = X.bfs(function(i) return i:IsA("SpawnLocation") end, 5, 200)
+    for _, sp in ipairs(sl) do list[#list + 1] = { name = sp.Name, pos = sp.Position, part = sp, src = "SpawnLocation" } end
+    notes[#notes + 1] = #sl .. " SpawnLocations"
+    C.t, C.list, C.probe = os.clock(), list, table.concat(notes, ", ")
+    return list, C.probe
+end
+function X.tpr.spawnNear(pos, maxD)
+    local best, bd
+    for _, o in ipairs((X.tpr.spawnObjects())) do
+        local d = (o.pos - pos).Magnitude
+        if d <= maxD and (not bd or d < bd) then best, bd = o, d end
+    end
+    return best, bd
+end
+-- LocalPlayer.Data.SpawnPoint / LastSpawnPoint, names inferred from gbzyuu's module (unverified)
+function X.tpr.spawnData()
+    local d = LocalPlayer:FindFirstChild("Data")
+    local function v(n)
+        local o = d and d:FindFirstChild(n)
+        local ok, val = pcall(function() return o and o.Value end)
+        return (ok and o) and string.format("%q", tostring(val)) or "-"
+    end
+    return "Data.SpawnPoint " .. v("SpawnPoint") .. ", Data.LastSpawnPoint " .. v("LastSpawnPoint")
+end
+-- Health = 0 (vihieufarm), then ChangeState(Dead), then BreakJoints(); returns how the character died, or nil
+function X.tpr.kill(char, hum, hold)
+    local cfg = Config.TpReset
+    local died = false
+    local okC, con = pcall(function() return hum.Died:Connect(function() died = true end) end)
+    local function dead()
+        if died or not char.Parent or LocalPlayer.Character ~= char then return true end
+        local ok, st = pcall(function() return hum:GetState() end)
+        return ok and st == Enum.HumanoidStateType.Dead
+    end
+    local how
+    for _, step in ipairs({
+        { "Health = 0", function() hum.Health = 0 end },
+        { "ChangeState(Dead)", function() hum:ChangeState(Enum.HumanoidStateType.Dead) end },
+        { "BreakJoints()", function() char:BreakJoints() end },
+    }) do
+        pcall(step[2])
+        local t0 = os.clock()
+        while not dead() and os.clock() - t0 < cfg.DeathFallback do
+            hold()
+            task.wait(0.05)
+        end
+        if dead() then how = step[1] break end
+    end
+    if okC and con then pcall(function() con:Disconnect() end) end
+    return how
+end
+function X.tpr.describe(r)
+    return string.format("#%d %s%s: %s | from %s to %s, %.0f studs | died at %s | death: %s%s | new character: %s at %s%s%s | before: %s, after: %s",
+        r.n, r.method, r.test and " (test)" or "", r.ok and "worked" or (r.ok == false and "did not work" or "running"),
+        X.v3s(r.from), X.v3s(r.dest), (r.dest - r.from).Magnitude, r.place,
+        r.deathHow or "never", r.deathT and string.format(" after %.1f s", r.deathT) or "",
+        r.respawnT and string.format("after %.1f s", r.respawnT) or "did not come", X.v3s(r.respawnPos),
+        r.dist and string.format(", %.0f studs from where it died", r.dist) or "",
+        #r.answers > 0 and (" | " .. table.concat(r.answers, "; ")) or "",
+        tostring(r.spawnBefore), tostring(r.spawnAfter))
+end
+function X.tpr.run(dest, opts)
+    opts = opts or {}
     local T, cfg = X.tpr, Config.TpReset
     if T.active then return false end
     local hrp0 = getHRP()
     if not hrp0 then return false end
-    local method = T.pickMethod()
-    if not method then
-        T.last = "both ways failed this session: flying"
-        T.cool = os.clock() + 300
-        return false
-    end
-    local spot, why = X.tpr.landSpot(dest, hrp0.Position)
+    local from = hrp0.Position
+    local spot, why = X.tpr.landSpot(dest, from)
     if not spot then
         T.last = "flying: " .. tostring(why)
         T.cool = os.clock() + 20
         return false
     end
-    local target = spot.pos
+    local sp, spD = X.tpr.spawnNear(spot.pos, cfg.IslandRadius)
+    local method = T.pickMethod(not sp and { ["Touch spawn"] = true } or nil)
+    if not method then
+        T.last = "every way failed this session: flying"
+        T.cool = os.clock() + 300
+        return false
+    end
+    if method == "Touch spawn" and not sp then
+        T.last = string.format("Touch spawn: no spawn object within %d studs of %s: flying", cfg.IslandRadius, spot.name)
+        T.cool = os.clock() + 20
+        return false
+    end
+    local target, place = spot.pos, string.format("%s %s (%s)", spot.name, X.v3s(spot.pos), spot.why)
+    if method ~= "Die there" and sp then
+        target = sp.pos + Vector3.new(0, 4, 0)
+        place = string.format("%s %s %s, %.0f studs from %s", sp.src, sp.name, X.v3s(sp.pos), spD, spot.name)
+    end
+    local trip = (from - dest).Magnitude
+    if not opts.test and trip - (target - dest).Magnitude < cfg.MinSaving then
+        T.last = string.format("flying: dying at %s saves less than %d studs", place, cfg.MinSaving)
+        T.cool = os.clock() + 20
+        return false
+    end
+    if opts.goal then opts.goal.tprTried = true end
     T.active, T.uses, T.method = true, T.uses + 1, method
+    local rec = { n = T.uses, method = method, from = from, dest = dest, spot = spot.name, target = target, place = place, answers = {}, test = opts.test }
+    T.history[#T.history + 1] = rec
+    if #T.history > 20 then table.remove(T.history, 1) end
     T.last = method .. " over " .. spot.name
-    Log.add("info", string.format("teleport and reset (%s): %s, %.0f studs from the goal", method, spot.name, (target - dest).Magnitude))
+    rec.spawnBefore = X.tpr.spawnData()
+    Log.add("info", string.format("teleport and reset #%d (%s%s): from %s, goal %s %.0f studs away; dying at %s, %.0f studs from the goal; %s",
+        rec.n, method, opts.test and ", test" or "", X.v3s(from), X.v3s(dest), trip, place, (target - dest).Magnitude, rec.spawnBefore))
     task.spawn(function()
         local char = LocalPlayer.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
         local hum = char and char:FindFirstChildOfClass("Humanoid")
-        local spawnAnswer
+        local wait = math.max(3, tonumber(opts.respawnWait) or tonumber(State.tpRespawnWait) or cfg.RespawnWait)
+        local function hold()
+            pcall(function()
+                if hrp.Parent and (hrp.Position - target).Magnitude > 1 then hrp.CFrame = CFrame.new(target) end
+                hrp.AssemblyLinearVelocity = Vector3.zero
+            end)
+        end
         if hum and hrp then
             pcall(function() hrp.CFrame = CFrame.new(target) end)
-            if method == "Set spawn" then
-                -- stand there long enough for the server to see you there; back again if it pulls you away
+            if method ~= "Die there" then
+                -- stand on it long enough for the server to see you there; back again if it pulls you away
+                if sp and sp.part then
+                    if firetouchinterest then
+                        local okT = pcall(function()
+                            firetouchinterest(hrp, sp.part, 0)
+                            task.wait(0.05)
+                            firetouchinterest(hrp, sp.part, 1)
+                        end)
+                        rec.answers[#rec.answers + 1] = "firetouchinterest " .. (okT and "sent" or "failed")
+                    else
+                        rec.answers[#rec.answers + 1] = "no firetouchinterest here: stood on it only"
+                    end
+                end
                 local t0 = os.clock()
                 while os.clock() - t0 < cfg.StandTime and hrp.Parent do
-                    if (hrp.Position - target).Magnitude > cfg.PulledBack then pcall(function() hrp.CFrame = CFrame.new(target) end) end
+                    if (hrp.Position - target).Magnitude > cfg.PulledBack then
+                        rec.pulled = (rec.pulled or 0) + 1
+                        pcall(function() hrp.CFrame = CFrame.new(target) end)
+                    end
                     pcall(function() hrp.AssemblyLinearVelocity = Vector3.zero end)
                     task.wait(0.05)
                 end
-                local okS, res = invokeCommF(cfg.SetSpawnCommand)
-                spawnAnswer = tostring(okS) .. " " .. tostring(res)
-                Log.add("info", "teleport and reset: " .. cfg.SetSpawnCommand .. " answered " .. spawnAnswer)
+                if rec.pulled then rec.answers[#rec.answers + 1] = "pulled away " .. rec.pulled .. " times while standing" end
+                if method == "Set spawn" then
+                    local okS, res = invokeCommF(cfg.SetSpawnCommand)
+                    rec.answers[#rec.answers + 1] = cfg.SetSpawnCommand .. " answered " .. tostring(okS) .. " " .. tostring(res)
+                end
+                Log.add("info", string.format("teleport and reset #%d: stood there %.1f s; %s; now %s", rec.n, cfg.StandTime,
+                    #rec.answers > 0 and table.concat(rec.answers, "; ") or "nothing sent", X.tpr.spawnData()))
             end
-            -- vihieufarm BTP: dead, with the body kept on the island until the new character comes
-            pcall(function() hum.Health = 0 end)
-            local t0 = os.clock()
-            while not State.unloaded and os.clock() - t0 < cfg.RespawnWait and LocalPlayer.Character == char do
-                pcall(function() if hrp.Parent then hrp.CFrame = CFrame.new(target) end end)
-                task.wait(cfg.Interval / 5)
+            local tK = os.clock()
+            rec.deathHow = X.tpr.kill(char, hum, hold)
+            rec.deathT = os.clock() - tK
+            if rec.deathHow then
+                Log.add("info", string.format("teleport and reset #%d: dead after %.1f s (%s); waiting up to %d s for the new character", rec.n, rec.deathT, rec.deathHow, wait))
+                -- vihieufarm BTP: the body stays on the island until the new character comes
+                local t0 = os.clock()
+                while not State.unloaded and os.clock() - t0 < wait and LocalPlayer.Character == char do
+                    hold()
+                    task.wait(cfg.Interval / 5)
+                end
+                if LocalPlayer.Character ~= char then rec.respawnT = os.clock() - t0 end
+                local t1 = os.clock()
+                while os.clock() - t1 < 3 and not getHRP() do task.wait(0.1) end
+                task.wait(0.3)
             end
-            local t1 = os.clock()
-            while os.clock() - t1 < 3 and not getHRP() do task.wait(0.1) end
-            task.wait(0.3)
         end
-        local hrpN = getHRP()
-        local dist = hrpN and (hrpN.Position - target).Magnitude
-        local ok = dist and dist <= cfg.Arrive
+        -- 9.2g looked at whatever root there was: after a slow respawn that was the dead body it still held on the island
+        local hrpN = LocalPlayer.Character ~= char and getHRP() or nil
+        local at = hrpN and hrpN.Position
+        local dist = at and (at - target).Magnitude
+        local ok = rec.respawnT ~= nil and dist ~= nil and dist <= cfg.Arrive
+        rec.respawnPos, rec.dist, rec.ok = at, dist, ok
+        rec.spawnAfter = X.tpr.spawnData()
+        X.rb.last, X.rb.dir = nil, nil
         if ok then
             T.last = string.format("%s worked: respawned at %s", method, spot.name)
+            if opts.goal then opts.goal.tprDone = true end
             if T.good ~= method then
-                T.good = method
-                if Cap.files then pcall(function() writefile(cfg.File, HttpService:JSONEncode({ good = method })) end) end
+                T.good, T.places[T.placeKey()] = method, method
+                T.save()
             end
+        elseif not rec.deathHow then
+            for _, m in ipairs(cfg.Methods) do T.failed[m] = true end
+            T.last = "your character did not die (Health = 0, ChangeState(Dead) and BreakJoints() did nothing): flying from now on"
+            notify("Teleport and reset", T.last, "warn")
         else
             T.fails = T.fails + 1
             T.failed[method] = true
-            if T.good == method then T.good = nil end
-            T.last = string.format("%s: respawned %s from %s", method, dist and string.format("%.0f studs", dist) or "?", spot.name)
+            if T.good == method then
+                T.good, T.places[T.placeKey()] = nil, nil
+                T.save()
+            end
+            T.last = string.format("%s: %s from %s", method, rec.respawnT and (dist and string.format("respawned %.0f studs", dist) or "respawned ? studs")
+                or ("no new character in " .. wait .. " s"), spot.name)
             local nextM = T.pickMethod()
-            notify("Teleport and reset", T.last .. (nextM and (". Next trip tries \"" .. nextM .. "\".") or ". Both ways failed: flying from now on.")
-                .. (spawnAnswer and (" (" .. cfg.SetSpawnCommand .. ": " .. spawnAnswer .. ")") or ""), "warn")
+            notify("Teleport and reset", T.last .. (nextM and (". Next trip tries \"" .. nextM .. "\".") or ". Every way failed: flying from now on."), "warn")
         end
-        Log.add(ok and "ok" or "warn", "teleport and reset: " .. T.last)
+        Log.add(ok and "ok" or "warn", "teleport and reset " .. X.tpr.describe(rec))
         T.active, T.doneT, T.lastOk = false, os.clock(), ok
         T.cool = os.clock() + (ok and 5 or (T.pickMethod() and 15 or 300))
     end)
     return true
 end
-X.rb = { snaps = {}, pauseUntil = 0, cap = nil, capUntil = 0, total = 0 }
--- Called when the server pulls us back. 9.1 lowered the travel speed slider to 300 and never went above 300 again, so one
--- pull-back made every later flight slower. 9.2 keeps your speed: it stops for 0.35 s where the server put you (client and
--- server agree again), then flies on at full speed. Only 3 pull-backs within 10 s lower the speed, by 15 % and for 20 s.
+-- the trips it may shorten: island trips only (9.2g: the user was reset next to Santa and on chimneys, because every long
+-- flight used it). 9.2h: not in raids or the boss farm either; with no mob named, their patrol flies the "spawn" goal too
+function X.tpr.islandTrip(g)
+    if g.island then return true end
+    return (g.key == "spawn" or string.sub(g.key, 1, 5) == "quest") and not (State.raidMode or State.farmBoss)
+end
+-- the nearest island point more than MinDistance away whose ground a reset can use
+function X.tpr.testTarget()
+    local hrp = getHRP()
+    if not hrp then return nil, "no character" end
+    local cfg, from = Config.TpReset, hrp.Position
+    local cands = {}
+    for _, p in ipairs(X.tpr.islandPoints()) do
+        local d = (p.pos - from).Magnitude
+        if d > cfg.MinDistance then cands[#cands + 1] = { name = p.name, pos = p.pos, d = d } end
+    end
+    table.sort(cands, function(a, b) return a.d < b.d end)
+    local why = "no island point more than " .. cfg.MinDistance .. " studs away"
+    for i = 1, math.min(#cands, 8) do
+        local c = cands[i]
+        local dest = c.pos + Vector3.new(0, State.islandHeight, 0)
+        local spot, w = X.tpr.landSpot(dest, from)
+        if spot then return { name = c.name, dest = dest, dist = c.d, spot = spot } end
+        why = c.name .. ": " .. tostring(w)
+    end
+    return nil, why
+end
+-- one island trip with a reset now, whatever the toggle says; report(kind, text) gets every step
+function X.tpr.testTrip(report, maxWait)
+    local T = X.tpr
+    report = report or function(kind, text)
+        Log.add(kind == "pass" and "ok" or (kind == "fail" and "warn" or kind), "teleport and reset test: " .. text)
+    end
+    if T.active then report("warn", "a reset is already running") return false end
+    local hum = getHum()
+    if not hum or hum.Health <= 0 then report("fail", "no living character") return false end
+    if X.seatedOn(hum) then report("fail", "you sit on a seat (a boat?): stand up first") return false end
+    local tgt, why = T.testTarget()
+    if not tgt then report("fail", "no island to test with: " .. tostring(why)) return false end
+    report("info", string.format("test trip to %s, %.0f studs away (the nearest island point more than %d studs away with ground for a reset)",
+        tgt.name, tgt.dist, Config.TpReset.MinDistance))
+    X.travelIsland(CFrame.new(tgt.dest))
+    local wait = maxWait or State.tpRespawnWait
+    if not T.run(tgt.dest, { goal = State.goal, test = true, respawnWait = wait }) then
+        report("fail", "the reset did not start: " .. tostring(T.last))
+        return false
+    end
+    local t0 = os.clock()
+    while T.active and os.clock() - t0 < math.min(wait + 10, 22) do task.wait(0.2) end
+    local rec = T.history[#T.history]
+    if T.active or not rec or rec.ok == nil then
+        report("warn", string.format("still running after %d s: the result goes to the Console", math.floor(os.clock() - t0)))
+        return false
+    end
+    report(rec.ok and "pass" or "fail", T.describe(rec))
+    return rec.ok
+end
+X.selfTest = X.selfTest or {}
+X.selfTest["teleport"] = function(report, opts)
+    opts = opts or {}
+    local T, cfg = X.tpr, Config.TpReset
+    local hrp = getHRP()
+    local here = hrp and hrp.Position
+    report("info", string.format("place %s = %s, team %s, you at %s", tostring(game.PlaceId), tostring(Config.Places[game.PlaceId] or "unknown place"),
+        tostring(LocalPlayer.Team and LocalPlayer.Team.Name or "none"), X.v3s(here)))
+    local W, src = X.mv.waterLevel()
+    local okS, se = pcall(function() return Workspace.StreamingEnabled end)
+    report(src == "assumed" and "warn" or "pass", string.format("sea level Y %.1f (%s); workspace.StreamingEnabled %s", W, src, okS and tostring(se) or "?"))
+    if here then
+        local kind, y = X.mv.under(here)
+        report("info", "under you: " .. kind .. (y and string.format(" at Y %.1f", y) or ""))
+    end
+    report("info", X.mv.status())
+    report("info", "anti snap-back: " .. X.rbStatus())
+    T.cache.t = -1e9
+    local pts = T.islandPoints()
+    report(#pts > 0 and "pass" or "fail", string.format("island points: %d (%s)", #pts, T.cache.probe))
+    T.spawnCache.t = -1e9
+    local so, probe = T.spawnObjects()
+    report(#so > 0 and "pass" or "warn", "spawn objects: " .. probe)
+    report("info", T.spawnData() .. " (value names inferred from gbzyuu's module, unverified)")
+    local rf = Res.CommF()
+    report(rf and "pass" or "fail", "ReplicatedStorage.Remotes.CommF_ " .. (rf and "found" or "not found: Set spawn and portals cannot work"))
+    report(firetouchinterest and "pass" or "warn", "firetouchinterest " .. (firetouchinterest and "available" or "missing: Touch spawn only stands on the spawn object"))
+    report(Cap.files and "pass" or "warn", Cap.files and ("the way that works is kept per place in " .. cfg.File) or "no file access: the way that works is found again each session")
+    local failed = {}
+    for m in pairs(T.failed) do failed[#failed + 1] = m end
+    table.sort(failed)
+    report("info", string.format("ways in order: %s | works here: %s | failed this session: %s | setting %s | respawn wait %d s (uncalibrated) | Teleport and reset %s",
+        table.concat(cfg.Methods, ", "), tostring(T.good or "not known yet"), #failed > 0 and table.concat(failed, ", ") or "none",
+        State.tpResetMethod, State.tpRespawnWait, State.tpReset and "on" or "off"))
+    local tgt, why = T.testTarget()
+    if tgt then
+        local sp, spD = T.spawnNear(tgt.spot.pos, cfg.IslandRadius)
+        local m = T.pickMethod(not sp and { ["Touch spawn"] = true } or nil)
+        report("pass", string.format("test trip: %s, %.0f studs away; it would die at %s %s (%s) with %s%s", tgt.name, tgt.dist, tgt.spot.name,
+            X.v3s(tgt.spot.pos), tgt.spot.why, m and ("\"" .. m .. "\"") or "nothing (every way failed this session)",
+            sp and string.format("; spawn object %s (%s) %.0f studs from that spot", sp.name, sp.src, spD) or "; no spawn object near it"))
+    else
+        report("warn", "no test trip from here: " .. tostring(why))
+    end
+    for _, h in ipairs(T.history) do report("info", "earlier reset " .. T.describe(h)) end
+    local list, sea = X.portal.entries()
+    report(#list > 0 and "info" or "warn", string.format("%d portal entrances for %s (vihieufarm's, unverified); Use portals %s",
+        #list, tostring(sea or "unknown sea, so all seas"), State.portals and "on" or "off"))
+    for _, e in ipairs(list) do
+        local cd = (X.portal.cool[e.name] or 0) - os.clock()
+        report("info", string.format("  %s at %s, radius %d%s%s", e.name, X.v3s(e.at), e.radius,
+            here and string.format(", %.0f studs from you", (e.at - here).Magnitude) or "", cd > 0 and string.format(", waits %d s", math.ceil(cd)) or ""))
+    end
+    report("info", X.portal.status())
+    if not opts.live then
+        report("info", "nothing was moved: allow moving the player to run one real island trip with a reset")
+        return
+    end
+    T.testTrip(report, math.min(State.tpRespawnWait, 12))
+end
+X.rb = { snaps = {}, pauseUntil = 0, cap = nil, steps = 0, total = 0, learned = nil, trip = nil, clean = 0, places = {} }
+-- Called when the server pulls us back. One pull: stand still 0.35 s where the server put you (client and server agree
+-- again), then on. 3 pulls within 10 s: Config.AntiSnap.Step slower (15 %), never under Floor (150); each further 3
+-- pulls within 10 s step down again. 9.2g went back up after 20 s and was pulled again ("flying at 297 for 20 s, then
+-- 350 again"); 9.2h started every trip at 350 again, and the user's Sea 3 log (Dec 2026) then shows almost every long
+-- trip pulled back ("16 pull-backs this session", 350 > 297 > 252 on each). 9.2i: the speed that held is kept for the
+-- session and per place id (Config.AntiSnap.File): every trip starts at it, and each clean trip (no pull-back, CleanTrip
+-- studs or more at that speed) adds Rise (5 %), never above your travel speed. A trip ends on arrival within 150 studs
+-- of where it is going, when its goal jumps more than 3000 studs away, or after 30 s without any flight.
+function X.rbPlace() return tostring(game.PlaceId) end
+if Cap.files then
+    pcall(function()
+        local d = isfile(Config.AntiSnap.File) and HttpService:JSONDecode(readfile(Config.AntiSnap.File))
+        if type(d) ~= "table" or type(d.places) ~= "table" then return end
+        for k, v in pairs(d.places) do
+            if isFiniteNum(v) and v >= Config.AntiSnap.Floor then X.rb.places[tostring(k)] = math.floor(v) end
+        end
+    end)
+    X.rb.learned = X.rb.places[X.rbPlace()]
+    if X.rb.learned then
+        Log.add("info", string.format("anti snap-back: trips here start at %d, the speed that held last time on this place (%s)", X.rb.learned, Config.AntiSnap.File))
+    end
+end
+function X.rbSave()
+    local rb = X.rb
+    rb.places[X.rbPlace()] = rb.learned
+    if Cap.files then pcall(function() writefile(Config.AntiSnap.File, HttpService:JSONEncode({ places = rb.places })) end) end
+end
+-- your own choice of speed (Misc > Speed) drops what the pull-backs taught
+function X.rbForget(why)
+    local rb = X.rb
+    if rb.learned then
+        Log.add("info", string.format("anti snap-back: %s, so the learned %d is dropped: trips start at %d", why, rb.learned, State.speed))
+    end
+    rb.learned, rb.cap, rb.snaps, rb.steps = nil, nil, {}, 0
+    X.rbSave()
+end
 function X.onSnapBack(g)
-    local rb, now = X.rb, os.clock()
+    local rb, cfg, now = X.rb, Config.AntiSnap, os.clock()
     local keep = {}
     for _, t in ipairs(rb.snaps) do if now - t < 10 then keep[#keep + 1] = t end end
     keep[#keep + 1] = now
     rb.snaps, rb.total = keep, rb.total + 1
+    if rb.trip then rb.trip.pulls = rb.trip.pulls + 1 end
     rb.pauseUntil = now + 0.35
-    if #keep >= 3 then
-        local base = rb.cap or State.speed
-        rb.cap, rb.capUntil, rb.snaps = math.max(150, math.floor(base * 0.85)), now + 20, {}
-        notifyOnce("snapback", "Anti snap-back", string.format("The server pulled you back 3 times in 10 s: flying at %d for 20 s, then %d again.", rb.cap, State.speed), "warn")
-    end
+    if #keep < 3 then return end
+    rb.snaps = {}
+    local base = rb.cap or math.min(g.speed, State.speed, rb.learned or math.huge)
+    local new = math.max(cfg.Floor, math.floor(base * cfg.Step))
+    if new >= base then return end -- at the floor already: nothing slower to try
+    rb.cap, rb.learned, rb.steps = new, new, rb.steps + 1
+    X.rbSave()
+    local msg = string.format("The server pulled you back 3 times in 10 s: flying at %d from now on (step %d; 3 more pull-backs: %d %% slower again, never under %d).",
+        new, rb.steps, math.floor((1 - cfg.Step) * 100 + 0.5), cfg.Floor)
+    Log.add("warn", "anti snap-back: " .. msg .. string.format(" Rule: the speed that held is kept for this session and this place: every trip starts at it, and each clean trip (no pull-back, %d+ studs) adds %d %%, up to your %d.",
+        cfg.CleanTrip, math.floor(cfg.Rise * 100 + 0.5), State.speed))
+    notifyOnce("snapback" .. rb.steps, "Anti snap-back", msg, "warn")
 end
-function X.travelSpeed(g)
+function X.rbStatus()
+    local rb, cfg = X.rb, Config.AntiSnap
+    local s
+    if rb.cap then
+        s = string.format("flying at %d this trip (step %d), and the next trips start there", rb.cap, rb.steps)
+    elseif rb.learned and rb.learned < State.speed then
+        s = string.format("trips start at %d, the last speed that held (+%d %% per clean trip of %d+ studs, up to your %d)", rb.learned,
+            math.floor(cfg.Rise * 100 + 0.5), cfg.CleanTrip, State.speed)
+    else
+        s = "full speed"
+    end
+    return string.format("%s | %d pull-backs, %d clean trips this session", s, rb.total, rb.clean)
+end
+function X.rbEndTrip(why)
+    local rb, cfg = X.rb, Config.AntiSnap
+    local t = rb.trip
+    if t and t.pulls == 0 and rb.learned and t.flown >= cfg.CleanTrip and t.top >= rb.learned then
+        local was = rb.learned
+        local up = math.floor(was * (1 + cfg.Rise))
+        rb.clean = rb.clean + 1
+        rb.learned = up < State.speed and up or nil
+        X.rbSave()
+        Log.add("info", string.format("anti snap-back: a clean trip at %d (%.0f studs, no pull-back; %s): %s", was, t.flown, why,
+            rb.learned and string.format("trips start at %d now (+%d %% per clean trip, up to your %d)", rb.learned, math.floor(cfg.Rise * 100 + 0.5), State.speed)
+            or string.format("back to your full %d", State.speed)))
+    elseif rb.steps > 0 then
+        Log.add("info", string.format("anti snap-back: trip over (%s); the next trips start at %d, the last speed that held", why, rb.learned or State.speed))
+    end
+    rb.trip, rb.cap, rb.steps, rb.idleT = nil, nil, 0, nil
+end
+function X.travelSpeed(g, at, dest)
     local rb = X.rb
-    if rb.cap and os.clock() > rb.capUntil then rb.cap = nil end
-    return math.min(g.speed, rb.cap or math.huge)
+    local t = rb.trip
+    if t and dest then
+        if (dest - t.dest).Magnitude > 3000 then
+            X.rbEndTrip("a new trip elsewhere")
+        elseif at and (at - dest).Magnitude < 150 then
+            X.rbEndTrip("arrived")
+        else
+            t.dest = dest
+        end
+    end
+    if not rb.trip and at and dest and (at - dest).Magnitude >= 150 then
+        rb.trip, rb.cap, rb.steps = { dest = dest, flown = 0, pulls = 0, top = 0 }, nil, 0
+    end
+    local v = math.min(g.speed, rb.cap or math.huge, rb.learned or math.huge)
+    if rb.trip and v > rb.trip.top then rb.trip.top = v end
+    rb.speedNow = v
+    return v
 end
 local function setGoal(key, getFn, speed, once, onArrive)
     State.goal = { key = key, get = getFn, speed = speed, once = once, onArrive = onArrive }
@@ -1013,37 +2082,68 @@ end
 
 maid:Give(RunService.Heartbeat:Connect(function(dt)
     local g = State.goal
-    if not g then return end
+    if not g then
+        local rb = X.rb
+        if rb.trip then
+            rb.idleT = rb.idleT or os.clock()
+            if os.clock() - rb.idleT > 30 then X.rbEndTrip("no flight for 30 s") end
+        end
+        X.mv.idle()
+        return
+    end
+    X.rb.idleT = nil
+    X.mv.hadGoal = true
+    if X.mv.hold then X.mv.release("a new trip started") end
     local hrp = getHRP()
     if not hrp then return end
+    -- 9.2h: a dead body is not flown on (a trip then "arrived" dead and was over before the new character came); the
+    -- goal waits for the respawn
+    local humNow = getHum()
+    if humNow and humNow.Health <= 0 then return end
     local ok, cf = pcall(g.get)
     if not ok or typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then
         State.goal = nil
         return
     end
-    -- snap-back detection: the server teleported us backwards since our last step
     local rb = X.rb
     if rb.hrp ~= hrp or rb.goal ~= g then rb.hrp, rb.goal, rb.last, rb.dir = hrp, g, nil, nil end
+    if X.tpr.active then
+        rb.last, rb.dir = nil, nil -- the reset moves you: no flying, and that jump is no pull-back
+        return
+    end
+    if X.portal.busy then
+        -- asking the server for a portal: hold still (over the sea too); when the server moves you, the hold moves along
+        rb.last, rb.dir = nil, nil
+        X.portal.holdPos = X.mv.holdAt(hrp, X.portal.holdPos or hrp.Position, 2)
+        return
+    end
+    -- snap-back detection: the server teleported us backwards since our last step
     if rb.last and rb.dir then
         local moved = hrp.Position - rb.last
-        if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then X.onSnapBack(g) end
+        if moved.Magnitude > math.max(15, g.speed * 0.2) and moved.Unit:Dot(rb.dir) < -0.3 then
+            X.onSnapBack(g)
+            rb.holdPos = hrp.Position
+        end
     end
-    if X.tpr.active then return end
-    -- only island trips (9.2g): the user was reset next to Santa and on chimneys, because every long flight used it
-    local islandTrip = g.island or g.key == "spawn" or string.sub(g.key, 1, 5) == "quest"
-    if State.tpReset and islandTrip and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
+    if X.portal.check(g, hrp, cf.Position) then return end
+    -- one reset per trip: a failed way is not followed by a second death on the same trip
+    if State.tpReset and X.tpr.islandTrip(g) and not g.tprTried and os.clock() > (X.tpr.cool or 0) and (cf.Position - hrp.Position).Magnitude > Config.TpReset.MinDistance then
         local hum = getHum()
-        if hum and hum.Health > 0 and not hum.SeatPart and X.tpr.run(cf.Position) then return end
+        if hum and hum.Health > 0 and not X.seatedOn(hum) and X.tpr.run(cf.Position, { goal = g }) then return end
     end
     if os.clock() < rb.pauseUntil then
-        -- resync pause: stand still where the server put us
-        hrp.AssemblyLinearVelocity = Vector3.zero
+        -- resync pause: stand still where the server put us, held there (9.2h) so you do not sink toward the sea
+        rb.holdPos = X.mv.holdAt(hrp, rb.holdPos or hrp.Position, 2)
         rb.last, rb.dir = hrp.Position, nil
         return
     end
+    rb.holdPos = nil
     local before = hrp.Position
-    local arrived = stepToward(hrp, cf, X.travelSpeed(g), dt)
+    local aim, final = X.mv.safeAim(g, before, cf)
+    local arrived = stepToward(hrp, aim, X.travelSpeed(g, before, cf.Position), dt)
+    if arrived and not final then arrived = false end
     local after = hrp.Position
+    if rb.trip then rb.trip.flown = rb.trip.flown + (after - before).Magnitude end
     rb.last = after
     rb.dir = (after - before).Magnitude > 0.01 and (after - before).Unit or nil
     if arrived and g.once then
@@ -1109,6 +2209,7 @@ local function toolsOfType(wtype)
 end
 
 local function activeWeaponType()
+    if State.weaponType == "Best measured" then return X.bwType() end -- 9.2i: measured, see X.bw
     if not State.weaponRotate then return State.weaponType end
     local now = os.clock()
     if now - Farm.rotT > State.rotateEvery then
@@ -1289,6 +2390,7 @@ end
 -- Giver positions: Config.Quests.giver > learned from your own quest accepts (file) > unknown.
 -- ============================================================================
 local QuestDB = { entries = {}, givers = {}, source = "none", avail = {}, missing = {} }
+X.questDB = QuestDB -- for the self-test and rbxsim
 
 local function mobAvailable(mob, count)
     -- looked everywhere this server knows and never saw one: another sea's quest (seen: Sweet Thief taken in Sea 2)
@@ -1489,6 +2591,62 @@ function Farm.placesFor(mobName)
     end
     return out, true
 end
+-- 9.2h: no farm point in the sea. A point near or under the water level is checked from above: land or a deck under
+-- it keeps it (also under a mob on purpose, "Below"); sea or nothing under it puts it Config.FarmWater.Above studs over
+-- the water. Sea = the water plane, a hit with Material Water, or no hit at all.
+Farm.wet = { t = -1e9, top = false, cells = {}, fixes = 0 }
+function Farm.waterTop()
+    local W = Farm.wet
+    if os.clock() - W.t < 10 then return W.top or nil end
+    W.t = os.clock()
+    local map = Res.Map()
+    local wb = map and map:FindFirstChild(Config.FarmWater.Plane)
+    W.top = (wb and wb:IsA("BasePart")) and (wb.Position.Y + wb.Size.Y * 0.5) or false
+    return W.top or nil
+end
+-- the first surface under pos from high above: its height and whether it is water; nil when nothing is under it
+function Farm.surfaceAt(pos)
+    local W, now = Farm.wet, os.clock()
+    local key = math.floor(pos.X / 8) .. ":" .. math.floor(pos.Z / 8)
+    local c = W.cells[key]
+    if c and now - c.t < 3 then return c.y, c.water end
+    if now - (W.sweepT or 0) > 30 then W.cells, W.sweepT = {}, now end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = {}
+    for _, inst in ipairs({ LocalPlayer.Character or false, Res.Enemies() or false, Workspace:FindFirstChild("Characters") or false,
+        Res.NPCs() or false, Workspace:FindFirstChild("Boats") or false, Workspace:FindFirstChild("_WorldOrigin") or false }) do
+        if inst then ignore[#ignore + 1] = inst end
+    end
+    params.FilterDescendantsInstances = ignore
+    pcall(function() params.RespectCanCollide = true end) -- big invisible zones are no ground
+    local top = Farm.waterTop() or 0
+    local fromY = math.max(pos.Y, top) + 80
+    local ok, hit = pcall(function() return Workspace:Raycast(Vector3.new(pos.X, fromY, pos.Z), Vector3.new(0, top - fromY - 400, 0), params) end)
+    local y, water
+    if ok and hit then
+        y = hit.Position.Y
+        water = hit.Material == Enum.Material.Water or (hit.Instance ~= nil and hit.Instance.Name == Config.FarmWater.Plane)
+    end
+    W.cells[key] = { t = now, y = y, water = water }
+    return y, water
+end
+function Farm.dry(cf)
+    if typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then return cf end
+    local p, top, above = cf.Position, Farm.waterTop(), Config.FarmWater.Above
+    if top and p.Y >= top + above then return cf end -- well over any water: nothing to check
+    local y, water = Farm.surfaceAt(p)
+    if y and not water then return cf end
+    local level = (water and y) or top or 0
+    if p.Y >= level + above then return cf end
+    local W = Farm.wet
+    W.fixes = W.fixes + 1
+    if W.fixes == 1 or W.fixes % 200 == 0 then
+        Log.add("info", string.format("farm: a point at %.0f, %.0f, %.0f was in the sea (%s under it); kept %d studs over the water (%d times)",
+            p.X, p.Y, p.Z, water and "water" or "nothing", above, W.fixes))
+    end
+    return cf + Vector3.new(0, level + above - p.Y, 0)
+end
 -- no mob alive in view: go round the known places, nearest unvisited first
 function Farm.patrol(mobName)
     local hrp, now = getHRP(), os.clock()
@@ -1512,7 +2670,7 @@ function Farm.patrol(mobName)
             notify("Auto farm", Farm.status .. ".", "err")
         end
         if not State.goal then
-            local stay = hrp.CFrame
+            local stay = Farm.dry(hrp.CFrame) -- standing still in the sea is no wait
             setGoal("spawnwait", function() return stay end, State.speed, false)
         end
         return
@@ -1533,7 +2691,7 @@ function Farm.patrol(mobName)
     pt.pos, pt.arrived = best, nil
     Farm.status = exploring and ("Searching the islands for " .. (mobName or "enemies"))
         or ("No " .. (mobName or "enemy") .. " alive here, checking the next spawn")
-    setGoal("spawn", function() return CFrame.new(best + Vector3.new(0, State.height + 5, 0)) end, State.speed, false)
+    setGoal("spawn", function() return Farm.dry(CFrame.new(best + Vector3.new(0, State.height + 5, 0))) end, State.speed, false)
 end
 
 local function hoverCF(mobHRP)
@@ -1652,6 +2810,26 @@ function QuestDB.findWindow(mob)
     end
     return nil
 end
+-- 9.2h: what the quest UI looks like on this build, for the log: every PlayerGui object (not the hub's) whose name
+-- holds "quest", at most 8. PlayerGui.Main.Quest is the recalled path; the user's Delta log (9.2g, Sea 2) did not have it.
+function QuestDB.probeGui()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local out, n = {}, 0
+    for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+        n = n + 1
+        if n > 20000 or #out >= 8 then break end
+        if string.find(string.lower(d.Name), "quest", 1, true) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
+            local shown = d:IsA("GuiObject") and (d.Visible and " shown" or " hidden") or (d:IsA("ScreenGui") and (d.Enabled and " on" or " off") or "")
+            out[#out + 1] = d:GetFullName() .. " (" .. d.ClassName .. shown .. ")"
+        end
+    end
+    return out
+end
+function QuestDB.windowNote()
+    if Res.QuestActive() ~= nil then return "PlayerGui.Main.Quest" end
+    if QuestDB.win and QuestDB.win.title.Parent then return "found by its text: " .. QuestDB.win.title:GetFullName() end
+    return nil
+end
 -- true / false = a quest is open / not open, nil = there is no window that could tell
 function QuestDB.open()
     local w = QuestDB.win
@@ -1744,9 +2922,12 @@ function QuestDB.take(q, run)
     end
     local function flyTo(pos, near)
         local hrp = getHRP()
-        if not hrp then return false end
-        local at = pos + Vector3.new(0, 2, 3)
+        -- 9.2h: a farm switched off during the last wait must not start a new flight (the tester's "keeps going when you
+        -- turn it off": the camp flight below had no check, and its goal outlived the worker)
+        if not hrp or not alive() then return false end
+        local at = Farm.dry(CFrame.new(pos + Vector3.new(0, 2, 3))).Position -- a giver spot in the sea is asked from over the water
         setGoal("quest" .. q.quest, function() return CFrame.new(at) end, State.speed, false)
+        run.goal = State.goal
         return waitFor((hrp.Position - at).Magnitude / math.max(State.speed, 50) * 1.5 + 6, function()
             local r = getHRP()
             return r and (r.Position - at).Magnitude < near
@@ -1869,6 +3050,8 @@ function QuestDB.keep(q)
     Farm.target = nil
     task.spawn(function()
         local ok, got = pcall(QuestDB.take, q, run)
+        -- the worker's own flight ends with it, also when the farm was switched off meanwhile (Farm.qRun cleared)
+        if run.goal and State.goal == run.goal then State.goal = nil end
         if Farm.qRun ~= run then return end
         Farm.qRun = nil
         clearGoal("quest")
@@ -1899,6 +3082,7 @@ end
 
 local function farmTick()
     Farm.beat = os.clock()
+    if not farmActive() then return end -- 9.2i: every mode is off (a tick still on its way): no "Pick a mob first"
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then
         clearGoal()
@@ -1928,8 +3112,8 @@ local function farmTick()
         local hpPct = hum.Health / math.max(hum.MaxHealth, 1) * 100
         if hpPct < State.safeHP and not Farm.retreating then
             Farm.retreating = true
-            local up = hrp.Position + Vector3.new(0, 200, 0)
-            setGoal("retreat", function() return CFrame.new(up) end, State.speed, false)
+            local up = Farm.dry(CFrame.new(hrp.Position + Vector3.new(0, 200, 0)))
+            setGoal("retreat", function() return up end, State.speed, false)
             notifyOnce("retreat", "Auto farm", "HP low, retreating until it recovers.", "warn")
         end
         if Farm.retreating then
@@ -2024,7 +3208,7 @@ local function farmTick()
                     setGoal("raidisland", function()
                         local p = X.raidTarget()
                         if not p then return nil end
-                        return CFrame.new(p + Vector3.new(0, State.height + 20, 0))
+                        return Farm.dry(CFrame.new(p + Vector3.new(0, State.height + 20, 0)))
                     end, State.speed, false)
                 end
                 return
@@ -2041,7 +3225,8 @@ local function farmTick()
         setGoal(key, function()
             local cur = Farm.target
             if not enemyOk(cur) then return nil end
-            return hoverCF(cur.HumanoidRootPart)
+            -- a mob in or at the water (knocked into the sea, on a low deck) with a low stand, or "Below": not into the sea
+            return Farm.dry(hoverCF(cur.HumanoidRootPart))
         end, State.speed, false)
     end
 
@@ -2523,7 +3708,9 @@ local function run(src)
     return fn and true or false
 end
 for _, url in ipairs(urls) do
-    local ok, src = pcall(function() return game:HttpGet(url) end)
+    -- a fresh query each time, so GitHub's cache cannot hand out an older copy
+    local fresh = url .. (string.find(url, "?", 1, true) and "&" or "?") .. "v=" .. tostring(os.time())
+    local ok, src = pcall(function() return game:HttpGet(fresh) end)
     if ok and run(src) then return end
 end
 local ok, src = pcall(function() return readfile("BFHub.lua") end)
@@ -2772,7 +3959,7 @@ function Macro.play(name)
 end
 
 local function updateHookEnabled()
-    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack
+    HookState.enabled = State.remoteLog or State.learnQuests or Macro.recording or State.fastAttack or State.learnXmas
 end
 
 HookState.sink = function(remote, method, args)
@@ -2784,6 +3971,7 @@ HookState.sink = function(remote, method, args)
         if Macro.recording then recordMacroStep(remote, method, args) end
         if State.fastAttack then X.fastCapture(remote, method, args) end
         if X.giftCapture then X.giftCapture(remote, method, args) end
+        if X.xmasCapture then X.xmasCapture(remote, method, args) end
         if State.remoteLog and remoteLimiter(name, os.clock()) then
             local parts = {}
             for i = 1, args.n do parts[i] = formatValue(args[i], 0) end
@@ -2798,6 +3986,8 @@ end
 X.aim = { pos = nil, untilT = 0, n = 0 }
 function X.aimArgs(self, args)
     if typeof(self) ~= "Instance" or self.ClassName ~= "RemoteEvent" then return false end
+    -- 9.2i: a fruit's click remote carries a direction (X.clickAttack sends one), not a position: left alone
+    if self.Name == Config.HitKey.ClickRemote then return false end
     local tool, char = self.Parent, LocalPlayer.Character
     if not ((tool and char and tool.ClassName == "Tool" and tool.Parent == char) or self.Name == "RemoteEvent") then return false end
     local pos, i = X.aim.pos, (args[1] == "TAP") and 2 or 1
@@ -3147,7 +4337,7 @@ maid:Give(RunService.Stepped:Connect(function()
         return
     end
     local hum = getHum()
-    local seat = hum and hum.SeatPart
+    local seat = X.seatedOn(hum)
     if not seat then
         if next(Sea.ncOrig) then restoreBoatCollision() end
         return
@@ -3181,13 +4371,35 @@ function X.ownBoat()
     for _, b in ipairs(folder:GetChildren()) do
         local o = b:FindFirstChild("Owner")
         local v = o and o:IsA("ValueBase") and o.Value
-        if v == LocalPlayer or (v ~= nil and tostring(v) == LocalPlayer.Name) then return b end
+        if v == nil or v == false then v = b:GetAttribute("Owner") end
+        -- ObjectValue (the Player), StringValue (the name, vihieufarm: tostring(Owner.Value) == plr.Name) or a UserId
+        if v == LocalPlayer or (v ~= nil and (tostring(v) == LocalPlayer.Name or tonumber(v) == LocalPlayer.UserId)) then return b end
     end
     return nil
 end
+-- 9.2h: yours by the Owner value, else the boat in workspace.Boats you sit in, else the one that came out of your last
+-- purchase. Without the fallbacks an Owner value in another format made the hub buy a boat again and again.
+function X.myBoat()
+    local own = X.ownBoat()
+    if own then return own, "owner" end
+    local folder = Workspace:FindFirstChild("Boats")
+    local _, seatedBoat = X.seatedOn(getHum())
+    if seatedBoat then return seatedBoat, "seated" end
+    local ad = X.boatBuy and X.boatBuy.adopted
+    if ad and folder and ad:IsDescendantOf(folder) then return ad, "bought" end
+    return nil, nil
+end
 function X.boatSeatOf(boat)
     if not boat then return nil end
+    -- the driver's seat first: vihieufarm uses the boat's own child "VehicleSeat"; passenger Seats only as a last resort
+    local direct = boat:FindFirstChild("VehicleSeat")
+    if direct and direct:IsA("BasePart") then return direct end
     return boat:FindFirstChildWhichIsA("VehicleSeat", true) or boat:FindFirstChildWhichIsA("Seat", true)
+end
+function X.beli()
+    local d = LocalPlayer:FindFirstChild("Data")
+    local b = d and d:FindFirstChild("Beli")
+    return b and b:IsA("ValueBase") and tonumber(b.Value) or nil
 end
 -- boat names: the game's own boat models when it keeps them in ReplicatedStorage (folder "Boats", guessed path, checked
 -- at run time), then vihieufarm's list
@@ -3234,10 +4446,18 @@ end
 function X.interact(inst)
     local hrp = getHRP()
     local n = 0
-    for _, d in ipairs(inst:IsA("BasePart") and { inst } or inst:GetDescendants()) do
+    -- 9.2h: the object itself and everything inside it (a prompt inside a part was missed before)
+    local list = inst:GetDescendants()
+    table.insert(list, 1, inst)
+    for _, d in ipairs(list) do
         if d:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
             pcall(function() d.HoldDuration = 0 d.RequiresLineOfSight = false end)
             pcall(fireproximityprompt, d)
+            n = n + 1
+        elseif d:IsA("ProximityPrompt") then
+            -- no fireproximityprompt: the prompt's own InputHoldBegin / InputHoldEnd (works only within its reach)
+            pcall(function() d.HoldDuration = 0 d:InputHoldBegin() end)
+            task.delay(0.05, function() pcall(function() d:InputHoldEnd() end) end)
             n = n + 1
         elseif d:IsA("ClickDetector") and type(fireclickdetector) == "function" then
             pcall(fireclickdetector, d)
@@ -3254,7 +4474,8 @@ X.boatBuy = { busy = false, t = -1e9, tries = 0, last = "not tried" }
 function X.getBoat(force)
     local B = X.boatBuy
     if B.busy or (not force and os.clock() - B.t < 30) then return end
-    if X.ownBoat() then return end
+    if not force and os.clock() < (B.pauseUntil or 0) then return end
+    if X.myBoat() then return end
     local dealer, dealerName, dealerModel = X.boatDealer()
     B.dealer = dealerName
     B.t = os.clock()
@@ -3273,8 +4494,17 @@ function X.getBoat(force)
             local at = dealer + Vector3.new(0, 3, 0)
             local t0, sets = os.clock(), 0
             B.last = "flying to " .. tostring(dealerName)
+            local h0 = getHum()
+            if h0 and X.seatedOn(h0) then -- off the seat first, or the flight drags that boat along
+                h0.Sit = false
+                h0.Jump = true
+                task.wait(0.3)
+            end
             while true do
                 if State.unloaded then error("unloaded") end
+                -- 9.2h: switching Auto sea event off stops the flight (9.2g flew on and bought anyway). 9.2i: Auto drive
+                -- and Start want a boat too (9.2h stopped Auto drive's purchase flight at once)
+                if not force and not X.boatWanted() then B.cancel = true error("stopped") end
                 local hrp = getHRP()
                 if hrp and (hrp.Position - dealer).Magnitude <= cfg.DealerReach then break end
                 if hrp and not (State.goal and State.goal.key == "boatdealer") then
@@ -3300,66 +4530,143 @@ function X.getBoat(force)
             add(X.teamBoatName(State.seaBoatName))
             add(State.seaBoatName)
             local answers = {}
+            local folder = Workspace:FindFirstChild("Boats")
+            local before = {}
+            for _, b in ipairs(folder and folder:GetChildren() or {}) do before[b] = true end
+            local beli0 = X.beli()
             for _, name in ipairs(names) do
                 local okI, res = invokeCommF(cfg.BuyCommand, name)
                 B.tries = B.tries + 1
                 local said = formatValue(res, 0)
                 answers[#answers + 1] = name .. ": " .. tostring(okI) .. " " .. said
                 Log.add("info", string.format("boats: %s(%s) answered %s %s", cfg.BuyCommand, name, tostring(okI), said))
-                local t1 = os.clock()
-                while os.clock() - t1 < 6 and not X.ownBoat() do task.wait(0.25) end
+                local t1, newBoat = os.clock(), nil
+                while os.clock() - t1 < 6 and not X.ownBoat() do
+                    task.wait(0.25)
+                    folder = folder or Workspace:FindFirstChild("Boats")
+                    for _, b in ipairs(folder and folder:GetChildren() or {}) do
+                        if not before[b] then
+                            local okP, cf = pcall(function() return b:GetPivot() end)
+                            if okP and (cf.Position - dealer).Magnitude <= cfg.AdoptRadius then newBoat = b end
+                        end
+                    end
+                    if newBoat then break end
+                end
+                local beli1 = X.beli()
+                local paid = (beli0 and beli1) and string.format(" (Beli %.0f -> %.0f)", beli0, beli1) or ""
                 if X.ownBoat() then
-                    B.last = "bought " .. name
+                    B.last, B.fails = "bought " .. name .. paid, 0
+                    notify("Boats", name .. " bought. Boarding it.", "ok")
+                    return
+                end
+                if newBoat then
+                    -- a new boat by the dealer, but its Owner value is not you in any form the hub knows: use it anyway
+                    local o = newBoat:FindFirstChild("Owner")
+                    B.adopted, B.fails = newBoat, 0
+                    B.last = "bought " .. name .. paid .. "; its Owner value (" .. (o and (o.ClassName .. " " .. tostring(o.Value)) or "none") .. ") does not name you, using it as yours"
+                    Log.add("warn", "boats: " .. B.last)
                     notify("Boats", name .. " bought. Boarding it.", "ok")
                     return
                 end
             end
-            error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")")
+            error("the dealer sold nothing (" .. table.concat(answers, "; ") .. ")" .. (beli0 and (", Beli " .. beli0) or ""))
         end)
         B.busy = false
-        if not ok then
+        if not ok then clearGoal("boatdealer") end -- a failed flight left the goal set: you kept flying to the dealer
+        if not ok and B.cancel then
+            B.cancel = nil
+            B.last = "stopped: switched off on the way to the dealer"
+        elseif not ok then
             B.last = tostring(err)
             B.t = os.clock()
-            notify("Boats", "No boat: " .. B.last .. ". Enough money? Right boat for your team (Sea > Boat to buy)?", "err")
+            B.fails = (B.fails or 0) + 1
+            local cfg = Config.SeaEvent
+            local paused = B.fails >= cfg.BuyFailMax
+            if paused then B.pauseUntil, B.fails = os.clock() + cfg.BuyFailPause, 0 end
+            notify("Boats", "No boat: " .. B.last .. ". Enough money? Right boat for your team (Sea > Boat to buy)?"
+                .. (paused and string.format(" Automatic buying waits %d min; Sea > Buy boat now still tries.", cfg.BuyFailPause / 60) or ""), "err")
         end
     end)
 end
--- onto your boat's seat, vihieufarm's way; true when seated
-X.sit = { t = -1e9 }
+-- Auto sea event, Auto drive and Start get a boat when you have none
+function X.boatWanted() return State.seaAuto or State.autoDrive or State.seaStart end
+-- onto your boat's seat, vihieufarm's way (root onto the seat part, then wait for Humanoid.Sit); true when seated.
+-- 9.2i: works on a seat Part as well as on a real Seat / VehicleSeat (9.2h read seat.Occupant from the Part and threw).
+X.sit = { t = -1e9, waitUntil = 0, seat = nil, state = "not tried" }
 function X.sitOnBoat(boat)
+    local S = X.sit
     local hum, hrp = getHum(), getHRP()
     local seat = X.boatSeatOf(boat)
-    if not (hum and hrp and seat) then return false end
-    if hum.SeatPart == seat then return true end
-    if os.clock() - X.sit.t < 1.5 then return false end
-    X.sit.t = os.clock()
+    if not (hum and hrp and seat) then S.state = seat and "no character" or "no seat in your boat" return false end
+    local cur, curBoat = X.seatedOn(hum)
+    if cur and (cur == seat or curBoat == boat or cur:IsDescendantOf(boat)) then
+        if S.waitUntil > 0 then clearGoal("boatseat") end
+        S.waitUntil, S.state = 0, "seated"
+        return true
+    end
+    local cfg = Config.SeaEvent
+    local function onSeat() return seat.CFrame * CFrame.new(cfg.BoardOffset) end
+    -- standing on the seat part: hold you there until the game seats you (it seats on touch)
+    if S.seat == seat and os.clock() < S.waitUntil and not cur then
+        pcall(function()
+            hrp.CFrame = onSeat()
+            hrp.AssemblyLinearVelocity = Vector3.zero
+        end)
+        return false
+    end
+    if os.clock() - S.t < 1.5 then return false end
+    S.t = os.clock()
+    if cur then
+        -- in another boat's seat: moving now would carry that boat along, so stand up first
+        S.state = "standing up from " .. (curBoat and curBoat.Name or cur.Name)
+        hum.Sit = false
+        hum.Jump = true
+        return false
+    end
+    if X.seatProp(seat, "Disabled") then notifyOnce("seatoff", "Boats", "Your boat's seat is disabled (Seat.Disabled), so nobody can sit on it.", "warn") end
     if (hrp.Position - seat.Position).Magnitude > 150 then
         -- far: fly there first (a goal of our own, so Teleport and reset leaves it alone)
+        S.state = string.format("flying to your %s, %.0f studs", boat.Name, (hrp.Position - seat.Position).Magnitude)
         if not (State.goal and State.goal.key == "boatseat") then
             setGoal("boatseat", function()
-                local s2 = X.boatSeatOf(X.ownBoat())
+                local s2 = X.boatSeatOf((X.myBoat()))
                 return s2 and CFrame.new(s2.Position + Vector3.new(0, 4, 0)) or nil
             end, State.speed, true)
         end
         return false
     end
     clearGoal("boatseat")
-    if seat.Occupant and seat.Occupant ~= hum then
+    if X.seatTaken(seat, hum) then
+        S.state = "someone else sits in your boat's seat"
         notifyOnce("seattaken", "Boats", "Someone else sits in your boat's seat.", "warn")
         return false
     end
-    pcall(function() hrp.CFrame = seat.CFrame * CFrame.new(0, 1, 0) end)
-    task.delay(0.2, function()
-        local h = getHum()
-        if h and not h.SeatPart and seat.Parent then pcall(function() seat:Sit(h) end) end
+    S.state = "on the seat, waiting for the game to seat you"
+    S.seat, S.waitUntil = seat, os.clock() + cfg.SitWait
+    pcall(function()
+        hrp.CFrame = onSeat()
+        hrp.AssemblyLinearVelocity = Vector3.zero
     end)
+    -- the seat part's touch, for executors that can send one (a script-made seat may sit you on Touched)
+    if Cap.touch and type(firetouchinterest) == "function" then
+        pcall(firetouchinterest, hrp, seat, 0)
+        task.delay(0.1, function() pcall(firetouchinterest, hrp, seat, 1) end)
+    end
+    -- a prompt or click detector on the seat part itself, only when it has one (none is known; Sea diagnose lists them)
+    if seat:FindFirstChildWhichIsA("ProximityPrompt", true) or seat:FindFirstChildWhichIsA("ClickDetector", true) then X.interact(seat) end
+    if X.isSeat(seat) then
+        task.delay(0.2, function()
+            local h = getHum()
+            if h and not X.seatedOn(h) and seat.Parent then pcall(function() seat:Sit(h) end) end
+        end)
+    end
     return false
 end
 -- sailing (vihieufarm): seated, the root goes toward the goal at speed; the boat follows on the seat weld
 X.sail = { moved = 0, noclip = {} }
 function X.sailMove(target, speed, dt)
     local hum, hrp = getHum(), getHRP()
-    local seat = hum and hum.SeatPart
+    local seat = X.seatedOn(hum)
     if not (seat and hrp) then return false end
     dt = math.min(dt, 1 / 30)
     local pos = hrp.Position
@@ -3373,7 +4680,8 @@ function X.sailMove(target, speed, dt)
     X.sail.moved = X.sail.moved + step
     -- through rocks and other boats (vihieufarm turns the boat's collisions off while sailing)
     local boat = X.boatModel(seat)
-    if boat then
+    if boat and (X.sail.ncBoat ~= boat or os.clock() - (X.sail.ncT or 0) > 0.5) then
+        X.sail.ncBoat, X.sail.ncT = boat, os.clock()
         for _, p in ipairs(boat:GetDescendants()) do
             if p:IsA("BasePart") and p.CanCollide then
                 X.sail.noclip[p] = true
@@ -3386,6 +4694,7 @@ end
 function X.sailRestore()
     for p in pairs(X.sail.noclip) do if p.Parent then pcall(function() p.CanCollide = true end) end end
     X.sail.noclip = {}
+    X.sail.ncBoat = nil -- the next sailMove takes the collisions off again at once
 end
 
 -- Boat boost + auto drive run from one Heartbeat while you are seated.
@@ -3439,19 +4748,19 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
         return
     end
     local hum = getHum()
-    local seat = hum and hum.SeatPart
-    if not (seat and (seat:IsA("VehicleSeat") or seat:IsA("Seat"))) then
+    local seat = X.seatedOn(hum) -- 9.2i: any seat kind (Blox Fruits boats have a seat Part)
+    if not seat then
         if next(Sea.seatOrig) then restoreSeats() end
         -- Auto drive: onto your own boat, or buy one (9.2g; other players' boats do not take you)
         if drive and os.clock() - (Sea.autoSeatT or 0) > 1 then
             Sea.autoSeatT = os.clock()
-            local own = X.ownBoat()
+            local own = X.myBoat()
             if own then
                 X.sitOnBoat(own)
             elseif State.seaBuyBoat then
                 X.getBoat()
             else
-                notifyOnce("noseat", "Auto drive", "You have no boat in workspace.Boats: Sea > Buy boat now.", "err")
+                notifyOnce("noseat", "Auto drive", "You have no boat: tap Sea > Start, or Sea > Buy boat now (or turn on Buy a boat when you have none).", "err")
             end
         end
         return
@@ -3464,8 +4773,8 @@ maid:Give(RunService.Heartbeat:Connect(function(dt)
     if flatLook.Magnitude < 0.01 then return end
     flatLook = flatLook.Unit
 
-    -- The current boat is identified from the Humanoid.SeatPart, not a hard-coded
-    -- workspace folder. This keeps speed control working when the game reparents boats.
+    -- The current boat is identified from the seat you sit on (X.seatedOn), not a hard-coded workspace folder.
+    -- Seat speed properties exist only on a real VehicleSeat; on a seat Part only the velocity assist works.
     local seatOriginal = Sea.seatOrig[seat]
     if State.boatBoost and seat:IsA("VehicleSeat") and State.boatMode ~= "Velocity push" then
         if not seatOriginal then
@@ -3594,7 +4903,7 @@ function X.seaKind(inst)
     if inst:FindFirstChildOfClass("Humanoid") and inst:FindFirstChild("HumanoidRootPart") then return "mob" end
     local sb = Workspace:FindFirstChild("SeaBeasts")
     if sb and inst:IsDescendantOf(sb) then return "beast" end
-    if inst:FindFirstChild("Engine") or inst:FindFirstChildWhichIsA("VehicleSeat", true) then return "boat" end
+    if inst:FindFirstChild("Engine") or inst:FindFirstChildWhichIsA("VehicleSeat", true) or inst:FindFirstChild("VehicleSeat", true) then return "boat" end
     return "beast"
 end
 function X.seaAimPart(inst, kind)
@@ -3644,8 +4953,143 @@ function X.seaPick(hrp)
     end
     return best
 end
+-- ============================================================================
+-- 9.2h skill aim without hookmetamethod. Solara has none ("Executor features missing: hook"), so the 9.2g aim (the
+-- namecall hook puts the target into the skill call, vihieufarm's MousePos) could not run there. Ways, best first:
+--   "hook"            hookmetamethod (Cap.hook): the hub's namecall hook rewrites the skill call (HookState.aimArgs)
+--   "metatable hook"  getrawmetatable + setreadonly + getnamecallmethod, vihieufarm's own way, same rewrite
+--   "cursor"          the camera turns to the target and the cursor goes onto it (VirtualInputManager mouse move,
+--                     else mousemoveabs), so skill code that reads the mouse gets the target; checked with
+--                     Mouse.UnitRay; camera and Mouse.TargetFilter are put back when the target is gone
+--   "camera"          nothing can move the cursor: only the camera turns
+-- Without a hook the cursor goes along too. Whether the game's skills read the mouse is not verified here; Sea
+-- diagnose and the self test print what was used and how far off the mouse ray was.
+-- ============================================================================
+X.seaAim = { rawHook = false, rawTried = false, rawWhy = nil, saved = nil, mouse = nil, filter = nil, dx = 0, dy = 0,
+    moves = 0, good = 0, miss = 0, last = "not used" }
+function X.seaRawHook()
+    local A = X.seaAim
+    if A.rawHook or A.rawTried or Cap.hook then return A.rawHook end
+    A.rawTried = true
+    if HookState.rawNamecall then -- installed by an earlier run of the hub in this server: it reads HookState, reuse it
+        A.rawHook = true
+        return true
+    end
+    if not (type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function") then
+        A.rawWhy = "getrawmetatable / setreadonly / getnamecallmethod missing"
+        return false
+    end
+    local ok, err = pcall(function()
+        local mt = getrawmetatable(game)
+        local old = mt and mt.__namecall
+        if type(old) ~= "function" then error("game has no __namecall to wrap") end
+        local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+        setreadonly(mt, false)
+        mt.__namecall = wrap(function(self, ...)
+            local method = getnamecallmethod()
+            local Aim = HookState.aim
+            if method == "FireServer" and Aim and Aim.pos and os.clock() < Aim.untilT and HookState.aimArgs
+                and not (Cap.checkcaller and checkcaller()) then
+                local args = table.pack(...)
+                local okA, changed = pcall(HookState.aimArgs, self, args)
+                if okA and changed then return old(self, table.unpack(args, 1, args.n)) end
+            end
+            return old(self, ...)
+        end)
+        setreadonly(mt, true)
+        HookState.rawNamecall = true
+    end)
+    A.rawHook, A.rawWhy = ok, ok and nil or tostring(err)
+    Log.add(ok and "info" or "warn", "sea aim: metatable hook " .. (ok and "installed" or ("not possible: " .. tostring(err))))
+    return ok
+end
+-- what X.seaAimWay would pick, without installing anything (labels, diagnose, self test)
+function X.seaAimPreview()
+    local cursor = X.vim ~= nil or type(mousemoveabs) == "function"
+    if Cap.hook then return "hook" end
+    local A = X.seaAim
+    local raw = A.rawHook or (not A.rawTried and type(getrawmetatable) == "function" and type(setreadonly) == "function" and type(getnamecallmethod) == "function")
+    if raw then return (A.rawHook and "metatable hook" or "metatable hook (if it installs)") .. (cursor and " + cursor" or "") end
+    return cursor and "cursor" or "camera"
+end
+function X.seaAimWay()
+    local cursor = X.vim ~= nil or type(mousemoveabs) == "function"
+    if Cap.hook then return "hook" end
+    if X.seaRawHook() then return cursor and "metatable hook + cursor" or "metatable hook" end
+    return cursor and "cursor" or "camera"
+end
+-- turn the camera to pos (and the cursor onto it); true when the mouse ray points at it (or cannot be read)
+function X.seaPoint(pos, cursor)
+    local A, cfg = X.seaAim, Config.SeaEvent
+    local cam = Workspace.CurrentCamera
+    if not cam then A.last = "no camera" return false end
+    if not A.saved then
+        A.saved = cam.CFrame
+        local okM, mouse = pcall(function() return LocalPlayer:GetMouse() end)
+        A.mouse = okM and mouse or nil
+        if A.mouse then
+            local okF, f = pcall(function() return A.mouse.TargetFilter end)
+            A.filter = okF and f or nil
+            -- your own body would block the mouse ray when the target is below you
+            pcall(function() A.mouse.TargetFilter = LocalPlayer.Character end)
+        end
+    end
+    local from = cam.CFrame.Position
+    if (pos - from).Magnitude > 1 then pcall(function() cam.CFrame = CFrame.lookAt(from, pos) end) end
+    if not cursor then A.last = "camera only" return true end
+    task.wait() -- one frame: the camera script keeps the new look direction and re-centres on you
+    local okV, v, onScreen = pcall(function() return cam:WorldToViewportPoint(pos) end)
+    if not (okV and onScreen and v.Z > 0) then
+        A.miss = A.miss + 1
+        A.last = "target not on screen"
+        return false
+    end
+    local x, y = v.X + A.dx, v.Y + A.dy
+    local used
+    if X.vim and pcall(function() X.vim:SendMouseMoveEvent(x, y, game) end) then
+        used = "VirtualInputManager"
+    elseif type(mousemoveabs) == "function" and pcall(mousemoveabs, x, y) then
+        used = "mousemoveabs"
+    end
+    if not used then A.last = "no way to move the cursor" return false end
+    A.moves = A.moves + 1
+    task.wait()
+    local okR, dir = pcall(function() return A.mouse.UnitRay.Direction end)
+    if not (okR and typeof(dir) == "Vector3" and dir.Magnitude > 0.5) then
+        A.last = used .. " (mouse ray unreadable: not checked)"
+        return true
+    end
+    local want = (pos - cam.CFrame.Position).Unit
+    local ang = math.deg(math.acos(math.clamp(dir.Unit:Dot(want), -1, 1)))
+    if ang <= cfg.AimMaxAngle then
+        A.good = A.good + 1
+        A.last = string.format("%s, mouse ray %.1f deg off", used, ang)
+        return true
+    end
+    -- off: learn a fixed screen offset (GUI inset) once from where the cursor really is
+    local okL, loc = pcall(function() return UserInputService:GetMouseLocation() end)
+    if okL and typeof(loc) == "Vector2" and not A.learned then
+        A.learned = true
+        A.dx, A.dy = A.dx + (x - loc.X), A.dy + (y - loc.Y)
+        Log.add("sea", string.format("sea aim: cursor landed %.0f, %.0f px off; correcting", x - loc.X, y - loc.Y))
+    end
+    A.miss = A.miss + 1
+    A.last = string.format("%s, mouse ray %.1f deg off", used, ang)
+    return false
+end
+function X.seaAimRestore()
+    local A = X.seaAim
+    local cam = Workspace.CurrentCamera
+    if A.saved and cam then
+        local rot = A.saved - A.saved.Position
+        pcall(function() cam.CFrame = CFrame.new(cam.CFrame.Position) * rot end)
+    end
+    if A.mouse then pcall(function() A.mouse.TargetFilter = A.filter end) end
+    A.saved, A.filter = nil, nil
+end
+
 -- skills, vihieufarm's ExecuteSkills: per weapon type hold the tool, press its keys one after another
-X.seaSk = { busy = false, presses = 0, last = "not used", told = false }
+X.seaSk = { busy = false, presses = 0, last = "not used", told = false, way = nil }
 function X.seaSkills()
     local K, cfg = X.seaSk, Config.SeaEvent
     if K.busy then return end
@@ -3657,6 +5101,16 @@ function X.seaSkills()
         return
     end
     if Cap.hook then installRemoteHook() end
+    K.way = X.seaAimWay()
+    -- the hook saw no skill call with a position in it after 6 presses: aim with the cursor as well
+    local blind = K.way == "hook" and K.presses - (K.hookBase or 0) >= 6 and X.aim.n == (K.hookN or 0)
+    if K.hookBase == nil then K.hookBase, K.hookN = K.presses, X.aim.n end
+    if blind and not K.toldBlind then
+        K.toldBlind = true
+        Log.add("warn", "sea aim: the hook saw no skill call with a position after 6 presses; the cursor aims as well")
+    end
+    local cursor = (K.way ~= "hook" and K.way ~= "metatable hook") or blind
+    local turn = K.way ~= "hook" or blind
     K.busy = true
     task.spawn(function()
         local ok, err = pcall(function()
@@ -3673,6 +5127,7 @@ function X.seaSkills()
                         local part = X.seaAimPart(Sea.target, Sea.kind)
                         if not part then return end
                         X.aim.pos, X.aim.untilT = part.Position, os.clock() + 1.5
+                        if turn then X.seaPoint(part.Position, cursor) end
                         X.vim:SendKeyEvent(true, X.skillKeys[k], false, game)
                         task.wait(cfg.KeyHold)
                         X.vim:SendKeyEvent(false, X.skillKeys[k], false, game)
@@ -3684,6 +5139,8 @@ function X.seaSkills()
             end
         end)
         K.busy = false
+        -- the sea was switched off (or the target died) while the keys ran: the camera goes back here, seaTick may not run again
+        if not (Sea.target and Sea.target.Parent and (State.seaAuto or State.seaBeast)) then X.seaAimRestore() end
         if not ok then
             K.last = "error: " .. tostring(err)
             Log.add("err", "sea skills: " .. tostring(err))
@@ -3726,12 +5183,17 @@ local function seaTick()
     end
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then return end
+    if X.boatBuy and X.boatBuy.busy then
+        Sea.phase = "buying a boat: " .. tostring(X.boatBuy.last)
+        return
+    end
     local best = X.seaPick(hrp)
     if best then
         local kind = X.seaKind(best.inst)
-        if hum.SeatPart then
+        local seatNow = X.seatedOn(hum)
+        if seatNow then
             -- stand up to fight (vihieufarm sets Sit = false when a target shows up)
-            Sea.boatSeat = hum.SeatPart
+            Sea.boatSeat = seatNow
             hum.Sit = false
             hum.Jump = true
             X.sailRestore()
@@ -3763,16 +5225,17 @@ local function seaTick()
         return
     end
     if Sea.target then Log.add("sea", "target gone") end
+    if X.seaAim.saved and not X.seaSk.busy then X.seaAimRestore() end
     Sea.target = nil
     clearGoal("sea")
     if not State.seaAuto then
         Sea.phase = "waiting for a target"
         return
     end
-    local own = X.ownBoat()
+    local own = X.myBoat()
     if not own then
         Sea.sailTo = nil
-        if State.seaBuyBoat then
+        if State.seaBuyBoat or State.seaStart then -- Start buys when you have none, whatever the buy toggle says
             Sea.phase = "getting a boat: " .. tostring(X.boatBuy.last)
             X.getBoat()
         else
@@ -3781,10 +5244,9 @@ local function seaTick()
         end
         return
     end
-    if not hum.SeatPart then
+    if not X.sitOnBoat(own) then
         Sea.sailTo = nil
-        Sea.phase = "boarding your " .. own.Name
-        X.sitOnBoat(own)
+        Sea.phase = "boarding your " .. own.Name .. ": " .. tostring(X.sit.state)
         return
     end
     if State.goal then clearGoal() end -- seated: the flight goal would pull you off the seat
@@ -3796,7 +5258,7 @@ end
 maid:Give(RunService.Heartbeat:Connect(function(dt)
     if not (State.seaAuto and Sea.sailTo) or Sea.target then return end
     local hum = getHum()
-    if not (hum and hum.SeatPart) then return end
+    if not (hum and X.seatedOn(hum)) then return end
     local ok, err = pcall(X.sailMove, Sea.sailTo, State.sailSpeed, dt)
     if not ok and err ~= Sea.sailErr then
         Sea.sailErr = err
@@ -3813,10 +5275,102 @@ local function refreshSeaLoop()
         Sea.target, Sea.sailTo, Sea.sailStart, Sea.phase = nil, nil, nil, "off"
         X.aim.untilT = 0
         X.sailRestore()
+        X.seaAimRestore()
     end
 end
 function X.seaStatus()
-    return string.format("Sea: %s | skills %d (aimed %d) | sailed %.0f studs", Sea.phase, X.seaSk.presses, X.aim.n, X.sail.moved)
+    local A = X.seaAim
+    return string.format("Sea: %s | skills %d, aim %s (hook %d, cursor %d/%d) | sailed %.0f studs", Sea.phase, X.seaSk.presses,
+        tostring(X.seaSk.way or X.seaAimPreview()), X.aim.n, A.good, A.moves, X.sail.moved)
+end
+
+-- ============================================================================
+-- 9.2i Start (one tap). The user: "I don't even know which one goes to the buyer and buys the boat and goes to the boat
+-- and pretty much drives". One toggle runs the existing parts in order and says which step it is on:
+--   1 find your boat (X.myBoat)   2 only when you have none: fly to the dealer and buy one (X.getBoat)
+--   3 go to your boat and board it (X.sitOnBoat)   4 sail to the sea-event area and fight what shows up there (seaTick
+--   and its fight toggles). It runs on Auto sea event's engine (State.seaAuto); off stops the purchase flight, the
+--   boarding, the sailing and the aim, and puts boat collisions, the camera and the goals back (refreshSeaLoop).
+-- ============================================================================
+X.seaFlow = { step = 0, lastStep = 0, text = "Off. Tap Start: it gets a boat (buys one only if you have none), boards it and sails to the sea events." }
+function X.seaFlowStatus()
+    local F = X.seaFlow
+    if not State.seaStart then return F.text end
+    local hum, hrp = getHum(), getHRP()
+    if X.seaName() == "Sea 1" then
+        F.step = 1
+        return "Step 1 of 4: this is the First Sea, it has no sea events. Travel to the Second or Third Sea, then tap Start again."
+    end
+    if farmActive() then F.step = 1 return "Step 1 of 4: waiting, a farm is on (Farm tab): switch it off." end
+    if Sea.target and Sea.target.Parent then F.step = 4 return "Step 4 of 4: " .. Sea.phase end
+    local B, own, how = X.boatBuy, X.myBoat()
+    if B.busy or not own then
+        F.step = 2
+        local dPos, dName = X.boatDealer()
+        local d = (dPos and hrp) and (dPos - hrp.Position).Magnitude or nil
+        local name = X.teamBoatName(State.seaBoatName)
+        if B.busy then
+            return string.format("Step 2 of 4: buying %s at %s%s", name, tostring(B.dealer or dName or "the boat dealer"), d and string.format(", %.0f studs", d) or "")
+        end
+        local wait = math.max((B.pauseUntil or 0) - os.clock(), 30 - (os.clock() - B.t), 0)
+        return string.format("Step 2 of 4: you have no boat, buying %s%s (last try: %s)", name, wait > 0.5 and string.format(" again in %.0f s", wait) or "", tostring(B.last))
+    end
+    local seat, seatBoat = X.seatedOn(hum)
+    if not (seat and (seatBoat == own or seat:IsDescendantOf(own))) then
+        F.step = 3
+        local s = X.boatSeatOf(own)
+        local d = (s and hrp) and (s.Position - hrp.Position).Magnitude or nil
+        return string.format("Step 3 of 4: boarding your %s (yours by %s)%s: %s", own.Name, tostring(how), d and string.format(", %.0f studs", d) or "", tostring(X.sit.state))
+    end
+    F.step = 4
+    return "Step 4 of 4: " .. Sea.phase
+end
+function X.seaFlowTick()
+    local F = X.seaFlow
+    if not State.seaStart then return end
+    -- the engine was switched off elsewhere (Auto sea event, another driver took the wheel): Start stops too
+    if not State.seaAuto then X.seaStartSet(false) return end
+    local text = X.seaFlowStatus()
+    if F.step ~= F.lastStep then
+        F.lastStep = F.step
+        notify("Start", text, "ok")
+    end
+    if UI.seaStartLbl then UI.seaStartLbl.Set(text) end
+end
+function X.seaStartSet(on)
+    local F = X.seaFlow
+    on = on and true or false
+    if UI.seaStartToggle and UI.seaStartToggle.Get() ~= on then UI.seaStartToggle.Set(on, true) end
+    if on == (State.seaStart == true) then return end
+    if on then
+        -- one driver at a time: farm, gifts and boat fly stop (X.takeWheel), Auto drive too
+        if X.takeWheel then X.takeWheel("sea") else for name, stop in pairs(X.steer or {}) do if name ~= "sea" then pcall(stop) end end end
+        if State.autoDrive and driveToggle then driveToggle.Set(false) end
+        local B = X.boatBuy
+        B.t, B.pauseUntil, B.fails = -1e9, 0, 0 -- a tap on Start tries at once, also after earlier failures
+        State.seaStart, State.seaAuto = true, true
+        Sea.patrolIdx, Sea.sailStart = 1, nil
+        F.step, F.lastStep = 0, 0
+        if UI.autoSeaToggle then UI.autoSeaToggle.Set(true, true) end
+        refreshSeaLoop()
+        startLoop("seaflow", 0.25, X.seaFlowTick)
+        Log.add("sea", "Start: on")
+    else
+        State.seaStart = false
+        stopLoop("seaflow")
+        if State.seaAuto then
+            State.seaAuto = false
+            if UI.autoSeaToggle then UI.autoSeaToggle.Set(false, true) end
+            refreshSeaLoop()
+        end
+        clearGoal("boatseat")
+        clearGoal("boatdealer")
+        X.sit.waitUntil = 0
+        F.text = string.format("Off (stopped at step %d of 4). Tap Start to begin again.", F.step)
+        Log.add("sea", "Start: off at step " .. F.step)
+        F.step, F.lastStep = 0, 0
+    end
+    if UI.seaStartLbl then UI.seaStartLbl.Set(X.seaFlowStatus()) end
 end
 
 -- Kill aura: while enemies are in range it equips the chosen weapon type, faces the nearest one (when you stand still),
@@ -3911,6 +5465,141 @@ function X.refreshSkillLoop()
     end
 end
 
+-- ----------------------------------------------------------------------------
+-- 9.2i Skills on bosses and crowds (Farm > Weapons and skills). While a farm (or a gift or chimney fight) hits a target
+-- whose max HP is at least State.bossMinHP (Bosses tab), or State.skillCrowd enemies stand within
+-- Config.FarmSkills.GroupRadius of it, the held weapon's keys of Config.FarmSkills.Keys are pressed through
+-- VirtualInputManager as they come off cooldown. Aimed like the sea skills: a hook rewrites the skill call's position
+-- (X.aim / X.aimArgs); without a hook the camera and the cursor turn to the target (X.seaPoint).
+-- Never while a Christmas priority job (X.xmasPriority) or the sea code holds the wheel, or while you type.
+-- ----------------------------------------------------------------------------
+X.fsk = { busy = false, presses = 0, last = "not used", why = "off", used = {}, guiCold = {}, maxes = {} }
+function X.toolType(tool)
+    if not tool then return nil end
+    for wt, tip in pairs(TipOf) do if tool.ToolTip == tip then return wt end end
+    return nil
+end
+-- the skill bar entry of a key (Config.FarmSkills.Gui, unverified), nil when it is not there
+function X.skillGui(tool, key)
+    local node = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    for _, name in ipairs(Config.FarmSkills.Gui) do node = node and node:FindFirstChild(name) end
+    node = node and node:FindFirstChild(tool.Name)
+    local k = node and node:FindFirstChild(key)
+    return (k and k:IsA("GuiObject")) and k or nil, node ~= nil
+end
+-- "ready" / "cooling" / "missing" (the skill bar has this tool but not this key)
+function X.skillState(tool, key, now)
+    local K, cfg = X.fsk, Config.FarmSkills
+    local id = tool.Name .. "/" .. key
+    local last = K.used[id]
+    local g, barHasTool = X.skillGui(tool, key)
+    if barHasTool and not g then return "missing" end
+    local cd = g and g:FindFirstChild(cfg.CooldownFrame)
+    if cd and cd:IsA("GuiObject") and not K.guiCold[id] then
+        local sz = cd.Size
+        local cooling = cd.Visible and (sz.X.Scale > 0.001 or sz.X.Offset > 0.5)
+        -- a bar that says "cooling" a minute after the press is not read right: own timing for this key from now on
+        if cooling and last and now - last > 60 then
+            K.guiCold[id] = true
+            Log.add("warn", "skills: the skill bar of " .. id .. " still reads cooling 60 s after the press; using " .. cfg.Cooldown .. " s timing")
+        elseif cooling then
+            return "cooling"
+        else
+            return (not last or now - last >= 1) and "ready" or "cooling"
+        end
+    end
+    return (not last or now - last >= cfg.Cooldown) and "ready" or "cooling"
+end
+-- nil when skills may go now, else why not (shown in the label)
+function X.fskWhy()
+    local cfg = Config.FarmSkills
+    if not State.farmSkills then return "off" end
+    if not X.vim then return "no VirtualInputManager in this executor" end
+    local P = X.xmasPriority
+    if P and P.owner then return "Christmas: " .. tostring(P.owner) .. " holds the wheel" end
+    -- the sea code steers only while no farm runs (seaTick gives way to a farm)
+    if X.seaSk.busy or ((State.seaAuto or State.seaBeast) and Sea.target and Sea.target.Parent and not farmActive()) then return "the sea code holds the wheel" end
+    if not (farmActive() or X.focus) then return "no farm running" end
+    local okF, box = pcall(function() return UserInputService:GetFocusedTextBox() end)
+    if okF and box then return "you are typing" end
+    local t = (X.focus and enemyOk(X.focus) and X.focus) or (Farm.target and enemyOk(Farm.target) and Farm.target) or nil
+    local hrp = getHRP()
+    if not (t and hrp) then return "no target" end
+    local root = t.HumanoidRootPart
+    if (root.Position - hrp.Position).Magnitude > cfg.Range then return "target farther than " .. cfg.Range .. " studs" end
+    local hum = t:FindFirstChildOfClass("Humanoid")
+    -- a boss: max HP at least Bosses > Boss minimum max HP and 3x the usual target's (the median of the last 9 targets),
+    -- so a server where every mob has that much HP does not count each one; "farm strongest enemy" targets count always
+    local K = X.fsk
+    if hum and K.lastT ~= t then
+        K.lastT = t
+        table.insert(K.maxes, hum.MaxHealth)
+        if #K.maxes > 9 then table.remove(K.maxes, 1) end
+    end
+    local sorted = table.clone(K.maxes)
+    table.sort(sorted)
+    local usual = #sorted >= 3 and sorted[math.ceil(#sorted / 2)] or 0
+    if hum and hum.MaxHealth >= State.bossMinHP and (State.farmBoss or hum.MaxHealth >= usual * 3) then return nil, t, "boss" end
+    local n = 0
+    local enemies = Res.Enemies()
+    local function near(m) if enemyOk(m) and (m.HumanoidRootPart.Position - root.Position).Magnitude <= cfg.GroupRadius then n = n + 1 end end
+    for _, m in ipairs(enemies and enemies:GetChildren() or {}) do near(m) end
+    for m in pairs(X.spawned) do if m.Parent ~= enemies then near(m) end end
+    if n >= State.skillCrowd then return nil, t, n .. " grouped" end
+    return string.format("weak single target (%d grouped, max HP under %d)", n, State.bossMinHP)
+end
+function X.fskTick()
+    local K = X.fsk
+    if K.busy then return end
+    local why, target, kind = X.fskWhy()
+    K.why = why or ("on " .. tostring(kind))
+    if why then return end
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    local keys = Config.FarmSkills.Keys[X.toolType(tool) or ""]
+    if not (tool and keys) then K.why = "hold a weapon with skills" return end
+    local now, ready = os.clock(), {}
+    for _, k in ipairs(keys) do if X.skillKeys[k] and X.skillState(tool, k, now) == "ready" then ready[#ready + 1] = k end end
+    if #ready == 0 then K.why = "skills cooling down" return end
+    if Cap.hook then installRemoteHook() end
+    local way = X.seaAimWay()
+    -- as the sea skills: a hook that saw no skill call with a position after 6 presses gets the cursor's help
+    if K.hookBase == nil then K.hookBase, K.hookN = K.presses, X.aim.n end
+    local blind = way == "hook" and K.presses - K.hookBase >= 6 and X.aim.n == K.hookN
+    local cursor = (way ~= "hook" and way ~= "metatable hook") or blind
+    local turn = way ~= "hook" or blind
+    K.busy, K.way = true, way .. (blind and " + cursor" or "")
+    task.spawn(function()
+        local ok, err = pcall(function()
+            for _, k in ipairs(ready) do
+                local why2, t2 = X.fskWhy()
+                local held = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+                if why2 or held ~= tool or t2 ~= target then return end
+                local pos = target.HumanoidRootPart.Position
+                X.aim.pos, X.aim.untilT = pos, os.clock() + 1.5
+                if turn then X.seaPoint(pos, cursor) end
+                X.vim:SendKeyEvent(true, X.skillKeys[k], false, game)
+                task.wait(Config.FarmSkills.KeyHold)
+                X.vim:SendKeyEvent(false, X.skillKeys[k], false, game)
+                K.used[tool.Name .. "/" .. k] = os.clock()
+                K.presses = K.presses + 1
+                K.last = string.format("%s %s on %s (%s)", tool.Name, k, X.baseName(target.Name), kind)
+                task.wait(Config.FarmSkills.Gap)
+            end
+        end)
+        if turn then X.seaAimRestore() end
+        K.busy = false
+        if not ok then
+            K.last = "error: " .. tostring(err)
+            Log.add("err", "farm skills: " .. tostring(err))
+        end
+    end)
+end
+function X.fskStatus()
+    local K = X.fsk
+    return string.format("Skills: %s | %d presses, last %s | aim %s", K.why, K.presses, K.last, tostring(K.way or X.seaAimPreview()))
+end
+
 -- Player quality of life
 X.orig = { gravity = Workspace.Gravity, zoom = LocalPlayer.CameraMaxZoomDistance }
 function X.applyGravity() Workspace.Gravity = State.gravityOn and State.gravityValue or X.orig.gravity end
@@ -3952,7 +5641,7 @@ end
 function X.antiVoidTick()
     local hum, hrp = getHum(), getHRP()
     if not (hum and hrp and hum.Health > 0) then return end
-    if hum.FloorMaterial ~= Enum.Material.Air and not hum.SeatPart then X.lastSafe = hrp.Position end
+    if hum.FloorMaterial ~= Enum.Material.Air and not X.seatedOn(hum) then X.lastSafe = hrp.Position end
     if X.lastSafe and hrp.Position.Y < X.lastSafe.Y - 400 and not State.goal then
         hrp.CFrame = CFrame.new(X.lastSafe + Vector3.new(0, 5, 0))
         hrp.AssemblyLinearVelocity = Vector3.zero
@@ -4169,8 +5858,11 @@ function X.freeSeats()
     local folder = Workspace:FindFirstChild("Boats")
     local out = {}
     if not folder then return out, false end
-    for _, d in ipairs(folder:GetDescendants()) do
-        if d:IsA("VehicleSeat") and not d.Occupant then out[#out + 1] = d end
+    -- 9.2i: each boat's driver seat, of any kind (Blox Fruits boats have a seat Part, which has no Occupant)
+    local hum = getHum()
+    for _, b in ipairs(folder:GetChildren()) do
+        local seat = X.boatSeatOf(b)
+        if seat and not X.seatTaken(seat, hum) then out[#out + 1] = seat end
     end
     return out, true
 end
@@ -4191,7 +5883,7 @@ function X.sitNearestBoat()
         notify("Boats", "No free boat seat found.", "err")
         return
     end
-    teleportTo(CFrame.new(best.Position + Vector3.new(0, 3, 0)))
+    teleportTo(best.CFrame * CFrame.new(Config.SeaEvent.BoardOffset)) -- onto the seat part: the game seats you on touch
 end
 X.boatEsp = {}
 function X.boatESPTick()
@@ -4420,7 +6112,7 @@ function X.pvpFrame(dt)
         pvp.hit = math.random(1, 100) <= State.silentChance
     end
     HookState.silentPart, HookState.silentPos = part, pvp.aimPos
-    HookState.silent = State.silentAim and part ~= nil and pvp.hit
+    HookState.silent = State.silentAim and part ~= nil and pvp.hit and X.silentWay() == "hook"
     if State.aimLock and part and pvp.aimPos then
         local hold = true
         if State.aimHoldRMB and not Platform.mobile then
@@ -4469,6 +6161,298 @@ function X.installIndexHook()
     end
     HookState.indexInstalled = true
     return true
+end
+
+-- 9.2h silent aim, part 2. Blox Fruits skills do not take their aim from Mouse.Hit: the held tool's RemoteEvent gets
+-- the aim point as its first argument (vihieufarm's skill-aim hook rewrites that argument, its PvP silent aim the first
+-- Vector3 of any call) and guns send Modules.Net "RE/ShootGunEvent":FireServer(pos, {parts}) (vihieufarm's gun farm).
+-- Recalled from those scripts, unverified on a live build. With a hook those calls are sent at the locked target;
+-- without one (Solara) the camera and the mouse turn to the target while a skill key or the mouse button is down.
+X.silent = { skills = 0, guns = 0, wide = 0, turns = 0, lastT = 0, last = "nothing yet" }
+-- Called from inside the namecall hook: property reads only, a method call on an Instance would come back through it.
+function X.pvpAimArgs(self, method, args)
+    if typeof(self) ~= "Instance" then return false end
+    local cls = self.ClassName
+    if cls ~= "RemoteEvent" and cls ~= "RemoteFunction" and cls ~= "UnreliableRemoteEvent" then return false end
+    local part, pos = HookState.silentPart, HookState.silentPos
+    if not (part and pos and part.Parent) then return false end
+    local S, name = X.silent, self.Name
+    if name == "RE/ShootGunEvent" then
+        if not State.silentGuns or typeof(args[1]) ~= "Vector3" then return false end
+        args[1] = pos
+        if type(args[2]) == "table" then args[2] = { part } end
+        S.guns, S.lastT, S.last = S.guns + 1, os.clock(), "gun shot"
+        return true
+    end
+    local char, tool = LocalPlayer.Character, nil
+    local p = self.Parent
+    for _ = 1, 3 do
+        if not p or p == char then break end
+        if p.ClassName == "Tool" then
+            if p.Parent == char then tool = p end
+            break
+        end
+        p = p.Parent
+    end
+    if tool or name == "RemoteEvent" then
+        local i = (args[1] == "TAP") and 2 or 1
+        local v = args[i]
+        if typeof(v) == "Vector3" then
+            args[i] = pos
+        elseif typeof(v) == "CFrame" then
+            args[i] = CFrame.new(pos)
+        else
+            return false
+        end
+        S.skills, S.lastT, S.last = S.skills + 1, os.clock(), (tool and (tool.Name .. " skill") or "RemoteEvent call")
+        return true
+    end
+    if State.silentWide and typeof(args[1]) == "Vector3" then
+        args[1] = pos
+        S.wide, S.lastT, S.last = S.wide + 1, os.clock(), name .. " (wide)"
+        return true
+    end
+    return false
+end
+-- Installed once per executor session and steered through HookState, so a hub run again uses the hook installed first.
+HookState.pvpArgs = X.pvpAimArgs
+function X.installPvpHook()
+    if HookState.pvpInstalled then return true end
+    if not Cap.hook then return false end
+    local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+    local cc = Cap.checkcaller
+    local old
+    local ok, err = pcall(function()
+        old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+            if HookState.silent and HookState.pvpArgs then
+                local method = getnamecallmethod()
+                if (method == "FireServer" or method == "InvokeServer") and not (cc and checkcaller()) then
+                    local args = table.pack(...)
+                    local okA, changed = pcall(HookState.pvpArgs, self, method, args)
+                    if okA and changed then return old(self, table.unpack(args, 1, args.n)) end
+                end
+            end
+            return old(self, ...)
+        end))
+    end)
+    if not ok or type(old) ~= "function" then
+        Log.add("err", "silent aim hook: " .. tostring(err or "hookmetamethod returned no original"))
+        return false
+    end
+    HookState.pvpInstalled = true
+    return true
+end
+
+-- "hook": the calls are redirected. "camera": the no-hook fallback. "none": Hook picked on an executor without one.
+function X.silentWay()
+    if State.silentMode == "Camera on press" then return "camera" end
+    if State.silentMode == "Hook" then return Cap.hook and "hook" or "none" end
+    return Cap.hook and "hook" or "camera"
+end
+function X.silentNotice()
+    local way = X.silentWay()
+    if way == "hook" then
+        return "Hook way: your skills' aim point and gun shots are sent at the locked target, and Mouse.Hit answers with it."
+    elseif way == "camera" then
+        local t = "Camera fallback" .. (Cap.hook and "" or " (this executor has no hookmetamethod)") ..
+            ": while you hold Z, X, C, V, F or the mouse button with a target locked, the camera"
+        if X.vim or type(mousemoveabs) == "function" then t = t .. " and the mouse turn to it" else t = t .. " turns to it (this executor cannot move the mouse)" end
+        t = t .. ", then go back. Not true silent aim."
+        if Platform.mobile then t = t .. " It reacts to a keyboard and a mouse only: on touch use Aim lock (camera)." end
+        return t
+    end
+    return "This executor has no hookmetamethod, so the Hook way cannot run. Pick Auto or Camera on press."
+end
+
+-- Camera fallback. The game reads the aim when it fires, which can be on the press, during the hold or on the
+-- release, so the camera stays on the target while the key is down and State.silentLinger seconds after.
+X.assist = { keys = {}, untilT = 0, on = false, look = nil, mouse = nil, moved = nil, how = nil }
+X.assistKeys = { [Enum.KeyCode.Z] = true, [Enum.KeyCode.X] = true, [Enum.KeyCode.C] = true, [Enum.KeyCode.V] = true, [Enum.KeyCode.F] = true }
+function X.assistActive() return State.silentAim and not State.unloaded and X.silentWay() == "camera" end
+function X.assistMouse(x, y)
+    if X.vim and pcall(function() X.vim:SendMouseMoveEvent(x, y, game) end) then
+        X.assist.how = "VirtualInputManager"
+        return true
+    end
+    if type(mousemoveabs) == "function" and pcall(mousemoveabs, x, y) then
+        X.assist.how = "mousemoveabs"
+        return true
+    end
+    X.assist.how = "none"
+    return false
+end
+-- Point the camera and the mouse at the locked target. False when there is no valid target right now.
+function X.assistAim()
+    local pv, A = X.pvp, X.assist
+    local cam = Workspace.CurrentCamera
+    local part, pos = pv.part, pv.aimPos
+    if not (cam and part and part.Parent and pos and isFiniteVec(pos)) then return false end
+    local hum = pv.target and pv.target:FindFirstChildOfClass("Humanoid")
+    if not (hum and hum.Health > 0) then return false end
+    if not A.on then
+        A.on, A.look = true, cam.CFrame.LookVector
+        local okM, m = pcall(function() return UserInputService:GetMouseLocation() end)
+        A.mouse = okM and m or nil
+        X.silent.turns = X.silent.turns + 1
+    end
+    local at = cam.CFrame.Position
+    if (pos - at).Magnitude < 0.5 then return false end
+    cam.CFrame = CFrame.lookAt(at, pos)
+    local sp, onScreen = cam:WorldToViewportPoint(pos)
+    if onScreen then A.moved = X.assistMouse(sp.X, sp.Y) or A.moved end
+    X.silent.lastT, X.silent.last = os.clock(), "camera turn to " .. pv.target.Name
+    return true
+end
+-- Hand the camera back: same position, the look direction from before the turn (aim lock keeps the camera).
+function X.assistHandBack()
+    local A = X.assist
+    if not A.on then return end
+    A.on = false
+    local cam = Workspace.CurrentCamera
+    if cam and A.look and not State.aimLock then
+        local at = cam.CFrame.Position
+        cam.CFrame = CFrame.lookAt(at, at + A.look)
+    end
+    if A.moved and A.mouse then X.assistMouse(A.mouse.X, A.mouse.Y) end
+    A.look, A.mouse, A.moved = nil, nil, nil
+end
+function X.assistRelease()
+    X.assist.keys, X.assist.untilT = {}, 0
+    X.assistHandBack()
+end
+function X.assistStep()
+    local A = X.assist
+    if not A.on and next(A.keys) == nil then return end
+    if not X.assistActive() then X.assistRelease() return end
+    if next(A.keys) ~= nil or os.clock() < A.untilT then
+        if not X.assistAim() then X.assistHandBack() end -- target gone: give the camera back at once
+    else
+        X.assistHandBack()
+    end
+end
+function X.assistKeyOf(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then return "M1" end
+    if input.UserInputType == Enum.UserInputType.Keyboard and X.assistKeys[input.KeyCode] then return input.KeyCode end
+    return nil
+end
+function X.assistBegan(input, processed)
+    if not X.assistActive() then return end
+    local key = X.assistKeyOf(input)
+    if not key then return end
+    if key == "M1" and processed then return end -- a click on a button, the hub window included
+    if key ~= "M1" and UserInputService:GetFocusedTextBox() then return end -- typing in chat
+    if math.random(1, 100) > State.silentChance then return end -- hit chance, rolled per press
+    X.assist.keys[key] = true
+    X.assistAim()
+end
+function X.assistEnded(input)
+    local key = X.assistKeyOf(input)
+    local A = X.assist
+    if key and A.keys[key] then
+        A.keys[key] = nil
+        A.untilT = math.max(A.untilT, os.clock() + State.silentLinger)
+    end
+end
+maid:Give(UserInputService.InputBegan:Connect(function(input, processed)
+    local ok, err = pcall(X.assistBegan, input, processed)
+    if not ok then Log.add("err", "silent aim fallback: " .. tostring(err)) end
+end))
+maid:Give(UserInputService.InputEnded:Connect(function(input) pcall(X.assistEnded, input) end))
+maid:Give(UserInputService.WindowFocusReleased:Connect(function() pcall(X.assistRelease) end))
+maid:Give(RunService.RenderStepped:Connect(function()
+    local ok, err = pcall(X.assistStep)
+    if not ok and os.clock() - (X.assistErrT or 0) > 5 then
+        X.assistErrT = os.clock()
+        Log.add("err", "silent aim fallback: " .. tostring(err))
+    end
+end))
+function X.silentStatus()
+    if not State.silentAim then return "Silent aim: off | this executor gets the " .. (Cap.hook and "hook way" or "camera fallback") end
+    local way, S, pv = X.silentWay(), X.silent, X.pvp
+    local tgt = pv.target and pv.part and ("target " .. pv.target.Name) or "no target in the circle"
+    if way == "hook" then
+        return string.format("Silent aim: hook way%s | skills %d, gun shots %d%s | %s | last: %s",
+            HookState.pvpInstalled and "" or " (hook NOT installed)", S.skills, S.guns, State.silentWide and (", wide " .. S.wide) or "", tgt, S.last)
+    elseif way == "camera" then
+        return string.format("Silent aim: camera fallback | turns %d | mouse: %s | %s | last: %s", S.turns,
+            X.assist.how or ((X.vim or type(mousemoveabs) == "function") and "ready" or "cannot move"), tgt, S.last)
+    end
+    return "Silent aim: Hook picked, but this executor has no hook"
+end
+
+X.selfTest = X.selfTest or {}
+X.selfTest["pvp"] = function(report, opts)
+    local way = X.silentWay()
+    report("info", "silent aim on this executor: " .. (Cap.hook and "hook way" or "camera fallback") .. " | picked: " .. tostring(State.silentMode) .. " -> " .. way)
+    report("info", string.format("hooks: hookmetamethod %s, Mouse.Hit hook %s, call redirect %s | mouse: VirtualInputManager %s, mousemoveabs %s",
+        Cap.hook and "yes" or "no", HookState.indexInstalled and "installed" or "not installed", HookState.pvpInstalled and "installed" or "not installed",
+        X.vim and "yes" or "no", type(mousemoveabs) == "function" and "yes" or "no"))
+    if way == "none" then report("fail", "Silent aim way is Hook but this executor has no hookmetamethod") end
+    if State.silentAim and way == "hook" and not HookState.pvpInstalled then report("fail", "silent aim is on but the call redirect hook is not installed") end
+    -- the redirect itself, on remotes that are never fired
+    local hrp = getHRP()
+    if hrp then
+        local sPart, sPos = HookState.silentPart, HookState.silentPos
+        local okT, errT = pcall(function()
+            HookState.silentPart, HookState.silentPos = hrp, hrp.Position + Vector3.new(0, 0, -50)
+            local want = HookState.silentPos
+            local re = Instance.new("RemoteEvent")
+            re.Name = "RemoteEvent"
+            local a1 = table.pack(Vector3.new(1, 2, 3), "x")
+            local a2 = table.pack("TAP", Vector3.new(1, 2, 3))
+            local a3 = table.pack(true)
+            local r1, r2, r3 = X.pvpAimArgs(re, "FireServer", a1), X.pvpAimArgs(re, "FireServer", a2), X.pvpAimArgs(re, "FireServer", a3)
+            report((r1 and a1[1] == want and a1[2] == "x") and "pass" or "fail", "skill call: the aim point becomes the target's")
+            report((r2 and a2[2] == want) and "pass" or "fail", "\"TAP\" call: the second argument becomes the target's")
+            report((not r3 and a3[1] == true) and "pass" or "fail", "calls without a position are left alone")
+            re.Name = "RE/ShootGunEvent"
+            local g = table.pack(Vector3.new(1, 2, 3), {})
+            local rg = X.pvpAimArgs(re, "FireServer", g)
+            if State.silentGuns then
+                report((rg and g[1] == want and type(g[2]) == "table" and g[2][1] == hrp) and "pass" or "fail", "gun shot: position and hit list become the target's")
+            else
+                report(not rg and "pass" or "fail", "gun shots are left alone (gun option off)")
+            end
+            re:Destroy()
+        end)
+        HookState.silentPart, HookState.silentPos = sPart, sPos
+        if not okT then report("fail", "redirect test raised: " .. tostring(errT)) end
+    else
+        report("warn", "no character: redirect test skipped")
+    end
+    local m, part = X.pvpPickTarget()
+    if m and part then
+        report("info", string.format("target in the circle now: %s, %.0f studs", m.Name, hrp and (part.Position - hrp.Position).Magnitude or 0))
+    else
+        report("info", "no player inside the FOV circle right now (radius " .. tostring(State.aimFov) .. " px, wall check " .. (State.aimWallCheck and "on" or "off") .. ")")
+    end
+    if opts and opts.live then
+        -- camera fallback dry run: turn to a point 60 studs to the right, then hand the camera back
+        local cam = Workspace.CurrentCamera
+        if cam and not X.assist.on then
+            local before = cam.CFrame.LookVector
+            local spot = cam.CFrame.Position + cam.CFrame.RightVector * 60 + cam.CFrame.LookVector * 20
+            local sv = { X.pvp.part, X.pvp.aimPos, X.pvp.target }
+            local fake = Instance.new("Part")
+            local okL, errL = pcall(function()
+                local mdl = Instance.new("Model")
+                local hum = Instance.new("Humanoid")
+                hum.Parent = mdl
+                fake.Position = spot
+                fake.Parent = mdl
+                X.pvp.part, X.pvp.aimPos, X.pvp.target = fake, spot, mdl
+                local aimed = X.assistAim()
+                local look = cam.CFrame.LookVector
+                local toSpot = (spot - cam.CFrame.Position).Unit
+                report((aimed and look:Dot(toSpot) > 0.999) and "pass" or "fail", "camera fallback: the camera turns to the target")
+                X.assistHandBack()
+                report(cam.CFrame.LookVector:Dot(before) > 0.999 and "pass" or "fail", "camera fallback: the camera is handed back")
+                mdl:Destroy()
+            end)
+            X.pvp.part, X.pvp.aimPos, X.pvp.target = sv[1], sv[2], sv[3]
+            if not okL then report("fail", "camera fallback test raised: " .. tostring(errL)) end
+        end
+    end
 end
 
 function X.nearestPlayerRoot()
@@ -4708,9 +6692,10 @@ function X.toolNames(wtype)
     return table.concat(names, ", ")
 end
 function X.waterPlane()
-    local map = Res.Map()
-    local p = map and map:FindFirstChild("WaterBase-Plane", true)
-    if p and p:IsA("BasePart") then return p end
+    -- 9.2i: the plane the movement layer takes for the sea under you (9.2h searched the whole map and could get a
+    -- chimney room's plane far below)
+    local p = X.mv.planeAt()
+    if p then return p end
     return nil
 end
 
@@ -4821,7 +6806,7 @@ function X.refreshTour()
 end
 function X.boatHoldTick()
     local hum = getHum()
-    local seat = hum and hum.SeatPart
+    local seat = X.seatedOn(hum)
     if not seat or State.autoDrive or State.seaAuto then return end
     local root = seat.AssemblyRootPart or seat
     root.AssemblyLinearVelocity = Vector3.zero
@@ -4872,7 +6857,8 @@ end
 -- ============================================================================
 X.fast = { hit = nil, pre = nil, recentPre = nil, ctrl = nil, ctrlT = 0, lastReal = 0, last = 0, method = "none",
     stand = 1, speed = 5, phase = "find", plan = {}, round = {}, best = nil, goodT = 0, trialT = 0, trialTime = 0, trialDmg = 0, stepT = 0, idle = 0,
-    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hits = 0 }
+    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hits = 0,
+    hurtBy = setmetatable({}, { __mode = "k" }), nHit = 0, sendT = -1e9 }
 -- where to stand: height above the mob (never more than your own setting), and how far extra targets may be
 X.stands = {
     { reach = 60 },
@@ -4901,6 +6887,7 @@ function X.hitSpeedHelp(v)
 end
 X.startSpeed = 5
 X.spawned = setmetatable({}, { __mode = "k" }) -- enemies that came out of gifts and chimneys
+X.named = setmetatable({}, { __mode = "k" }) -- 9.2i: hit calls that named each enemy (why an enemy took no damage)
 -- how far above the mob stand i is (without dodging)
 function X.standDist(i)
     local c = X.stands[i] or X.stands[1]
@@ -5096,8 +7083,20 @@ function X.hitList(target, reach, max)
         if m ~= target and enemyOk(m) and hrp and (m.HumanoidRootPart.Position - hrp.Position).Magnitude <= reach then add(m) end
     end
     local mobs = #out
-    for _, t in ipairs(extra) do out[#out + 1] = t end
+    -- 9.2i: extra body parts only while the call stays under Farm > Multi-hit "Body parts per hit call"; every mob keeps its first
+    local budget = math.max(State.hitPairs or math.huge, mobs)
+    for _, t in ipairs(extra) do
+        if #out >= budget then break end
+        out[#out + 1] = t
+    end
     return out, mobs
+end
+-- 9.2i: how many enemies one fast-attack call may name. "Hit every enemy in range" (default on) = Most enemies per hit,
+-- never fewer than the old Multi-target hits setting; off = Multi-target hits alone, as before 9.2i.
+function X.hitCap()
+    local old = math.max(1, State.fastMulti)
+    if State.hitAll then return math.max(old, math.floor(State.hitMaxMobs or old)) end
+    return old
 end
 function X.replayFire(list)
     local f = X.fast
@@ -5118,7 +7117,9 @@ function X.replayFire(list)
 end
 function X.netRemotes()
     local f = X.fast
-    if f.netT and os.clock() - f.netT < 10 then return f.netA, f.netH end
+    -- 9.2h: missing or removed remotes are looked for again after 2 s (they were kept for 10 s)
+    local age = f.netT and os.clock() - f.netT
+    if age and (age < 2 or (f.netA and f.netA.Parent and f.netH and f.netH.Parent and age < 10)) then return f.netA, f.netH end
     f.netT = os.clock()
     local mods = ReplicatedStorage:FindFirstChild("Modules")
     local net = mods and mods:FindFirstChild("Net")
@@ -5141,7 +7142,11 @@ end
 X.key = { busy = 0, sent = 0, dropped = 0, bad = 0, asked = 0, same = 0, seedT = -1e9 }
 function X.keyRemotes()
     local K, cfg = X.key, Config.HitKey
-    if K.t and os.clock() - K.t < 10 then return K.remote, K.seedRF end
+    -- 9.2h: a remote that was removed (or none found yet) is looked for again after 2 s, not after 10 s of lost hits
+    local age = K.t and os.clock() - K.t
+    local whole = K.remote and K.remote.Parent and K.seedRF and K.seedRF.Parent
+    if age and (age < 2 or (whole and age < 10)) then return K.remote, K.seedRF end
+    local before = K.remote
     K.t, K.remote, K.id, K.seedRF = os.clock(), nil, nil, nil
     for _, name in ipairs(cfg.Folders) do
         local folder = ReplicatedStorage:FindFirstChild(name)
@@ -5159,12 +7164,32 @@ function X.keyRemotes()
     if K.remote and K.seedRF and not K.told then
         K.told = true
         Log.add("ok", "keyed hit call found: " .. K.remote:GetFullName() .. " (Id " .. tostring(K.id) .. "), seed " .. K.seedRF:GetFullName())
+    elseif K.told and K.remote and before and K.remote ~= before and (K.swaps or 0) < 5 then
+        K.swaps = (K.swaps or 0) + 1
+        Log.add("info", "keyed hit call replaced by the game: now " .. K.remote:GetFullName() .. " (Id " .. tostring(K.id) .. ")")
     end
     return K.remote, K.seedRF
+end
+-- The seed answer: a number, or (seen on the live game, user's logs Dec 2026: "1301798", "-2621682") a string of
+-- digits with an optional minus sign. vihieufarm multiplies the answer by 2 and lets Luau turn the string into a number,
+-- so the same string is read as that number here. Returns the integer, or nil.
+function X.seedValue(s)
+    if type(s) == "string" then
+        local t = string.match(s, "^%s*([%+%-]?%d+)%s*$")
+        s = t and tonumber(t) or nil
+    end
+    if isFiniteNum(s) and s == math.floor(s) and math.abs(s) < 2 ^ 52 then return s end
+    return nil
 end
 function X.keyTwin(head, pairsOut)
     local K, cfg = X.key, Config.HitKey
     if not (K.remote and K.remote.Parent and K.seedRF and K.seedRF.Parent and K.id) then return end
+    -- the Id is read at send time: the game may change it on the same remote
+    local fresh = K.remote:GetAttribute(cfg.Attribute)
+    if isFiniteNum(fresh) and fresh == math.floor(fresh) and fresh ~= K.id then
+        Log.add("info", "keyed hit: Id changed on " .. K.remote.Name .. ": " .. tostring(K.id) .. " -> " .. tostring(fresh))
+        K.id = fresh
+    end
     local remote, id = K.remote, K.id
     local function send(seed)
         if not (head.Parent and remote.Parent) then return end
@@ -5184,11 +7209,16 @@ function X.keyTwin(head, pairsOut)
     if K.busy >= 3 then K.dropped = K.dropped + 1 return end
     K.busy = K.busy + 1
     task.spawn(function()
-        local ok, s = pcall(function() return K.seedRF:InvokeServer() end)
+        local ok, raw = pcall(function() return K.seedRF:InvokeServer() end)
         K.busy = math.max(0, K.busy - 1)
-        -- seen on the live game (user's log, Dec 2026): the seed comes back as a string of digits
-        if ok and type(s) == "string" and string.match(s, "^%-?%d+$") then s = tonumber(s) end
-        if not ok or not isFiniteNum(s) or s ~= math.floor(s) then
+        local s = ok and X.seedValue(raw) or nil
+        if not K.seedTold and s then
+            -- what the server answered, once: a string of digits is normal on the live game, not a fault
+            K.seedTold = true
+            Log.add("info", string.format("keyed hit: the seed call answers %s %s (read as %d)", type(raw), tostring(raw), s))
+        end
+        if not s then
+            s = raw
             K.bad = K.bad + 1
             if K.bad == 3 then Log.add("warn", "keyed hit: the seed call answers " .. (ok and (type(s) .. " " .. tostring(s)) or ("an error: " .. tostring(s)))) end
             return
@@ -5662,6 +7692,7 @@ function X.watchDamage(now)
         else
             if hum.Health < hp then
                 lost = lost + hp - math.max(hum.Health, 0)
+                f.hurtBy[m] = now
                 local root = m:FindFirstChild("HumanoidRootPart")
                 if hrp and root then
                     local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
@@ -5682,7 +7713,179 @@ function X.watchDamage(now)
         f.hits = f.hits + 1
         f.hurtT = now
     end
+    -- 9.2i: damage per second over all enemies, whichever sender runs (fast attack or the storm; the state line shows it)
+    f.dpsAcc = (f.dpsAcc or 0) + lost
+    if now - (f.dpsT or 0) >= 1 then
+        local span = math.clamp(now - (f.dpsT or (now - 1)), 0.5, 3)
+        f.dps = (f.dps or 0) * 0.5 + f.dpsAcc / span * 0.5
+        f.dpsAcc, f.dpsT = 0, now
+    end
+    X.bwFeed(now, lost)
     return lost
+end
+-- 9.2i: enemies that lost HP within the last 1.5 s, and the damage per second over all of them
+function X.hitSummary(now)
+    local f, n = X.fast, 0
+    for _, t in pairs(f.hurtBy) do if now - t <= 1.5 then n = n + 1 end end -- weak keys: dead mobs drop out by themselves
+    return n, (now - f.hurtT < 3) and (f.dps or 0) or 0
+end
+-- 9.2i: why an enemy took no damage at all, logged once per kind (folder + name). "Kind": the user's 9.2h log showed
+-- Workspace.ChimneyElves.Elf coming out of a chimney and taking no damage for 10 s. Whether the server counts hits only
+-- on workspace.Enemies, or that Elf is no enemy, cannot be told from here: the line says what the hub saw.
+X.deadKinds = {}
+function X.enemyKind(m)
+    return (m.Parent and m.Parent:GetFullName() or "?") .. "." .. X.baseName(m.Name)
+end
+function X.noDamageWhy(m, calls, secs)
+    local enemies = Res.Enemies()
+    local hum = m:FindFirstChildOfClass("Humanoid")
+    local parts, attrs = 0, {}
+    for _, c in ipairs(m:GetChildren()) do if c:IsA("BasePart") then parts = parts + 1 end end
+    for k, v in pairs(m:GetAttributes()) do if #attrs < 6 then attrs[#attrs + 1] = k .. "=" .. tostring(v) end end
+    local out = string.format("%s: HP %.0f of %.0f, %d body parts, %d hit calls named it in %.0f s, its HP never went down", m:GetFullName(),
+        hum and hum.Health or -1, hum and hum.MaxHealth or -1, parts, calls, secs)
+    if m:FindFirstChildOfClass("ForceField") then out = out .. "; it has a ForceField (no damage while it lasts)" end
+    if calls == 0 then
+        out = out .. "; no hit call named it: out of the hit range, or no way of hitting was running"
+    elseif not (enemies and m:IsDescendantOf(enemies)) then
+        out = out .. "; it is not in workspace.Enemies, so the server most likely counts hits only on workspace.Enemies, or it is no enemy at all (cannot be checked from the client)"
+    else
+        out = out .. "; it is in workspace.Enemies, the server ignored these hits"
+    end
+    if #attrs > 0 then out = out .. "; attributes " .. table.concat(attrs, ", ") end
+    return out
+end
+function X.noDamageKind(m, kind, calls, secs)
+    local first = not X.deadKinds[kind]
+    X.deadKinds[kind] = true
+    if first then
+        Log.add("christmas", "no damage: " .. X.noDamageWhy(m, calls, secs) .. string.format(". More of these get %d s from now on.", Config.ChristmasEvent.DeadKindTry))
+    end
+end
+-- ----------------------------------------------------------------------------
+-- 9.2i "Best measured" weapon (Farm > Weapon). While a farm hits, each owned type of Config.BestWeapon.Types is held in
+-- turn; its damage per second per enemy is read from HP drops (X.watchDamage feeds X.bwFeed). The best one is farmed
+-- with and measured again every State.bestEvery minutes. A test only runs while hit calls go out and fast attack is
+-- not testing its own ways; the storm keeps its calls per frame meanwhile.
+-- ----------------------------------------------------------------------------
+X.bw = { phase = "idle", cur = nil, list = {}, idx = 0, t = 0, dmg = 0, switchT = 0, startT = 0, nextT = 0, lastT = 0, rates = {}, res = {}, rounds = 0, restarts = 0 }
+X.weaponChoices = { "Melee", "Sword", "Devil Fruit", "Gun", "Best measured" }
+function X.bwOwned()
+    local out = {}
+    for _, wt in ipairs(Config.BestWeapon.Types) do
+        local tool = toolsOfType(wt)[1]
+        if tool and X.stormWeaponOk(tool) then out[#out + 1] = wt end
+    end
+    return out
+end
+-- the type to hold now; activeWeaponType asks this while "Weapon" is "Best measured"
+function X.bwType()
+    local B, now = X.bw, os.clock()
+    local storming = State.storm and X.storm.conn
+    local due = B.phase == "idle" and now >= B.nextT and (farmActive() or X.focus) and (X.fast.phase == "use" or storming)
+    B.dueT = due and (B.dueT or now) or nil
+    -- fast attack has climbed to the speed you picked (or its cap): tests pause the climb (X.bwFeed)
+    local forced = not storming and X.forcedSpeed()
+    local top = not forced or forced <= X.startSpeed or X.fast.speed >= forced
+    -- and the pace held for 3 s; or the round has waited 60 s for both (a pace that never settles must not stop it)
+    if due and ((top and B.paceT and now - B.paceT >= 3) or now - B.dueT > 60) then
+        B.dueT = nil
+        local list = X.bwOwned()
+        if #list <= 1 then
+            B.cur, B.nextT = list[1] or B.cur, now + 60 -- nothing to compare: look again in a minute
+        else
+            B.phase, B.list, B.idx, B.res = "measure", list, 0, {}
+            X.storm.winMobs = -1 -- the storm's own measuring starts afresh
+            Log.add("info", "best weapon: measuring " .. table.concat(list, ", ") .. string.format(" (%d s each)", Config.BestWeapon.TrialSeconds))
+            X.bwNext(now)
+        end
+    end
+    if B.phase == "measure" and B.list[B.idx] then return B.list[B.idx] end
+    if B.cur and toolsOfType(B.cur)[1] then return B.cur end
+    return X.bwOwned()[1] or "Melee"
+end
+function X.bwNext(now)
+    local B = X.bw
+    B.idx = B.idx + 1
+    B.t, B.dmg, B.switchT, B.startT, B.restarts = 0, 0, now, now, 0
+    if B.idx > #B.list then X.bwDone(now) end
+end
+function X.bwDone(now)
+    local B = X.bw
+    local best, bestRate, parts = nil, nil, {}
+    for _, wt in ipairs(B.list) do
+        local r = B.res[wt]
+        parts[#parts + 1] = wt .. " " .. (r and string.format("%.0f", r) or "not measured")
+        if r and (not bestRate or r > bestRate) then best, bestRate = wt, r end
+    end
+    B.phase, B.rounds, B.rates = "idle", B.rounds + 1, B.res
+    B.calmUntil = now + 2.5 -- the switch back to the best weapon
+    X.storm.winMobs = -1
+    if best and bestRate > 0 then
+        B.cur = best
+        B.nextT = now + math.max(1, State.bestEvery) * 60
+        Log.add("ok", string.format("best weapon: %s | damage/s per enemy: %s | measured again in %d min", best, table.concat(parts, ", "), math.max(1, State.bestEvery)))
+    else
+        -- nothing did damage: the farm was probably not hitting at all, so no type is judged; again in a minute
+        B.nextT = now + 60
+        Log.add("warn", "best weapon: no type did damage (" .. table.concat(parts, ", ") .. "), keeping " .. tostring(B.cur or "the first owned") .. "; again in 1 min")
+    end
+end
+-- fed by X.watchDamage on every frame a sender runs
+function X.bwFeed(now, lost)
+    local B, f, cfg = X.bw, X.fast, Config.BestWeapon
+    local dt = math.min(now - B.lastT, 0.1)
+    B.lastT = now
+    -- one pace per test (God mode beats, storm calls a frame, fast attack's speed): God mode climbing from 10 to 20
+    -- beats a second during the first test made that weapon look weaker (sim). A change starts the test again.
+    local storming = State.storm and X.storm.conn
+    local pace = storming and (State.hitSpeed == "God mode" and string.format("god %.1f", X.god.rate or 0) or ("storm " .. X.storm.level))
+        or ("fast " .. tostring(f.speed))
+    if pace ~= B.pace then
+        B.pace, B.paceT = pace, now
+        if B.phase == "measure" and B.t > 0 and B.restarts < 3 then B.t, B.dmg, B.restarts = 0, 0, B.restarts + 1 end
+    end
+    -- while weapons are tested and for a moment after the round, fast attack's damage-rate checks wait: a weaker
+    -- weapon under test must not read as "hits at this speed stopped counting" (X.speedRamp would call X.capSpeed and
+    -- slow down for 20 s or more), and no faster speed is probed with it (X.probeFaster). Its no-damage check stays.
+    local calm = now < (B.calmUntil or 0)
+    if B.phase == "measure" or calm then f.fw, f.usedT = nil, now end
+    if calm then f.idle, X.storm.hurtT, X.god.hurtT = 0, now, now end
+    if B.phase ~= "measure" then return end
+    if State.weaponType ~= "Best measured" then B.phase = "idle" return end
+    local wt = B.list[B.idx]
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    local waiting = not (tool and tool.ToolTip == TipOf[wt])
+    if waiting then B.switchT = now end -- not in hand yet: the settle time starts once it is
+    -- a type without damage must not make fast attack, the storm or God mode slow down before it is given up
+    if now - B.switchT < cfg.Settle + cfg.ZeroCut + 0.3 then
+        f.idle, X.storm.hurtT, X.god.hurtT = 0, now, now
+    end
+    if waiting or now - B.switchT < cfg.Settle or now - f.sendT > 0.25 or not (storming or f.phase == "use") then
+        if now - B.startT > cfg.Timeout then X.bwNext(now) end -- could not be measured: skipped
+        return
+    end
+    B.t = B.t + dt
+    B.dmg = B.dmg + lost / math.max(f.nHit or 1, 1)
+    if B.t >= cfg.TrialSeconds or (B.t >= cfg.ZeroCut and B.dmg <= 0) then
+        B.res[wt] = B.dmg / math.max(B.t, 0.1)
+        X.bwNext(now)
+    end
+end
+function X.bwStatus()
+    local B, parts = X.bw, {}
+    for _, wt in ipairs(Config.BestWeapon.Types) do
+        if B.rates[wt] then parts[#parts + 1] = string.format("%s %.0f", wt, B.rates[wt]) end
+    end
+    if State.weaponType ~= "Best measured" then return "Best weapon: off (Weapon is " .. tostring(State.weaponType) .. ")" end
+    return string.format("Best weapon: %s | damage/s per enemy: %s | %s", X.bwText(), #parts > 0 and table.concat(parts, ", ") or "none yet",
+        B.phase == "measure" and "measuring" or string.format("next test in %d s", math.max(0, math.ceil(B.nextT - os.clock()))))
+end
+function X.bwText()
+    local B = X.bw
+    if B.phase == "measure" then return string.format("testing %s (%d/%d)", tostring(B.list[B.idx]), B.idx, #B.list) end
+    return "best " .. tostring(B.cur or "not measured yet")
 end
 -- ----------------------------------------------------------------------------
 -- No hit cooldown: clears what blocks the next hit on this client. Which objects exist is probed, never assumed:
@@ -5745,7 +7948,8 @@ function X.quickSwing()
 end
 function X.sendHit(target, reach)
     local f, now, hrp = X.fast, os.clock(), getHRP()
-    local list, mobs = X.hitList(target, reach, math.max(1, State.fastMulti))
+    local cap = X.hitCap()
+    local list, mobs = X.hitList(target, reach, cap)
     -- the same yardstick for every way: how many enemies are around, not how many this way tried to hit. "Around" is
     -- the reach of this place: standing close, a mob that respawns 40 studs away must not halve the measured damage.
     if not f.aroundT or now - f.aroundT > 0.2 or f.aroundStand ~= f.stand then
@@ -5756,9 +7960,11 @@ function X.sendHit(target, reach)
         end
         f.aroundT, f.aroundStand, f.around = now, f.stand, around
     end
-    f.targets = math.clamp(math.max(f.around or #f.near, mobs), 1, math.max(1, State.fastMulti))
+    f.targets = math.clamp(math.max(f.around or #f.near, mobs), 1, cap)
+    f.nHit, f.sendT = mobs, now
     for i = 1, mobs do
         local m = list[i].model
+        X.named[m] = (X.named[m] or 0) + 1
         local hum = m:FindFirstChildOfClass("Humanoid")
         if hum and f.seenHP[m] == nil then f.seenHP[m] = hum.Health end
         f.sentT[m] = now
@@ -5795,12 +8001,6 @@ function X.attackStep(target)
     local dt = math.min(now - f.stepT, 0.1)
     f.stepT = now
     local lost = X.watchDamage(now)
-    f.dpsAcc = (f.dpsAcc or 0) + lost
-    if now - (f.dpsT or 0) >= 1 then
-        local span = math.clamp(now - (f.dpsT or (now - 1)), 0.5, 3)
-        f.dps = (f.dps or 0) * 0.5 + f.dpsAcc / span * 0.5
-        f.dpsAcc, f.dpsT = 0, now
-    end
     local root = target:FindFirstChild("HumanoidRootPart")
     local dist = root and (root.Position - hrp.Position).Magnitude or math.huge
     if f.method == "none" then
@@ -5871,6 +8071,14 @@ end
 function X.enableFast(on)
     State.fastAttack = on
     if on and Cap.hook then installRemoteHook() end
+    if on and not Cap.hook and not X.noHookTold then
+        -- 9.2h (tester on Solara): say once what the missing hook turns off; no way of hitting needs it
+        X.noHookTold = true
+        local text = "No hookmetamethod in this executor: copying the game's own hit call and the remote logger are off. "
+            .. "Hit storm, God mode, No hit cooldown and fast attack's net, keyed and click ways work without it."
+        Log.add("info", text)
+        notifyOnce("nohook", "Fast attack", text, "warn")
+    end
     updateHookEnabled()
 end
 function X.fastStatus()
@@ -5880,8 +8088,11 @@ function X.fastStatus()
     for n in pairs(X.cd.found) do cds[#cds + 1] = n end
     return string.format("Hits: %s | %s | way: %s, distance %d, speed: %s | copied hit: %s | net %s, controller %s | cooldowns cleared: %s",
         ago < 3 and "LANDING" or (ago < 1e6 and string.format("last %.0fs ago", ago) or "none yet"), f.phase == "use" and "ready" or "testing",
-        f.method, (X.standoff()), X.speedNames[f.speed],
-        f.hit and f.hit.remote.Name or (Cap.hook and "not yet" or "not possible in this executor"), f.netH and "found" or "no", f.ctrl and "found" or "no",
+        f.method, (X.standoff()), X.speedNames[f.speed] .. ((f.dropFrom and f.speed < f.dropFrom) and string.format(
+            " (slowed after a second without damage; %s again after %d s of hits)", X.speedNames[f.dropFrom], math.max(0, math.ceil((f.dropT or 0) + (f.dropHold or 0) - os.clock()))) or ""),
+        f.hit and f.hit.remote.Name or (Cap.hook and "not yet" or "not possible in this executor"), f.netH and "found" or "no",
+        -- "controller" is the old PlayerScripts.CombatFramework (recalled); the net, keyed and storm hits never use it
+        f.ctrl and "found" or "no (old CombatFramework, not needed)",
         #cds > 0 and table.concat(cds, ", ") or "none found") .. X.keyStatus() .. X.capStatus()
 end
 function X.capStatus()
@@ -5898,7 +8109,7 @@ function X.keyStatus()
 end
 
 -- ============================================================================
--- Boat fly (9.2b). The boat you sit on (Humanoid.SeatPart) is moved as one model, in the camera's direction, at
+-- Boat fly (9.2b). The boat you sit on (X.seatedOn: any seat kind) is moved as one model, in the camera's direction, at
 -- State.boatFlySpeed; velocities are zeroed every frame so it neither falls nor drifts. Steps are capped at 1/30 s like
 -- travel, so a lag frame is not a jump. Only a boat this client simulates moves for the server (the driver normally does).
 -- ============================================================================
@@ -5962,9 +8173,10 @@ function X.bflyInput(hum, seat, look, right)
     if key(Enum.KeyCode.S) or key(Enum.KeyCode.Down) then move = move - look end
     if key(Enum.KeyCode.D) then move = move + right end
     if key(Enum.KeyCode.A) then move = move - right end
-    -- Space would throw you out of the seat, so up and down are E and Q (Shift too)
-    if key(Enum.KeyCode.E) then move = move + Vector3.yAxis end
-    if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) then move = move - Vector3.yAxis end
+    -- Space would throw you out of the seat, so up and down are E and Q (Shift too), or PageUp and PageDown when Q
+    -- is taken (the PvP aim-lock hotkey uses Q)
+    if key(Enum.KeyCode.E) or key(Enum.KeyCode.PageUp) then move = move + Vector3.yAxis end
+    if key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftShift) or key(Enum.KeyCode.PageDown) then move = move - Vector3.yAxis end
     if move.Magnitude > 0.01 then return move, "keys" end
     if seat:IsA("VehicleSeat") then
         local okT, thr = pcall(function() return seat.ThrottleFloat end)
@@ -5994,10 +8206,10 @@ function X.boatFlyFrame(dt)
     local B = X.bfly
     if not State.boatFly then return end
     local hum = getHum()
-    local seat = hum and hum.SeatPart
+    local seat = X.seatedOn(hum)
     if not seat then
         if B.boat then X.bflyRestoreMovers() end
-        local own = X.ownBoat and X.ownBoat()
+        local own = X.myBoat and X.myBoat()
         if own and hum then
             B.state = "getting onto your boat"
             X.sitOnBoat(own)
@@ -6054,7 +8266,18 @@ function X.setBoatFly(on)
     if not on then
         B.state = "off"
         X.bflyRestoreMovers()
+        if State.unloaded and X.seaUnload then X.seaUnload() end
     end
+end
+-- 9.2h: what the hub's unload did not put back from the sea code: boat parts without collision from sailing, the
+-- camera and Mouse.TargetFilter from the cursor aim, and the sea goals
+function X.seaUnload()
+    if X.seaUnloaded then return end
+    X.seaUnloaded = true
+    X.aim.untilT = 0
+    pcall(X.sailRestore)
+    pcall(X.seaAimRestore)
+    for _, g in ipairs({ "boatseat", "boatdealer", "sea" }) do pcall(clearGoal, g) end
 end
 function X.boatFlyStatus()
     local B = X.bfly
@@ -6080,6 +8303,11 @@ function X.stormLevel(now)
     local cap = math.clamp(math.floor(State.stormCalls), 1, 6)
     if not State.stormAuto then S.level = cap return cap end
     if S.level > cap then S.level = cap end
+    -- 9.2i: while weapons are measured (X.bw) the damage changes with the weapon, not with the calls: the level stays
+    if X.bw.phase == "measure" then
+        S.winDmg, S.winT = 0, 0
+        return S.level
+    end
     if S.winT >= 1 then
         local L, rate = S.level, S.winDmg / S.winT
         S.rates[L] = rate
@@ -6133,30 +8361,54 @@ end
 -- pairs = { {model, part}, ... } for RegisterHit; recs = { {model=, part=}, ... } for the hub's own senders
 function X.stormTargets(hrp, range)
     local cfg, f, now, me = Config.HitKey, X.fast, os.clock(), hrp.Position
-    local pairsOut, recs, seen, mobs = {}, {}, {}, 0
+    local pairsOut, recs, seen, mobs, extra = {}, {}, {}, 0, {}
+    -- 9.2i: Farm > Multi-hit "Most enemies per hit" (default Config.HitKey.StormMaxMobs)
+    local maxMobs = math.max(1, math.floor(State.hitMaxMobs or cfg.StormMaxMobs))
     local function add(m)
-        if seen[m] or mobs >= cfg.StormMaxMobs or not enemyOk(m) then return end
+        if seen[m] or mobs >= maxMobs or not enemyOk(m) then return end
         seen[m] = true
         local root = m.HumanoidRootPart
         if (root.Position - me).Magnitude > range then return end
         mobs = mobs + 1
-        recs[#recs + 1] = { model = m, part = m:FindFirstChild("Head") or root }
-        local n = 0
+        local main = m:FindFirstChild("Head")
+        if not (main and main:IsA("BasePart")) then main = root end
+        recs[#recs + 1] = { model = m, part = main }
+        pairsOut[#pairsOut + 1] = { m, main }
+        local more, n = {}, 1
         for _, p in ipairs(m:GetChildren()) do
-            if p:IsA("BasePart") then
+            if n >= cfg.StormMaxParts then break end
+            if p ~= main and p:IsA("BasePart") then
                 n = n + 1
-                pairsOut[#pairsOut + 1] = { m, p }
-                if n >= cfg.StormMaxParts then break end
+                more[#more + 1] = { m, p }
             end
         end
+        extra[#extra + 1] = more
         local hum = m:FindFirstChildOfClass("Humanoid")
         if hum and f.seenHP[m] == nil then f.seenHP[m] = hum.Health end
         f.sentT[m] = now
     end
-    if Farm.target then add(Farm.target) end -- the farm's target first: its head is the one the hit is aimed at
+    -- the target first: its head is the one the hit is aimed at. 9.2i: an enemy you fight outside the farm (gift and
+    -- chimney enemies, X.focus) comes before the farm's target; 9.2h aimed at whatever Enemies mob came first.
+    if X.focus then add(X.focus) end
+    if Farm.target then add(Farm.target) end
     local folder = Res.Enemies()
     for _, m in ipairs(folder and folder:GetChildren() or {}) do add(m) end
     for m in pairs(X.spawned) do add(m) end
+    -- the other parts, one per mob in turn, while the call stays under Farm > Multi-hit "Body parts per hit call"
+    -- (State.hitPairs, default Config.HitKey.StormPairsPerCall)
+    local budget, k, any = State.hitPairs or cfg.StormPairsPerCall or math.huge, 1, true
+    while any and #pairsOut < budget do
+        any = false
+        for _, more in ipairs(extra) do
+            local pr = more[k]
+            if pr then
+                any = true
+                if #pairsOut >= budget then break end
+                pairsOut[#pairsOut + 1] = pr
+            end
+        end
+        k = k + 1
+    end
     return pairsOut, recs, mobs
 end
 function X.stormEnsure(now)
@@ -6232,6 +8484,8 @@ function X.stormFrame()
     local driven = State.goal ~= nil
     if god and not X.godGate(now, lost, true, not driven or X.fast.stand >= #X.stands) then S.state = "hitting" return end
     local calls = god and 1 or X.stormLevel(now)
+    X.fast.nHit, X.fast.sendT = mobs, now
+    for _, r in ipairs(recs) do X.named[r.model] = (X.named[r.model] or 0) + calls end
     for _ = 1, calls do
         if a then X.fireOwn(a, "FireServer", { n = 0 }) end
         local hitId = string.sub(tostring(LocalPlayer.UserId), 2, 4) .. string.sub(tostring(coroutine.running()), 11, 15)
@@ -6240,6 +8494,17 @@ function X.stormFrame()
         S.sent, S.secSent = S.sent + 1, S.secSent + 1
     end
     if State.stormClick and X.clickRemote() then X.clickAttack(recs) end
+    -- 9.2i: the first target took no damage from 2 s of hit calls, from close by (the stand moved in), or nothing
+    -- landed at all where you stand yourself: the game's own swing as well, until it dies or another target comes
+    -- first. For an enemy the server hurts only from the game's own combat (one outside workspace.Enemies, maybe);
+    -- 9.2h never swung with the storm on. A target that takes no damage leaves no hit budget to share.
+    local main = recs[1].model
+    if S.main ~= main then S.main, S.mainT, S.swingFor = main, now, nil end
+    if now - math.max(X.fast.hurtBy[main] or -1e9, S.mainT) > 2 and (X.fast.stand >= 4 or (not driven and now - S.hurtT > 2)) then S.swingFor = main end
+    if S.swingFor == main and now - (S.swingT or 0) > 0.35 then
+        S.swingT, S.swings = now, (S.swings or 0) + 1
+        attackOnce()
+    end
     if State.hitSpeed == "God mode" then
         X.godPart1(char, tool)
         X.godPart3(char, hrp, tool)
@@ -6284,18 +8549,23 @@ function X.godPart1(char, tool)
     if not h or tool.ToolTip == "Gun" then return end
     local others, base = {}, nil
     local me = char:GetPivot().Position
-    local function scan(folder)
-        for _, m in ipairs(folder and folder:GetChildren() or {}) do
-            if #others >= 60 then return end
-            local head = m:FindFirstChild("Head")
-            local hum = m:FindFirstChild("Humanoid")
-            if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
-                others[#others + 1] = { m, head }
-                base = head
-            end
+    local most = math.max(60, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
+    local function one(m)
+        if #others >= most then return end
+        local head = m:FindFirstChild("Head")
+        local hum = m:FindFirstChild("Humanoid")
+        if head and head:IsA("BasePart") and hum and hum:IsA("Humanoid") and hum.Health > 0 and m ~= char then
+            others[#others + 1] = { m, head }
+            base = head
         end
     end
-    scan(Res.Enemies())
+    local function scan(folder)
+        for _, m in ipairs(folder and folder:GetChildren() or {}) do one(m) end
+    end
+    local enemies = Res.Enemies()
+    scan(enemies)
+    -- 9.2i: enemies that came out of gifts and chimneys outside workspace.Enemies too (9.2h left them out of parts 1 and 3)
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= enemies then one(m) end end
     if State.godPlayers then scan(Workspace:FindFirstChild("Characters")) end
     if #others == 0 then return end
     local click = tool:FindFirstChild(Config.HitKey.ClickRemote)
@@ -6315,14 +8585,15 @@ function X.godPart3(char, hrp, tool)
     local G = X.god
     local a, h = X.netRemotes()
     if not h then return end
-    local mobs = {}
-    for _, m in ipairs(Res.Enemies() and Res.Enemies():GetChildren() or {}) do
+    local mobs, most = {}, math.max(40, State.hitMaxMobs or 0) -- 9.2i: "Most enemies per hit" when it is set higher
+    local function one(m)
+        if #mobs >= most then return end
         local r, hum = m:FindFirstChild("HumanoidRootPart"), m:FindFirstChild("Humanoid")
-        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then
-            mobs[#mobs + 1] = m
-            if #mobs >= 40 then break end
-        end
+        if r and hum and hum:IsA("Humanoid") and hum.Health > 0 and (r.Position - hrp.Position).Magnitude <= 60 then mobs[#mobs + 1] = m end
     end
+    local enemies = Res.Enemies()
+    for _, m in ipairs(enemies and enemies:GetChildren() or {}) do one(m) end
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= enemies then one(m) end end
     if #mobs == 0 then return end
     if os.clock() - G.cuT > 10 then
         G.cuT, G.cu = os.clock(), nil
@@ -6374,12 +8645,116 @@ end
 function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
-    return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, (X.standoff()), S.mobs, S.parts, State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+    return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit (hurt now: %d) | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
+        S.state, (X.standoff()), S.mobs, S.parts, (X.hitSummary(os.clock())), State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
         .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",
             X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) or "")
+end
+
+-- 9.2h self-test of hitting and farm. report(kind, text), kind = "pass" | "fail" | "warn" | "info". Without opts.live
+-- nothing moves and no hit call is sent (the seed call is asked once: it changes nothing). With opts.live: a 3 s hit storm
+-- on the nearest enemy within 60 studs, with its HP before and after.
+X.selfTest = X.selfTest or {}
+X.selfTest["hitting"] = function(report, opts)
+    opts = opts or {}
+    local cfg, K = Config.HitKey, X.key
+    local mods = ReplicatedStorage:FindFirstChild("Modules")
+    local netMod = mods and mods:FindFirstChild("Net")
+    report(netMod and "pass" or "fail", "Modules.Net: " .. (netMod and (netMod:GetFullName() .. " (" .. netMod.ClassName .. ")") or "not found"))
+    X.fast.netT = nil
+    local a, h = X.netRemotes()
+    report(a and "pass" or "fail", "RE/RegisterAttack: " .. (a and a:GetFullName() or "not found"))
+    report(h and "pass" or "fail", "RE/RegisterHit: " .. (h and h:GetFullName() or "not found"))
+    K.t = nil
+    local kr, ks = X.keyRemotes()
+    if kr then
+        report("pass", string.format("keyed hit call: %s (%s %s)", kr:GetFullName(), cfg.Attribute, tostring(K.id)))
+    else
+        report("warn", "keyed hit call: no RemoteEvent with attribute " .. cfg.Attribute .. " in ReplicatedStorage " .. table.concat(cfg.Folders, ", ") .. " (storm and net hits still work)")
+    end
+    if ks then
+        local done, ok, raw
+        local t0 = os.clock()
+        task.spawn(function()
+            ok, raw = pcall(function() return ks:InvokeServer() end)
+            done = true
+        end)
+        while not done and os.clock() - t0 < 5 do task.wait(0.05) end
+        if not done then
+            report("fail", "seed " .. ks:GetFullName() .. ": no answer within 5 s")
+        else
+            local v = ok and X.seedValue(raw) or nil
+            report(v and "pass" or "fail", string.format("seed %s answers %s %s in %.0f ms: %s", ks:GetFullName(), ok and type(raw) or "error", tostring(raw),
+                (os.clock() - t0) * 1000, v and ("read as " .. string.format("%d", v)) or "not a whole number, keyed hits stay off"))
+        end
+    else
+        report("warn", "seed: Modules.Net." .. cfg.SeedRemote .. " not found (keyed hits off)")
+    end
+    report("info", type(bit32) == "table" and "bit32: yes" or "bit32: missing (keyed hits off)")
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChildOfClass("Tool")
+    if tool then
+        local okW = X.stormWeaponOk(tool)
+        report(okW and "pass" or "warn", string.format("held weapon: %s | %s = %s | ToolTip %q | hit storm takes it: %s", tool.Name, cfg.WeaponAttr,
+            tostring(tool:GetAttribute(cfg.WeaponAttr)), tool.ToolTip, okW and "yes" or "no"))
+    else
+        report("warn", "held weapon: none (hit storm and fast attack need a melee, sword or fruit in hand)")
+    end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local tips = {}
+    for _, t in ipairs(bp and bp:GetChildren() or {}) do
+        if t:IsA("Tool") and #tips < 12 then tips[#tips + 1] = string.format("%s [%s / %s]", t.Name, tostring(t:GetAttribute(cfg.WeaponAttr)), t.ToolTip) end
+    end
+    report("info", "backpack weapons [" .. cfg.WeaponAttr .. " / ToolTip]: " .. (#tips > 0 and table.concat(tips, ", ") or "none"))
+    local where = QuestDB.windowNote()
+    if where then
+        report("pass", "quest window: " .. where .. " | text: " .. QuestDB.text())
+    else
+        local seen = QuestDB.probeGui()
+        report("info", "quest window: not at PlayerGui.Main.Quest; the farm finds it by its text once a quest is open (farming is not blocked). Named *quest* in PlayerGui: "
+            .. (#seen > 0 and table.concat(seen, "; ") or "none"))
+    end
+    local lv = Res.Level()
+    report(lv and "pass" or "fail", "level: " .. tostring(lv) .. ((lv and lv >= Config.MaxNormalLevel) and " (max normal level: One Click's \"When I reach level\" choice applies)" or ""))
+    report("info", Cap.hook and "hookmetamethod: yes (copied hit and remote logger can work)"
+        or "hookmetamethod: no (copied hit and remote logger are off; hit storm, God mode, net and keyed hits do not need it)")
+    report("info", string.format("storm range %d studs, hit speed %s, storm %s, fast attack %s", State.stormRange, tostring(State.hitSpeed),
+        State.storm and "on" or "off", State.fastAttack and "on" or "off"))
+    -- 9.2i
+    report("info", string.format("multi-hit: every enemy in range %s, up to %d enemies and %d body parts per call (hit range %d studs) | weapon %s | %s",
+        State.hitAll and "on" or "off", X.hitCap(), State.hitPairs, State.fastHitbox, tostring(State.weaponType),
+        State.weaponType == "Best measured" and X.bwStatus() or "skills on bosses and crowds " .. (State.farmSkills and "on" or "off")))
+    if not opts.live then
+        report("info", "live hit test skipped: it needs permission to send hit calls")
+        return
+    end
+    local hrp = getHRP()
+    if not (hrp and tool and X.stormWeaponOk(tool)) then
+        report("warn", "live: needs your character and a melee, sword or fruit in hand")
+        return
+    end
+    local best, bd
+    local folder = Res.Enemies()
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+        if enemyOk(m) then
+            local d = (m.HumanoidRootPart.Position - hrp.Position).Magnitude
+            if d <= 60 and (not bd or d < bd) then best, bd = m, d end
+        end
+    end
+    if not best then
+        report("warn", "live: no enemy within 60 studs; stand next to one and run it again")
+        return
+    end
+    local hum = best:FindFirstChildOfClass("Humanoid")
+    local hp0, sent0, k0, was = hum.Health, X.storm.sent, K.sent, State.storm
+    if not was then X.setStorm(true) end
+    task.wait(3)
+    if not was then X.setStorm(false) end
+    local hp1 = best.Parent and hum.Health or 0
+    report(hp1 < hp0 and "pass" or "fail", string.format("live: %s at %.0f studs, HP %.0f -> %.0f in 3 s, %d storm calls, %d keyed calls (storm: %s)",
+        best.Name, bd, hp0, hp1, X.storm.sent - sent0, K.sent - k0, X.storm.state))
 end
 
 -- ============================================================================
@@ -6484,27 +8859,61 @@ end
 -- Raids (all names recalled from public scripts, unverified)
 -- ============================================================================
 X.raidIdx, X.raidLastStart, X.raidWasActive = 1, 0, false
-function X.raidIslands()
-    local out = {}
+-- 9.2g counted every "Island N" under _WorldOrigin.Locations, anywhere on the map, as a running raid: islands left over
+-- after your raid, or another player's raid, kept raid mode on (or turned it back on) and the farm flew you to them.
+X.raidDone = setmetatable({}, { __mode = "k" }) -- island markers of a raid that already ended
+function X.raidIslands(all)
+    local out, inst, best = {}, {}, {}
     local wo = Workspace:FindFirstChild("_WorldOrigin")
     local loc = wo and wo:FindFirstChild("Locations")
-    if loc then
+    local hrp = getHRP()
+    local me = hrp and hrp.Position
+    if loc and (me or all) then
         for _, c in ipairs(loc:GetChildren()) do
             local n = tonumber(string.match(c.Name, "^Island (%d+)$"))
-            if n and c:IsA("PVInstance") then
+            if n and c:IsA("PVInstance") and (all or not X.raidDone[c]) then
                 local ok, cf = pcall(function() return c:GetPivot() end)
-                if ok and isFiniteVec(cf.Position) then out[n] = cf.Position end
+                if ok and isFiniteVec(cf.Position) then
+                    local d = me and (cf.Position - me).Magnitude or 0
+                    if (all or d <= Config.Raid.IslandRange) and (not best[n] or d < best[n]) then
+                        best[n], out[n], inst[n] = d, cf.Position, c
+                    end
+                end
             end
         end
     end
-    return out
+    return out, inst
 end
-function X.raidActive() return next(X.raidIslands()) ~= nil end
+-- The raid timer on your screen: visible (true/false) and its path, or nil when this build has none of the paths.
+function X.raidTimer()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil end
+    for _, path in ipairs(Config.Raid.TimerPaths) do
+        local node = pg
+        for name in string.gmatch(path, "[^%.]+") do
+            node = node and node:FindFirstChild(name)
+        end
+        if node and node:IsA("GuiObject") then return node.Visible == true, path end
+    end
+    return nil
+end
 function X.raidIslandsCached()
     local now = os.clock()
-    if X.raidCache and now - (X.raidCacheT or 0) < 0.3 then return X.raidCache end
-    X.raidCache, X.raidCacheT = X.raidIslands(), now
-    return X.raidCache
+    if X.raidCache and now - (X.raidCacheT or 0) < 0.3 then return X.raidCache, X.raidCacheInst end
+    X.raidCache, X.raidCacheInst = X.raidIslands()
+    X.raidCacheT = now
+    return X.raidCache, X.raidCacheInst
+end
+-- Running = your raid timer shows and an island is near you. Builds without the timer: an island near you that is not
+-- from a raid that already ended. The timer coming back means a new raid, so the ended raid's islands count again.
+function X.raidActive()
+    local timer, path = X.raidTimer()
+    X.raidTimerPath = path
+    if timer and not X.raidTimerWas then X.raidDone = setmetatable({}, { __mode = "k" }) X.raidCache = nil end
+    X.raidTimerWas = timer
+    if timer == false then return false end
+    local isl = X.raidIslandsCached()
+    return next(isl) ~= nil
 end
 -- Island choice is driven by live enemies, never by a timer:
 --   1. the lowest-numbered island that still has live enemies near it is the focus;
@@ -6601,6 +9010,8 @@ end
 function X.resetRaidState()
     X.raidSeen, X.raidGone, X.raidState = 0, 0, false
     X.raidStarting, X.raidPending, X.raidWasActive = false, false, false
+    X.raidDone, X.raidCache, X.raidEndT, X.raidFailedStarts, X.raidWait = setmetatable({}, { __mode = "k" }), nil, nil, 0, nil
+    X.raidLastInst, X.raidTimerWas, X.raidLastStart = nil, nil, 0
     X.summonCD, X.summonMissT, X.chipFails = nil, nil, 0
     X.raidIdx, X.raidClearT, X.raidIslandSeen, X.raidPickCache = 1, nil, {}, nil
     X.raidAttackTarget, X.raidAttackScanT = nil, nil
@@ -6636,7 +9047,7 @@ function X.findSummon(force)
         X.summonMissT = os.clock()
         return nil
     end
-    local n = 0
+    local n, best, bestRank = 0, nil, nil
     for _, d in ipairs(map:GetDescendants()) do
         n = n + 1
         if n % 4000 == 0 then task.wait() end
@@ -6645,15 +9056,19 @@ function X.findSummon(force)
             for _ = 1, 4 do
                 if not p then break end
                 local lname = string.lower(p.Name)
-                for _, pat in ipairs(Config.Raid.SummonPatterns) do
+                for rank, pat in ipairs(Config.Raid.SummonPatterns) do
                     if string.find(lname, pat, 1, true) then
-                        X.summonCD = d
-                        return d
+                        if not bestRank or rank < bestRank then best, bestRank = d, rank end
+                        break
                     end
                 end
                 p = p.Parent
             end
         end
+    end
+    if best then
+        X.summonCD = best
+        return best
     end
     X.summonMissT = os.clock()
     return nil
@@ -6679,28 +9094,39 @@ function X.startRaid()
                         local e = X.regFind("Raids/Buy a chip before starting")
                         if e then e.obj.Set(false, true) end
                         notify("Raid", "No chip tool showed up after two purchases, so chip buying is switched off. Check Config.Raid.ChipTool.", "err")
-                        return
                     end
                 end
             end
+            -- 9.2g flew to the button and pressed it without a chip, every 10 s: the "teleports you again" after a raid
+            if not X.hasChip() then
+                X.raidWait = "no chip in your bag, so no trip to the summon button"
+                notify("Raid", "No chip in your bag, so no trip to the summon button. Buy one (Buy selected chip) or turn on Buy a chip before starting.", "warn")
+                return
+            end
             local cd = X.findSummon()
             if not cd then
-                notify("Raid", "Raid summon button not found (recalled name 'RaidSummon'). Stand at the raid lab and use Log summon candidates.", "err")
+                X.raidStartFailed("summon button not found (recalled names RaidSummon2 / RaidSummon). Stand at the raid lab and use Log summon candidates.")
                 return
             end
             local part = cd.Parent
             local base = part and (part:IsA("BasePart") and part or seaPart(part))
             if not base then
-                notify("Raid", "Summon button has no part to walk to.", "err")
+                X.raidStartFailed("the summon button has no part to walk to")
                 return
             end
-            travelTo(CFrame.new(base.Position + Vector3.new(0, 3, 6)), function()
-                if type(fireclickdetector) == "function" then
-                    pcall(fireclickdetector, cd)
-                    notify("Raid", "Summon button pressed.", "ok")
-                else
-                    notify("Raid", "fireclickdetector is missing; press the summon button by hand.", "err")
+            X.raidWait = nil
+            setGoal("raidsummon", function() return CFrame.new(base.Position + Vector3.new(0, 3, 6)) end, State.speed, true, function()
+                if type(fireclickdetector) ~= "function" then
+                    X.raidStartFailed("fireclickdetector is missing; press the summon button by hand")
+                    return
                 end
+                pcall(fireclickdetector, cd)
+                X.raidPending, X.raidPendingT = true, os.clock()
+                X.raidPresses = (X.raidPresses or 0) + 1
+                X.raidDone = setmetatable({}, { __mode = "k" }) -- a new raid may reuse the island markers
+                X.raidCache = nil
+                Log.add("raid", "Summon pressed: " .. cd:GetFullName())
+                notify("Raid", "Summon button pressed, waiting for the raid to start.", "ok")
             end)
         end)
         if not ok then Log.add("err", "startRaid: " .. tostring(err)) end
@@ -6715,7 +9141,10 @@ function X.raidTick()
         refreshFarmLoop()
     end
     if active then
-        X.raidPending = false
+        X.raidPending, X.raidFailedStarts, X.raidWait = false, 0, nil
+        local _, inst = X.raidIslandsCached()
+        X.raidLastInst = X.raidLastInst or {}
+        for _, c in pairs(inst or {}) do X.raidLastInst[c] = true end
         if not X.raidWasActive then
             X.raidStarted = os.clock()
             X.raidIdx, X.raidClearT, X.raidIslandSeen, X.raidPickCache = 1, nil, {}, nil -- every raid starts on island 1
@@ -6740,17 +9169,109 @@ function X.raidTick()
         X.raidsDone = (X.raidsDone or 0) + 1
         X.lastRaidDur = os.clock() - (X.raidStarted or os.clock())
         X.raidLastStart = os.clock()
+        X.raidEndT = os.clock()
+        -- the islands of this raid no longer count, so nothing flies you back to them; a new raid clears this
+        for c in pairs(X.raidLastInst or {}) do X.raidDone[c] = true end
+        X.raidLastInst, X.raidCache, X.raidPickCache = nil, nil, nil
+        clearGoal("raid")
         if State.raidCollect then X.afterRaidCollect() end
         X.alert("raid", string.format("raid finished in %.0f s", X.lastRaidDur or 0))
         if State.raidNotify then notify("Raid", "Raid finished.", "ok") end
     end
     if State.raidAutoStart and not X.raidStarting then
         local now = os.clock()
-        local pendingExpired = (not X.raidPending) or now - (X.raidPendingT or 0) > State.raidCooldown
-        if pendingExpired and now - X.raidLastStart > 10 then
-            X.raidPending, X.raidPendingT, X.raidLastStart = true, now, now
-            X.startRaid()
+        if X.raidPending then
+            -- the button was pressed: wait for the raid itself, never press again while it may still be starting
+            if now - (X.raidPendingT or now) <= Config.Raid.StartTimeout then return end
+            X.raidPending = false
+            X.raidStartFailed(string.format("no raid started within %d s of the press", Config.Raid.StartTimeout))
+            return
         end
+        if State.goal and State.goal.key == "raidsummon" then return end -- on the way to the button
+        if now - (X.raidLastStart or 0) <= math.max(State.raidCooldown, 10) then return end
+        if not X.hasChip() and not State.raidBuyChip then
+            X.raidWait = "no chip in your bag (turn on Buy a chip before starting, or get one)"
+            return
+        end
+        X.raidLastStart = now
+        X.startRaid()
+    end
+end
+
+-- A start that did not work. After Config.Raid.MaxFailedStarts in a row automatic starts switch off.
+function X.raidStartFailed(why)
+    X.raidFailedStarts = (X.raidFailedStarts or 0) + 1
+    X.raidWait = why
+    Log.add("raid", string.format("Raid start %d failed: %s", X.raidFailedStarts, why))
+    if X.raidFailedStarts >= Config.Raid.MaxFailedStarts then
+        X.raidFailedStarts = 0
+        State.raidAutoStart = false
+        local e = X.regFind("Raids/Start raids automatically")
+        if e then e.obj.Set(false, true) end
+        notify("Raid", string.format("%d raid starts in a row did not work (%s), so automatic starts are off.", Config.Raid.MaxFailedStarts, why), "err")
+    else
+        notify("Raid", "Raid start did not work: " .. why, "warn")
+    end
+end
+
+function X.raidStatus()
+    local timer, path = X.raidTimer()
+    local isl = X.raidIslandsCached()
+    local count = 0
+    for _ in pairs(isl) do count = count + 1 end
+    local now = os.clock()
+    local what
+    if X.raidState then
+        what = string.format("ACTIVE %.0f s, island %d", now - (X.raidStarted or now), X.raidIdx or 1)
+    elseif X.raidPending and now - (X.raidPendingT or now) <= Config.Raid.StartTimeout then
+        what = string.format("summon pressed %.0f s ago, waiting for the raid", now - (X.raidPendingT or now))
+    elseif X.raidPending then
+        what = string.format("summon pressed %.0f s ago, no raid started", now - (X.raidPendingT or now))
+    elseif State.goal and State.goal.key == "raidsummon" then
+        what = "on the way to the summon button"
+    elseif X.raidStarting then
+        what = "getting a chip"
+    elseif X.raidEndT then
+        what = string.format("raid over %.0f s ago, waiting for a new one", now - X.raidEndT)
+    elseif count > 0 then
+        what = "islands near you, checking"
+    else
+        what = "no raid"
+    end
+    if not X.raidState and X.raidWait then what = what .. " (" .. X.raidWait .. ")" end
+    local sig = timer == nil and "no raid timer on screen in this build (islands decide)" or ("timer " .. path .. (timer and " shown" or " hidden"))
+    return string.format("Raid: %s | %s | islands near you %d | chip in bag: %s", what, sig, count, X.hasChip() and "yes" or "no")
+end
+
+X.selfTest = X.selfTest or {}
+X.selfTest["raid"] = function(report, opts)
+    local timer, path = X.raidTimer()
+    if timer == nil then
+        report("warn", "no raid timer found under PlayerGui (" .. table.concat(Config.Raid.TimerPaths, ", ") .. "): islands near you decide alone")
+    else
+        report("pass", "raid timer found at PlayerGui." .. path .. ", " .. (timer and "shown" or "hidden"))
+    end
+    local all = X.raidIslands(true)
+    local near = X.raidIslands()
+    local nAll, nNear, nDone = 0, 0, 0
+    for _ in pairs(all) do nAll = nAll + 1 end
+    for _ in pairs(near) do nNear = nNear + 1 end
+    for _ in pairs(X.raidDone) do nDone = nDone + 1 end
+    report("info", string.format("raid islands: %d numbers on the map, %d near you (within %d), %d markers from an ended raid", nAll, nNear, Config.Raid.IslandRange, nDone))
+    report("info", X.raidStatus())
+    if State.goal and string.sub(State.goal.key, 1, 4) == "raid" and not X.raidState and State.goal.key ~= "raidsummon" then
+        report("fail", "a raid island trip is running while no raid is (goal " .. State.goal.key .. ")")
+    else
+        report("pass", "no raid island trip without a raid")
+    end
+    if State.autoRaid and State.raidAutoStart and not X.hasChip() and not State.raidBuyChip then
+        report("warn", "automatic starts wait for a chip: none in your bag and chip buying is off")
+    end
+    local okS, cd = pcall(X.findSummon, true)
+    if okS and cd then
+        report("info", "summon button: " .. cd:GetFullName())
+    else
+        report("warn", "no summon button under workspace.Map here (" .. table.concat(Config.Raid.SummonPatterns, ", ") .. "): normal away from the raid lab")
     end
 end
 
@@ -6897,15 +9418,15 @@ function X.afterRaidCollect()
 end
 function X.routeTick()
     local hum = getHum()
-    local seat = hum and hum.SeatPart
+    local seat = X.seatedOn(hum)
     if seat then X.addSpot("Route", seat.Position, true) end
 end
 function X.resitTick()
     if farmActive() or State.goal then return end
     local hum, hrp, seat = getHum(), getHRP(), Sea.boatSeat
-    if not (hum and hrp and seat and seat.Parent) or hum.SeatPart then return end
-    if (hrp.Position - seat.Position).Magnitude < 80 and not seat.Occupant then
-        teleportTo(CFrame.new(seat.Position + Vector3.new(0, 3, 0)))
+    if not (hum and hrp and seat and seat.Parent) or X.seatedOn(hum) then return end
+    if (hrp.Position - seat.Position).Magnitude < 80 and not X.seatTaken(seat, hum) then
+        teleportTo(seat.CFrame * CFrame.new(Config.SeaEvent.BoardOffset))
     end
 end
 
@@ -9938,11 +12459,11 @@ local function buildUI()
         end
 
         -- danger = true: something you would not want to tap by accident
-        function page.Button(name, callback, danger)
-            local r = row(U.S.row, "button", name)
+        function page.Button(name, callback, danger, desc) -- 9.2i: desc, a line under the name (as on toggles)
+            local r = row(desc and U.S.rowD or U.S.row, "button", name)
             local b = hitbox(r)
             local color = danger and "Bad" or "Accent"
-            texts(r, name, nil, 52, danger and "Bad" or "Text")
+            texts(r, name, desc, 52, danger and "Bad" or "Text")
             local chip = new("Frame", { Parent = r, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(30, 30), BackgroundTransparency = 0.86 })
             U.paint(chip, "BackgroundColor3", color)
             corner(chip, 9)
@@ -10591,7 +13112,12 @@ end)()
 local farmTab = win.Tab("Farm")
 farmTab.Section("Target")
 farmTab.Dropdown("Mob", listEnemyNames(), nil, function(v) State.mob = v end, listEnemyNames)
-farmTab.Dropdown("Weapon", WeaponTypes, State.weaponType, function(v) State.weaponType = v end)
+farmTab.Dropdown("Weapon", X.weaponChoices, State.weaponType, function(v)
+    State.weaponType = v
+    if v == "Best measured" then X.bw.nextT = 0 end -- 9.2i: measure at the next fight
+end)
+farmTab.Slider("Best weapon: measure again every", 1, 60, State.bestEvery, function(v) State.bestEvery = v end, 1, " min")
+UI.bwLbl = farmTab.Label("Best weapon: pick \"Best measured\" under Weapon")
 -- how fast hits are sent. Auto measures and keeps the fastest speed the server still counts; the others are a ceiling the
 -- hub climbs to step by step (X.speedRamp).
 farmTab.Dropdown("Hit speed", X.hitSpeedNames, State.hitSpeed, function(v)
@@ -10644,12 +13170,25 @@ farmTab.Toggle("Dodge when I lose HP", State.autoDodge, function(v) State.autoDo
 farmTab.Slider("Height above mob", 2, 45, State.height, function(v) State.height = v end, 1, " st")
 farmTab.Slider("Travel speed (uncalibrated)", 50, 375, State.speed, function(v) State.speed = v end, 5, " st/s")
 farmTab.Toggle("Teleport and reset (islands)", false, function(v) State.tpReset = v end,
-    "Island trips longer than " .. Config.TpReset.MinDistance .. " studs (World > Teleport to island, quests, mob spawns): dies on the island and respawns there. Never for gifts, chimneys, Santa or the sea")
-farmTab.Dropdown("Reset method", { "Auto", "Die there", "Set spawn" }, State.tpResetMethod, function(v)
+    "Island trips longer than " .. Config.TpReset.MinDistance .. " studs (World > Teleport to island, quests, mob spawns): dies on the island and respawns there. Never for gifts, chimneys, Santa, the sea, raids or bosses")
+farmTab.Button("Test teleport and reset now", function()
+    task.spawn(function()
+        local ok = X.tpr.testTrip()
+        notify("Teleport and reset test", tostring(X.tpr.last or "see Console"), ok and "ok" or "warn")
+    end)
+end)
+farmTab.Dropdown("Reset method", { "Auto", "Die there", "Touch spawn", "Set spawn" }, State.tpResetMethod, function(v)
     State.tpResetMethod = v
     X.tpr.failed = {}
 end)
+farmTab.Slider("Respawn wait, at most (uncalibrated)", 5, 60, State.tpRespawnWait, function(v) State.tpRespawnWait = v end, 1, " s")
 UI.tprLbl = farmTab.Label("Teleport and reset: not used yet")
+farmTab.Toggle("Stay above the sea", State.waterSafe, function(v) State.waterSafe = v end,
+    "Every trip crosses the sea at least " .. Config.WaterSafe.Height .. " studs above it and comes down only over land; when a trip ends over the sea you float there until you move")
+UI.waterLbl = farmTab.Label("Stay above the sea: on")
+farmTab.Toggle("Use portals (requestEntrance)", State.portals, function(v) State.portals = v end,
+    "Quest, farm and island trips to a portal area (Cursed Ship, Underwater City, Upper Skylands, Sea 3 entrances) ask the server once for that entrance instead of flying across the sea. Positions from vihieufarm, unverified; when the server does not move you it flies")
+UI.portalLbl = farmTab.Label("Portals: not used yet")
 farmTab.Slider("Attack interval (uncalibrated)", 0.01, 1, State.attackInterval, function(v) State.attackInterval = v end, 0.01, " s")
 farmTab.Toggle("Auto equip weapon", true, function(v) State.autoEquip = v end)
 farmTab.Toggle("Auto Haki", false, function(v)
@@ -10693,6 +13232,19 @@ farmTab.Toggle("Bring every kind of mob", false, function(v) State.bringAll = v 
     end
     farmTab.Slider("Skill cycle interval", 0.5, 10, State.skillEvery, function(v) State.skillEvery = v end, 0.1, " s")
     farmTab.Slider("Key hold time", 0.05, 1, State.skillHold, function(v) State.skillHold = v end, 0.05, " s")
+    -- 9.2i (X.fsk): skills only where they pay off, as they come off cooldown, aimed at the target
+    farmTab.Toggle("Skills on bosses and crowds", State.farmSkills, function(v)
+        State.farmSkills = v
+        if v then
+            if not X.vim then notify("Skills", "VirtualInputManager is not available in this executor: no skills.", "err") end
+            startLoop("farmSkills", 0.1, X.fskTick)
+        else
+            stopLoop("farmSkills")
+            X.fsk.why = "off"
+        end
+    end, "While a farm hits a boss (max HP at least Bosses > Boss minimum max HP) or a group, the held weapon's skill keys go off when ready, aimed at the target. Never during Christmas priority jobs or sea fights")
+    farmTab.Slider("Skills: group of at least", 2, 15, State.skillCrowd, function(v) State.skillCrowd = v end, 1, " mobs")
+    UI.fskLbl = farmTab.Label("Skills: off")
     farmTab.Section("Kill aura")
     farmTab.Toggle("Kill aura", false, function(v)
         State.aura = v
@@ -10733,6 +13285,12 @@ farmTab.Toggle("Bring every kind of mob", false, function(v) State.bringAll = v 
     X.loadWay()
     farmTab.Slider("Hit range", 20, 120, State.fastHitbox, function(v) State.fastHitbox = v end, 5, " st")
     farmTab.Slider("Multi-target hits", 1, 20, State.fastMulti, function(v) State.fastMulti = v end, 1, " mobs")
+    -- 9.2i: the range is "Hit range" above (fast attack) and "Storm range" below (hit storm)
+    farmTab.Section("Multi-hit")
+    farmTab.Toggle("Hit every enemy in range", State.hitAll, function(v) State.hitAll = v end,
+        "Each hit call names every live enemy within Hit range (fast attack) or Storm range (hit storm), up to the number below. Off: fast attack uses Multi-target hits")
+    farmTab.Slider("Most enemies per hit", 1, 60, State.hitMaxMobs, function(v) State.hitMaxMobs = v end, 1, " mobs")
+    farmTab.Slider("Body parts per hit call", 10, 240, State.hitPairs, function(v) State.hitPairs = v end, 10, " parts")
     farmTab.Section("Hit storm")
     farmTab.Toggle("Hit storm", State.storm == true, function(v) X.setStorm(v) end, "Every frame: one hit on every body part of every mob in range (vihieufarm style, no measuring)")
     farmTab.Slider("Storm calls per frame", 1, 6, State.stormCalls, function(v) State.stormCalls = v end, 1, "x")
@@ -10948,10 +13506,11 @@ end)()
     end)
 
     farmTab.Button("Equip selected weapon type", function()
-        local available = toolsOfType(State.weaponType)
+        local wtype = State.weaponType == "Best measured" and X.bwType() or State.weaponType
+        local available = toolsOfType(wtype)
         local hum = getHum()
         if not (hum and available[1]) then
-            notify("Farm", "No " .. tostring(State.weaponType) .. " tool is available.", "err")
+            notify("Farm", "No " .. tostring(wtype) .. " tool is available.", "err")
             return
         end
         local ok = pcall(function() hum:EquipTool(available[1]) end)
@@ -11960,40 +14519,35 @@ end)()
 
 -- Sea tab
 local seaTab = win.Tab("Sea")
-seaTab.Section("Boat speed")
-seaTab.Toggle("Boat speed multiplier", false, function(v)
-    State.boatBoost = v
-    if not v then restoreSeats() end
-end, "Adaptive mode also assists with velocity when updated boat controllers ignore seat speed properties")
-seaTab.Slider("Multiplier", 1, 5, State.boatMult, function(v) State.boatMult = v end, 0.1, "x")
-seaTab.Dropdown("Boost mode", { "Adaptive", "Seat properties", "Velocity push" }, State.boatMode, function(v)
-    State.boatMode = v
-    restoreSeats()
-end)
-seaTab.Slider("Fallback speed for velocity assist (uncalibrated)", 20, 300, State.boatBase, function(v) State.boatBase = v end, 5, " st/s")
-seaTab.Section("Auto drive")
-driveToggle = seaTab.Toggle("Auto drive", false, function(v)
-    State.autoDrive = v
-    if v then Sea.patrolIdx = 1 end
-end, "Automatically boards the nearest free boat and drives it; no obstacle avoidance")
-seaTab.Dropdown("Drive mode", { "Hold heading", "Spot", "Patrol spots", "Danger zone" }, State.driveMode, function(v) State.driveMode = v end)
-seaTab.Dropdown("Drive method", { "Sail", "Steer" }, State.driveMethod, function(v)
-    State.driveMethod = v
-    if v ~= "Sail" then X.sailRestore() end
-end, "Sail: you and the boat are moved straight at the target (vihieufarm). Steer: the old velocity steering")
-seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v) State.seaZone = v end)
-UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
-seaTab.Slider("Drive speed (uncalibrated)", 20, 400, State.driveSpeed, function(v) State.driveSpeed = v end, 5, " st/s")
-seaTab.Slider("Turn rate (uncalibrated)", 0.5, 6, State.turnRate, function(v) State.turnRate = v end, 0.1)
-seaTab.Slider("Arrival radius", 10, 150, State.driveArrive, function(v) State.driveArrive = v end, 5, " st")
-seaTab.Section("Sea events")
+-- 9.2i: one control at the top does it all (the user did not know which button buys, boards and sails); everything
+-- else is in the Advanced sections, each with a line on what it does
+seaTab.Section("Start here")
+UI.seaStartToggle = seaTab.Toggle("Start: get a boat, board it and sail (one tap)", false, function(v) X.seaStartSet(v) end,
+    "Buys a boat only if you have none (flies to the boat dealer), goes to your boat, boards it, sails to the sea-event area and fights there with the fight toggles in Advanced: sea events. Tap again to stop")
+UI.seaStartLbl = seaTab.Label(X.seaFlow.text)
+seaTab.Section("Advanced: sea events")
 local beastToggle, autoSeaToggle
+-- 9.2h: sea event, sea beast and boat fly each move you; turning one on switches off the others and the Christmas
+-- and farm drivers (X.takeWheel), and they switch the sea off when they start
+X.steer = X.steer or {}
+local function seaWheel(who)
+    if X.takeWheel then X.takeWheel(who) return end
+    for name, stop in pairs(X.steer) do if name ~= who then pcall(stop) end end
+end
+X.steer.sea = function()
+    local any = false
+    if State.seaStart then X.seaStartSet(false) any = true end
+    if autoSeaToggle and autoSeaToggle.Get() then autoSeaToggle.Set(false) any = true end
+    if beastToggle and beastToggle.Get() then beastToggle.Set(false) any = true end
+    if any then notify("Sea", "Start / Auto sea event / sea beast switched off: something else moves you now.", "warn") end
+end
 beastToggle = seaTab.Toggle("Auto sea beast", false, function(v)
     if v and farmActive() then
         notify("Sea", "Turn auto farm off first; both drive your movement.", "warn")
         beastToggle.Set(false, true)
         return
     end
+    if v then seaWheel("sea") end
     State.seaBeast = v
     refreshSeaLoop()
 end, "Hovers over the nearest target and attacks")
@@ -12003,10 +14557,13 @@ autoSeaToggle = seaTab.Toggle("Auto sea event", false, function(v)
         autoSeaToggle.Set(false, true)
         return
     end
+    if v then seaWheel("sea") end
     State.seaAuto = v
     if v then Sea.patrolIdx, Sea.sailStart = 1, nil end
     refreshSeaLoop()
-end, "Gets a boat (buys one), sits on it, sails (saved spots, Sea 3 danger zone, Sea 2 straight out), stands up to fight what shows up, goes back to the boat")
+    if not v and State.seaStart then X.seaStartSet(false) end -- the engine of Start: off stops Start too
+end, "The engine under Start: gets a boat (buys one when Buy a boat when you have none is on), sits on it, sails (saved spots, Sea 3 danger zone, Sea 2 straight out), stands up to fight what shows up, goes back to the boat")
+UI.autoSeaToggle = autoSeaToggle
 UI.seaLbl = seaTab.Label("Sea: off")
 seaTab.Toggle("Fight sea mobs (sharks, piranhas, crews)", true, function(v) State.seaMobs = v end, "Hovers over them like the farm and hits them (hit storm / fast attack)")
 seaTab.Toggle("Fight enemy boats", true, function(v) State.seaBoats = v end, "Stands at the boat's Engine (vihieufarm's spots) and uses skills")
@@ -12014,7 +14571,9 @@ seaTab.Toggle("Fight sea beasts", true, function(v) State.seaBeasts = v end, "Ho
 seaTab.Toggle("Use skills on beasts and boats", true, function(v) State.seaSkills = v end,
     "Per weapon type: holds the tool, presses its keys (Melee ZXC, Sword ZX, Fruit ZXCVF, Gun ZX). The hit position goes to the target when the executor can hook")
 seaTab.Slider("Sail speed (uncalibrated)", 50, 600, State.sailSpeed, function(v) State.sailSpeed = v end, 10, " st/s")
+seaTab.Label("How fast you and your boat sail to the sea-event area")
 seaTab.Slider("Hover over sea beasts", 50, 400, State.seaBeastHover, function(v) State.seaBeastHover = v end, 10, " st")
+seaTab.Label("How high over the water you hover above a sea beast")
 seaTab.Button("Log sea target candidates", function()
     local list = scanSeaTargets()
     Log.add("sea", #list .. " target(s) matched Config.SeaFolders / SeaEnemyPatterns")
@@ -12023,7 +14582,7 @@ seaTab.Button("Log sea target candidates", function()
         Log.add("sea", t.inst.ClassName .. " " .. t.inst:GetFullName())
     end
     notify("Sea", #list .. " target(s), details in Console.")
-end)
+end, nil, "Writes the sea targets the hub sees now to the Console")
 seaTab.Button("Log Workspace objects named sea/boat", function()
     local n = 0
     for _, c in ipairs(Workspace:GetChildren()) do
@@ -12034,45 +14593,109 @@ seaTab.Button("Log Workspace objects named sea/boat", function()
         end
     end
     notify("Sea", n .. " object(s), details in Console.")
+end, nil, "Writes Workspace objects with sea or boat in their name to the Console")
+seaTab.Section("Advanced: auto drive")
+driveToggle = seaTab.Toggle("Auto drive", false, function(v)
+    State.autoDrive = v
+    if v then Sea.patrolIdx = 1 end
+end, "Boards your own boat (buys one when Buy a boat when you have none is on) and drives it by the drive mode below; no obstacle avoidance")
+seaTab.Dropdown("Drive mode", { "Hold heading", "Spot", "Patrol spots", "Danger zone" }, State.driveMode, function(v) State.driveMode = v end)
+seaTab.Label("Where Auto drive goes: straight on, to one saved spot, along your saved spots, or to a Sea 3 danger zone")
+seaTab.Dropdown("Drive method", { "Sail", "Steer" }, State.driveMethod, function(v)
+    State.driveMethod = v
+    if v ~= "Sail" then X.sailRestore() end
 end)
+seaTab.Label("Sail: you and the boat are moved straight at the target (vihieufarm). Steer: the old velocity steering")
+seaTab.Dropdown("Danger zone (Sea 3)", Config.SeaEvent.ZoneOrder, State.seaZone, function(v) State.seaZone = v end)
+seaTab.Label("The Sea 3 danger zone (vihieufarm's spots) that Start, Auto sea event and Danger zone mode sail to")
+UI.driveSpotDD = seaTab.Dropdown("Drive spot", spotNames(), nil, function(v) State.driveSpot = v end, spotNames)
+seaTab.Label("The saved spot for Spot mode (the Teleport tab saves spots)")
+seaTab.Slider("Drive speed (uncalibrated)", 20, 400, State.driveSpeed, function(v) State.driveSpeed = v end, 5, " st/s")
+seaTab.Label("How fast Auto drive moves the boat")
+seaTab.Slider("Turn rate (uncalibrated)", 0.5, 6, State.turnRate, function(v) State.turnRate = v end, 0.1)
+seaTab.Label("How fast Steer turns the boat toward its target")
+seaTab.Slider("Arrival radius", 10, 150, State.driveArrive, function(v) State.driveArrive = v end, 5, " st")
+seaTab.Label("How close to the target counts as arrived")
+seaTab.Section("Advanced: boat speed")
+seaTab.Toggle("Boat speed multiplier", false, function(v)
+    State.boatBoost = v
+    if not v then restoreSeats() end
+end, "Makes the boat you sit on faster. Adaptive mode also assists with velocity when updated boat controllers ignore seat speed properties")
+seaTab.Slider("Multiplier", 1, 5, State.boatMult, function(v) State.boatMult = v end, 0.1, "x")
+seaTab.Label("How many times faster")
+seaTab.Dropdown("Boost mode", { "Adaptive", "Seat properties", "Velocity push" }, State.boatMode, function(v)
+    State.boatMode = v
+    restoreSeats()
+end)
+seaTab.Label("Seat properties need a real VehicleSeat; on a seat Part (Blox Fruits boats) only the velocity push works")
+seaTab.Slider("Fallback speed for velocity assist (uncalibrated)", 20, 300, State.boatBase, function(v) State.boatBase = v end, 5, " st/s")
+seaTab.Label("The boat speed the velocity push starts from")
 ;(function()
-    seaTab.Section("Your boat")
+    seaTab.Section("Advanced: your boat")
     seaTab.Toggle("Buy a boat when you have none", true, function(v) State.seaBuyBoat = v end,
         "Auto drive / Auto sea event: flies to the boat dealer and buys the boat below (Sea 3 dealer from vihieufarm; elsewhere an NPC named Boat Dealer)")
     seaTab.Dropdown("Boat to buy", X.boatNames(), State.seaBoatName, function(v) State.seaBoatName = v end, X.boatNames)
+    seaTab.Label("The boat Start and the buying get (your team's version: Pirate... or Marine...)")
     seaTab.Button("Buy boat now", function()
-        if X.ownBoat() then notify("Boats", "You already have a boat: " .. X.ownBoat().Name .. ".", "ok") return end
+        local mine, how = X.myBoat()
+        if mine then notify("Boats", "You already have a boat: " .. mine.Name .. " (" .. how .. ").", "ok") return end
         X.getBoat(true)
-    end)
-    function X.seaDiagnose()
-        local function L(t) Log.add("sea", t) end
+    end, nil, "Flies to the boat dealer and buys the boat above, unless you have one")
+    -- 9.2h: one probe for Sea diagnose and the self test; add(kind, text) with kind "pass", "fail", "warn" or "info"
+    function X.seaProbe(add)
         local hum = getHum()
-        L("place " .. tostring(game.PlaceId) .. " = " .. tostring(Config.Places[game.PlaceId] or "unknown sea"))
+        local seaName = Config.Places[game.PlaceId]
+        add(seaName and "pass" or "warn", "place " .. tostring(game.PlaceId) .. " = " .. tostring(seaName or "unknown sea (not in Config.Places)") .. ", hub reads " .. tostring(X.seaName()))
         local boats = Workspace:FindFirstChild("Boats")
-        L("workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
+        add(boats and "pass" or "warn", "workspace.Boats: " .. (boats and (#boats:GetChildren() .. " boat(s)") or "missing"))
         for i, b in ipairs(boats and boats:GetChildren() or {}) do
             if i > 15 then break end
             local o = b:FindFirstChild("Owner")
-            local seat = b:FindFirstChildWhichIsA("VehicleSeat", true) or b:FindFirstChildWhichIsA("Seat", true)
-            L(string.format("  %s | Owner %s (%s) | seat %s", b.Name, o and tostring(o.Value) or "none", o and o.ClassName or "-", seat and seat.ClassName or "none"))
+            local seat = X.boatSeatOf(b)
+            local okD, dis = pcall(function() return seat and seat.Disabled end)
+            add("info", string.format("  %s | Owner %s (%s)%s | attr Owner %s | seat %s %s%s", b.Name, o and tostring(o.Value) or "none",
+                o and o.ClassName or "-", (o and o:IsA("ValueBase") and tostring(o.Value) == tostring(LocalPlayer.UserId)) and " = your UserId" or "",
+                tostring(b:GetAttribute("Owner")), seat and seat.ClassName or "none", seat and seat.Name or "", (okD and dis) and " DISABLED" or ""))
         end
-        L("your boat: " .. tostring(X.ownBoat() and X.ownBoat().Name or "none"))
+        local mb, mbHow = X.myBoat()
+        add(mb and "pass" or "info", "your boat: " .. (mb and (mb.Name .. " (by " .. mbHow .. ")") or "none (Sea > Buy boat now)"))
+        if mb then
+            local seat = X.boatSeatOf(mb)
+            local okD, dis = pcall(function() return seat and seat.Disabled end)
+            add(seat and not (okD and dis) and "pass" or "fail", "driver seat: " .. (seat and (seat:GetFullName() .. " (" .. seat.ClassName .. ")" .. ((okD and dis) and ", Disabled" or "")) or "none found in your boat"))
+            if seat then -- 9.2i: what the seat part holds says how the game seats you (a weld, a touch, a prompt)
+                local kinds = {}
+                for _, c in ipairs(seat:GetDescendants()) do kinds[c.ClassName] = (kinds[c.ClassName] or 0) + 1 end
+                local parts = {}
+                for k, v in pairs(kinds) do parts[#parts + 1] = k .. " x" .. v end
+                table.sort(parts)
+                add("info", "in the driver seat: " .. (#parts > 0 and table.concat(parts, ", ") or "nothing") .. (X.isSeat(seat) and "" or " | a Part: the hub stands you on it and waits for Humanoid.Sit"))
+            end
+        end
         local n = 0
         for _, folder in ipairs({ Res.NPCs() or false, ReplicatedStorage:FindFirstChild("NPCs") or false }) do
             for _, c in ipairs(folder and folder:GetChildren() or {}) do
                 if string.find(string.lower(c.Name), "boat", 1, true) or string.find(string.lower(c.Name), "ship", 1, true) then
                     n = n + 1
                     local ok, cf = pcall(function() return c:GetPivot() end)
-                    if n <= 15 then L(string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
+                    if n <= 15 then add("info", string.format("  NPC %s in %s at %s", c.Name, folder:GetFullName(), ok and tostring(cf.Position) or "?")) end
                 end
             end
         end
-        L(n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(select(2, X.boatDealer())))
-        L("last buy: " .. tostring(X.boatBuy.last) .. " | tries " .. X.boatBuy.tries .. " | team " .. tostring(LocalPlayer.Team and LocalPlayer.Team.Name)
-            .. " | would buy " .. X.teamBoatName(State.seaBoatName))
-        local seat = hum and hum.SeatPart
-        L("seated on: " .. tostring(seat and seat:GetFullName() or "nothing"))
-        local boat = seat and X.boatModel(seat) or X.ownBoat()
+        local dPos, dName = X.boatDealer()
+        local hrp = getHRP()
+        add(dPos and "pass" or "warn", n .. " NPC(s) named boat/ship; dealer the hub would use: " .. tostring(dName)
+            .. ((dPos and hrp) and string.format(" (%.0f studs away)", (dPos - hrp.Position).Magnitude) or ""))
+        local B = X.boatBuy
+        add("info", "last buy: " .. tostring(B.last) .. " | tries " .. B.tries .. " | failures in a row " .. tostring(B.fails or 0)
+            .. ((B.pauseUntil and os.clock() < B.pauseUntil) and string.format(" | buying paused %.0f s more", B.pauseUntil - os.clock()) or "")
+            .. " | team " .. tostring(LocalPlayer.Team and LocalPlayer.Team.Name) .. " | would buy " .. X.teamBoatName(State.seaBoatName)
+            .. " | Beli " .. tostring(X.beli() or "unread"))
+        local seat, _, seatHow = X.seatedOn(hum)
+        add("info", "seated on: " .. tostring(seat and (seat:GetFullName() .. " (" .. seat.ClassName .. ", by " .. seatHow .. ")") or "nothing")
+            .. " | Humanoid.Sit " .. tostring(hum and hum.Sit) .. ", SeatPart " .. tostring(hum and hum.SeatPart and hum.SeatPart:GetFullName() or "none")
+            .. " | boarding: " .. tostring(X.sit.state))
+        local boat = seat and X.boatModel(seat) or mb
         if boat then
             local kinds = {}
             for _, d in ipairs(boat:GetDescendants()) do
@@ -12082,70 +14705,155 @@ end)
             end
             local parts = {}
             for k, v in pairs(kinds) do parts[#parts + 1] = k .. " x" .. v end
-            L("in " .. boat.Name .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no movers or scripts"))
+            add("info", "in " .. boat.Name .. ": " .. (#parts > 0 and table.concat(parts, ", ") or "no movers or scripts"))
             local s2 = X.boatSeatOf(boat)
             if s2 and type(isnetworkowner) == "function" then
                 local okO, mine = pcall(isnetworkowner, s2)
-                L("network owner of the boat: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
+                add("info", "network owner of the boat: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
             end
             if s2 and s2:IsA("VehicleSeat") then
-                L(string.format("seat: MaxSpeed %s Torque %s Throttle %s Steer %s", tostring(s2.MaxSpeed), tostring(s2.Torque), tostring(s2.ThrottleFloat), tostring(s2.SteerFloat)))
+                add("info", string.format("seat: MaxSpeed %s Torque %s Throttle %s Steer %s", tostring(s2.MaxSpeed), tostring(s2.Torque), tostring(s2.ThrottleFloat), tostring(s2.SteerFloat)))
             end
         end
-        L(X.boatFlyStatus())
-        L(X.seaStatus())
-        L("skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING") .. ", hook " .. (Cap.hook and "yes" or "MISSING") .. ", last " .. tostring(X.seaSk.last))
+        add("info", X.boatFlyStatus())
+        add("info", X.seaStatus())
+        add("info", "Start (one tap): " .. X.seaFlowStatus())
+        local A = X.seaAim
+        local way = X.seaSk.way or X.seaAimPreview()
+        add(X.vim and "pass" or "fail", "skills: VirtualInputManager " .. (X.vim and "yes" or "MISSING (no skills at sea)") .. ", last " .. tostring(X.seaSk.last))
+        add(way == "camera" and "warn" or "info", "aim way: " .. way .. " | hookmetamethod " .. (Cap.hook and "yes" or "no")
+            .. ", getrawmetatable " .. (type(getrawmetatable) == "function" and "yes" or "no") .. ", setreadonly " .. (type(setreadonly) == "function" and "yes" or "no")
+            .. (A.rawWhy and (" (metatable hook: " .. A.rawWhy .. ")") or "") .. ", mousemoveabs " .. (type(mousemoveabs) == "function" and "yes" or "no"))
+        add("info", string.format("aim so far: hook rewrote %d skill call(s); cursor moved %d time(s), on target %d, missed %d; last: %s; offset %.0f, %.0f px",
+            X.aim.n, A.moves, A.good, A.miss, A.last, A.dx, A.dy))
         local list = scanSeaTargets()
-        L("sea targets now: " .. #list)
+        add("info", "sea targets now: " .. #list)
         for i, t in ipairs(list) do
             if i > 10 then break end
-            L(string.format("  %s (%s) at %.0f studs", t.inst:GetFullName(), X.seaKind(t.inst), getHRP() and (t.part.Position - getHRP().Position).Magnitude or -1))
+            add("info", string.format("  %s (%s) at %.0f studs", t.inst:GetFullName(), X.seaKind(t.inst), hrp and (t.part.Position - hrp.Position).Magnitude or -1))
         end
+    end
+    function X.seaDiagnose()
+        X.seaProbe(function(_, t) Log.add("sea", t) end)
         notify("Sea", "Diagnose written to Console. Copy it and send it.", "ok")
     end
-    seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end)
+    -- self test (Test tab): read-only probe; aims the camera and cursor once at a point in front of you and puts the
+    -- camera back; with opts.live sits on your boat and sails 3 s; with opts.buy tries one purchase
+    X.selfTest = X.selfTest or {}
+    X.selfTest["sea"] = function(report, opts)
+        opts = opts or {}
+        X.seaProbe(report)
+        local cam = Workspace.CurrentCamera
+        local hrp = getHRP()
+        if cam and hrp and not (State.seaAuto or State.seaBeast) then
+            local okM, mouse = pcall(function() return LocalPlayer:GetMouse() end)
+            local okR, ray = pcall(function() return mouse.UnitRay end)
+            report((okM and okR and typeof(ray) == "Ray") and "pass" or "warn", "Mouse.UnitRay " .. ((okM and okR and typeof(ray) == "Ray") and "readable" or "not readable: the cursor aim cannot be checked"))
+            local A = X.seaAim
+            local m0, g0 = A.moves, A.good
+            local spot = hrp.Position + cam.CFrame.LookVector * 60 + cam.CFrame.RightVector * 25
+            local hit = X.seaPoint(spot, X.vim ~= nil or type(mousemoveabs) == "function")
+            X.seaAimRestore()
+            report(hit and (A.moves > m0 and "pass" or "info") or "warn", "aim test at a point 60 studs ahead, 25 right: " .. tostring(A.last)
+                .. ((A.moves > m0 and A.good == g0 and not hit) and " (cursor moved but the mouse ray missed)" or ""))
+        end
+        if opts.buy and not opts.live then
+            report("info", "buy test skipped: it flies you to the dealer, so it needs the live switch too")
+        elseif opts.buy and not X.myBoat() then
+            X.getBoat(true)
+            local t0 = os.clock()
+            task.wait(0.5)
+            while X.boatBuy.busy and os.clock() - t0 < 20 do task.wait(0.25) end
+            report(X.myBoat() and "pass" or (X.boatBuy.busy and "info" or "fail"), "buy: " .. tostring(X.boatBuy.last))
+        end
+        if opts.live then
+            local mb = X.myBoat()
+            if not mb then report("info", "sail test skipped: no boat") return end
+            local t0 = os.clock()
+            while os.clock() - t0 < 10 and not X.sitOnBoat(mb) do task.wait(0.3) end
+            local hum = getHum()
+            local seat, _, seatHow = X.seatedOn(hum)
+            if not seat then clearGoal("boatseat") report("fail", "could not sit on " .. mb.Name .. " in 10 s: " .. tostring(X.sit.state)) return end
+            report("pass", "seated on " .. seat:GetFullName() .. " (" .. seat.ClassName .. ", by " .. tostring(seatHow) .. ")")
+            if type(isnetworkowner) == "function" then
+                local okO, mine = pcall(isnetworkowner, seat)
+                report("info", "network owner once seated: " .. (okO and (mine and "you" or "the server / someone else") or "unknown"))
+            end
+            local h = getHRP()
+            local from = h and h.Position
+            local flat = h and Vector3.new(h.CFrame.LookVector.X, 0, h.CFrame.LookVector.Z)
+            local target = from and (from + ((flat.Magnitude > 0.1) and flat.Unit or Vector3.xAxis) * 300)
+            local last = os.clock()
+            local t1 = os.clock()
+            while target and os.clock() - t1 < 3 do
+                local dt = task.wait()
+                local now = os.clock()
+                X.sailMove(target, 150, now - last)
+                last = now
+            end
+            X.sailRestore()
+            local h2 = getHRP()
+            local d = (from and h2) and (Vector3.new(h2.Position.X, 0, h2.Position.Z) - Vector3.new(from.X, 0, from.Z)).Magnitude or 0
+            report(d > 50 and "pass" or "fail", string.format("sailed %.0f studs in 3 s at 150 st/s (expected about 450)", d))
+        end
+    end
+    seaTab.Button("Sea diagnose (send me the Console lines)", function() X.seaDiagnose() end, nil, "Writes boats, seats, the dealer and the sea state to the Console")
     seaTab.Button("Sit on my boat", function()
-        local own = X.ownBoat()
-        if not X.boatSeatOf(own) then notify("Boats", "You have no boat in workspace.Boats.", "err") return end
+        local own = X.myBoat()
+        if not X.boatSeatOf(own) then notify("Boats", "You have no boat (Sea > Start or Buy boat now gets one).", "err") return end
         task.spawn(function()
             local t0 = os.clock()
             while os.clock() - t0 < 40 and not State.unloaded do
                 if X.sitOnBoat(own) then notify("Boats", "Seated on your " .. own.Name .. ".", "ok") return end
                 task.wait(0.5)
             end
-            notify("Boats", "Could not sit on your boat (Sea diagnose shows why).", "err")
+            notify("Boats", "Could not sit on your boat: " .. tostring(X.sit.state) .. " (Sea diagnose shows more).", "err")
         end)
-    end)
-    seaTab.Section("Boat fly")
-    seaTab.Toggle("Boat fly", false, function(v) X.setBoatFly(v) end, "Gets you onto your boat, then it flies where the camera looks: joystick or W/S forward and back (look up to climb, down to sink), A/D sideways, E up, Q down")
+    end, nil, "Goes to your boat and boards it")
+    seaTab.Section("Advanced: boat fly")
+    local boatFlyToggle
+    boatFlyToggle = seaTab.Toggle("Boat fly", false, function(v)
+        if v then
+            if X.takeWheel then X.takeWheel("boatfly")
+            else for name, stop in pairs(X.steer) do if name ~= "boatfly" then pcall(stop) end end end
+        end
+        X.setBoatFly(v)
+    end, "Gets you onto your boat, then it flies where the camera looks: joystick or W/S forward and back (look up to climb, down to sink), A/D sideways, E or PageUp up, Q or PageDown down. Switches Auto sea event off")
+    X.steer.boatfly = function()
+        if boatFlyToggle.Get() then
+            boatFlyToggle.Set(false)
+            notify("Boat fly", "Boat fly switched off: something else moves you now.", "warn")
+        end
+    end
     seaTab.Toggle("Keep flying forward (phones)", false, function(v) State.boatFlyAuto = v end,
         "With no input the boat flies on where the camera looks: steer and climb with the camera, switch this off to hover")
     seaTab.Slider("Boat fly speed (uncalibrated)", 20, 375, State.boatFlySpeed, function(v) State.boatFlySpeed = v end, 5, " st/s")
+    seaTab.Label("How fast Boat fly moves the boat")
     UI.boatFlyLbl = seaTab.Label("Boat fly: off")
-    seaTab.Section("Boat tools")
+    seaTab.Section("Advanced: boat tools")
     seaTab.Toggle("Boat noclip", false, function(v) State.boatNoclip = v end, "Always on while seated, not only when driving")
     seaTab.Toggle("Noclip during auto drive", true, function(v) State.driveNoclip = v end, "Holds boat height so it cannot sink")
-    seaTab.Toggle("Anti-flip (keep boat upright)", false, function(v) State.antiFlip = v end)
-    seaTab.Button("Sit on nearest free boat", X.sitNearestBoat)
+    seaTab.Toggle("Anti-flip (keep boat upright)", false, function(v) State.antiFlip = v end, "Keeps the boat you sit on level")
+    seaTab.Button("Sit on nearest free boat", X.sitNearestBoat, nil, "Teleports you onto the nearest boat seat nobody sits on")
     seaTab.Button("Stop boat", function()
-        local seat = getHum() and getHum().SeatPart
+        local seat = X.seatedOn(getHum())
         local root = seat and (seat.AssemblyRootPart or seat)
         if not root then notify("Boat", "Sit on a boat first.", "warn") return end
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
-    end)
+    end, nil, "Stops the boat you sit on")
     seaTab.Button("Leave boat", function()
         local h = getHum()
         if h then
             h.Sit = false
             h.Jump = true
         end
-    end)
+    end, nil, "Stands you up from the seat")
     seaTab.Button("Save boat position as spot", function()
-        local seat = getHum() and getHum().SeatPart
+        local seat = X.seatedOn(getHum())
         if not seat then notify("Boat", "Sit on a boat first.", "warn") return end
         X.addSpot("Boat", seat.Position)
-    end)
+    end, nil, "Saves where your boat is as a spot named Boat")
     UI.boatLbl = seaTab.Label("Not seated on a boat")
 end)()
 
@@ -12158,25 +14866,27 @@ end)()
 end)()
 
 ;(function()
-    seaTab.Section("More sea controls")
+    seaTab.Section("Advanced: more sea controls")
     seaTab.Toggle("Hold boat in place (anchor)", false, function(v)
         State.boatHold = v
         if v then startLoop("boathold", 0.03, X.boatHoldTick) else stopLoop("boathold") end
     end, "Cancels drift while seated and not driving")
     UI.seaTargetLbl = seaTab.Label("Nearest sea target: none")
     seaTab.Slider("Only engage targets within (0 = any)", 0, 3000, State.seaRange, function(v) State.seaRange = v end, 50, " st")
-    seaTab.Toggle("Patrol spots in reverse order", false, function(v) State.patrolReverse = v end)
+    seaTab.Label("Sea targets farther away than this are left alone")
+    seaTab.Toggle("Patrol spots in reverse order", false, function(v) State.patrolReverse = v end, "Patrol goes through your saved spots backwards")
     seaTab.Button("Teleport to my last boat seat", function()
         local seat = Sea.boatSeat
         if not (seat and seat.Parent) then notify("Boat", "No boat seat remembered yet; sit on a boat once.", "warn") return end
-        teleportTo(CFrame.new(seat.Position + Vector3.new(0, 4, 0)))
-    end)
+        teleportTo(seat.CFrame * CFrame.new(Config.SeaEvent.BoardOffset))
+    end, nil, "Back onto the boat seat you last sat on")
 end)()
 
 ;(function()
-    seaTab.Section("Boat comfort")
+    seaTab.Section("Advanced: boat comfort")
     seaTab.Slider("Drive acceleration time (0 = instant)", 0, 15, State.driveRamp, function(v) State.driveRamp = v end, 0.5, " s")
-    seaTab.Toggle("Pause driving while a sea target exists", false, function(v) State.driveStopOnTarget = v end)
+    seaTab.Label("Auto drive (Steer) speeds up over this time")
+    seaTab.Toggle("Pause driving while a sea target exists", false, function(v) State.driveStopOnTarget = v end, "Auto drive holds the boat still while a sea target is around")
     seaTab.Toggle("Record my route as spots while seated", false, function(v)
         State.routeRecord = v
         if v then startLoop("route", State.routeEvery, X.routeTick) else stopLoop("route") end
@@ -12185,6 +14895,7 @@ end)()
         State.routeEvery = v
         if State.routeRecord then startLoop("route", v, X.routeTick) end
     end, 1, " s")
+    seaTab.Label("Time between two route spots")
     seaTab.Toggle("Get back on my boat if I fall off", false, function(v)
         State.autoResit = v
         if v then startLoop("resit", 1, X.resitTick) else stopLoop("resit") end
@@ -12310,15 +15021,42 @@ local pvpTab = win.Tab("PvP")
     pvpTab.Section("Silent aim")
     local silentToggle
     silentToggle = pvpTab.Toggle("Silent aim", false, function(v)
-        if v and not X.installIndexHook() then
-            notify("Silent aim", "hookmetamethod is not available in this executor.", "err")
-            silentToggle.Set(false, true)
-            return
+        if v then
+            local way = X.silentWay()
+            if way == "none" then
+                notify("Silent aim", X.silentNotice(), "err")
+                silentToggle.Set(false, true)
+                return
+            end
+            if way == "hook" then
+                local okI, okP = X.installIndexHook(), X.installPvpHook()
+                if not okP then
+                    notify("Silent aim", "The call redirect hook did not install (Console has the error). Pick Camera on press.", "err")
+                    silentToggle.Set(false, true)
+                    return
+                end
+                if not okI then Log.add("warn", "Silent aim: the Mouse.Hit hook did not install, the call redirect still works") end
+            end
+            notify("Silent aim", X.silentNotice(), "ok")
         end
         State.silentAim = v
-        if not v then HookState.silent = false end
-    end, "Redirects Mouse.Hit / Mouse.Target for the game's scripts")
+        if not v then
+            HookState.silent = false
+            X.assistRelease()
+        end
+    end, Cap.hook and "Sends your skills and gun shots at the locked target" or "No hook here: the camera fallback turns to the target on Z X C V F and clicks")
+    pvpTab.Dropdown("Silent aim way", { "Auto", "Hook", "Camera on press" }, State.silentMode, function(v)
+        State.silentMode = v
+        if State.silentAim then
+            silentToggle.Set(false)
+            silentToggle.Set(true)
+        end
+    end)
     pvpTab.Slider("Hit chance", 1, 100, State.silentChance, function(v) State.silentChance = v end, 1, "%")
+    pvpTab.Toggle("Silent aim: gun shots too", true, function(v) State.silentGuns = v end, "Modules.Net RE/ShootGunEvent: position and hit list")
+    pvpTab.Toggle("Silent aim: every call that starts with a position", false, function(v) State.silentWide = v end, "vihieufarm's PvP way; can also redirect movement skills")
+    pvpTab.Slider("Camera fallback: stay on target after the key", 0, 1, State.silentLinger, function(v) State.silentLinger = v end, 0.05, " s")
+    UI.silentLbl = pvpTab.Label("Silent aim: off")
     pvpTab.Section("Targeting")
     pvpTab.Dropdown("Target part", { "HumanoidRootPart", "Head", "UpperTorso" }, State.aimPart, function(v) State.aimPart = v end)
     pvpTab.Slider("FOV radius", 30, 600, State.aimFov, function(v)
@@ -12627,7 +15365,7 @@ local raidTab = win.Tab("Raids")
     local islandDD = raidTab.Dropdown("Raid island", { "1", "2", "3", "4", "5" }, "1", function() end)
     raidTab.Button("Teleport to that raid island", function()
         local p = X.raidIslands()[tonumber(islandDD.Get())]
-        if not p then notify("Raid", "That island does not exist right now (no raid running).", "warn") return end
+        if not p then notify("Raid", "That island is not within " .. Config.Raid.IslandRange .. " studs of you (no raid of yours running).", "warn") return end
         teleportTo(CFrame.new(p + Vector3.new(0, State.height + 20, 0)))
     end)
     raidTab.Button("Awaken fruit (check, then awaken)", function()
@@ -12641,7 +15379,7 @@ local raidTab = win.Tab("Raids")
     end)
     raidTab.Section("Discovery")
     raidTab.Button("Log raid islands now", function()
-        local isl = X.raidIslands()
+        local isl = X.raidIslands(true)
         local n = 0
         for i = 1, 5 do
             if isl[i] then
@@ -13581,7 +16319,7 @@ local christmasTab = win.Tab("Christmas")
 
     local function findNorthPole()
         local wanted = { northpole = true, ["north pole"] = true, ["christmas island"] = true, christmasisland = true }
-        local foundInst, foundCf
+        local foundInst, foundCf, partial, partialCf
         eachWorkspaceDescendant(function(inst)
             if inst.Parent and wanted[string.lower(inst.Name)] then
                 local cf = getInstanceCFrame(inst)
@@ -13590,32 +16328,79 @@ local christmasTab = win.Tab("Christmas")
                     return true
                 end
             end
+            -- 9.2h: the exact names are guesses; a Model named e.g. "NorthPoleIsland" is the next best
+            if not partial and inst:IsA("Model") then
+                local l = string.gsub(string.lower(inst.Name), "[%s_%-]", "")
+                if string.find(l, "northpole", 1, true) then
+                    local cf = getInstanceCFrame(inst)
+                    if cf then partial, partialCf = inst, cf end
+                end
+            end
             return false
         end)
-        return foundInst, foundCf
+        if foundInst then return foundInst, foundCf, "exact name" end
+        return partial, partialCf, partial and "name contains north pole" or nil
     end
 
+    -- 9.2h: the place Candy was found is kept (9.2g walked every player descendant, PlayerGui included, 4 times a
+    -- second while opening gifts); looked for again at most every 10 s while it is not found
+    local candySrc = { t = -1e9 }
     local function readCandy()
+        local src = candySrc
+        if src.inst and src.inst.Parent then
+            if src.attr then
+                local v = src.inst:GetAttribute(src.attr)
+                if type(v) == "number" then return v end
+            else
+                return src.inst.Value
+            end
+        end
+        src.inst = nil
+        if os.clock() - src.t < 10 then return nil end
+        src.t = os.clock()
         local roots = { LocalPlayer:FindFirstChild("Data"), LocalPlayer:FindFirstChild("leaderstats"), LocalPlayer }
         for _, root in ipairs(roots) do
             if root then
                 for name, v in pairs(root:GetAttributes()) do
-                    if type(v) == "number" and string.find(string.lower(name), "candy", 1, true) then return v end
+                    if type(v) == "number" and string.find(string.lower(name), "candy", 1, true) then
+                        src.inst, src.attr, src.path = root, name, root:GetFullName() .. " attribute " .. name
+                        return v
+                    end
                 end
-                for _, d in ipairs(root:GetDescendants()) do
-                    if (d:IsA("IntValue") or d:IsA("NumberValue")) and string.find(string.lower(d.Name), "candy", 1, true) then return d.Value end
+                local list = root:GetDescendants()
+                if root == LocalPlayer then
+                    -- every folder of the player except the GUI, scripts and tools (thousands of objects, never Candy)
+                    list = {}
+                    for _, c in ipairs(root:GetChildren()) do
+                        if not (c:IsA("PlayerGui") or c:IsA("PlayerScripts") or c:IsA("Backpack")) then
+                            list[#list + 1] = c
+                            for _, d in ipairs(c:GetDescendants()) do list[#list + 1] = d end
+                        end
+                    end
+                end
+                for _, d in ipairs(list) do
+                    if (d:IsA("IntValue") or d:IsA("NumberValue")) and string.find(string.lower(d.Name), "candy", 1, true) then
+                        src.inst, src.attr, src.path = d, nil, d:GetFullName()
+                        return d.Value
+                    end
                 end
             end
         end
         return nil
     end
+    X.xmasCandy = function() return readCandy(), candySrc.path end
 
     -- event enemies: known names, plus every name that was seen coming out of a gift
     local XM = { npT = -1e9, np = nil, npCf = nil, questMobs = nil, questN = -1, learned = {} }
     function XM.northPole(force)
         if force or os.clock() - XM.npT > 60 then
-            XM.np, XM.npCf = findNorthPole()
+            local was = XM.np
+            XM.np, XM.npCf, XM.npHow = findNorthPole()
             XM.npT = os.clock()
+            if XM.np ~= was then
+                Log.add("christmas", XM.np and string.format("North Pole: %s at (%.0f, %.0f, %.0f), %s", XM.np:GetFullName(), XM.npCf.X, XM.npCf.Y, XM.npCf.Z, XM.npHow)
+                    or "North Pole: not found (chimneys and Santa are searched on the whole map)")
+            end
         end
         return XM.np, XM.npCf
     end
@@ -13726,7 +16511,13 @@ local christmasTab = win.Tab("Christmas")
             end
         end
         local prompt = p.inst:FindFirstChildWhichIsA("ProximityPrompt", true)
-        if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+        if prompt and type(fireproximityprompt) == "function" then
+            pcall(fireproximityprompt, prompt)
+        elseif prompt then
+            -- 9.2h: no fireproximityprompt: the prompt's own InputHoldBegin / InputHoldEnd (Roblox API, works in reach)
+            pcall(function() prompt.HoldDuration = 0 prompt:InputHoldBegin() end)
+            task.delay(0.05, function() pcall(function() prompt:InputHoldEnd() end) end)
+        end
         local click = p.inst:FindFirstChildWhichIsA("ClickDetector", true)
         if click and type(fireclickdetector) == "function" then pcall(fireclickdetector, click) end
         if Cap.touch and part:FindFirstChildOfClass("TouchTransmitter") then
@@ -13836,6 +16627,9 @@ local christmasTab = win.Tab("Christmas")
             presentState.serial = (presentState.serial or 0) + 1
             local hp, hurtT, t0 = hum.Health, os.clock(), os.clock()
             local stopped = false
+            -- 9.2i: a kind (folder + name) that already took no damage at all gets a short try (X.noDamageKind)
+            local hp0, named0, kind = hum.Health, X.named[m] or 0, X.enemyKind(m)
+            local limit = X.deadKinds[kind] and Config.ChristmasEvent.DeadKindTry or 10
             X.focus = m
             setGoal("event" .. presentState.serial, function()
                 return enemyOk(m) and hoverCF(m.HumanoidRootPart) or nil
@@ -13851,9 +16645,12 @@ local christmasTab = win.Tab("Christmas")
                 if hum.Health < hp then hp, hurtT = hum.Health, os.clock() end
                 -- flying there or saving your life does not count as "cannot be hurt"
                 if X.guard.flee or not me or (me.Position - m.HumanoidRootPart.Position).Magnitude > 60 then hurtT = os.clock() end
-                if os.clock() - hurtT > 10 or os.clock() - t0 > 120 then
+                if os.clock() - hurtT > limit or os.clock() - t0 > 120 then
                     noDamage[m] = os.clock() + 60
-                    Log.add("christmas", "left " .. m.Name .. " alone: " .. (os.clock() - t0 > 120 and "2 minutes were not enough" or "no damage for 10 s"))
+                    local long = os.clock() - t0 > 120
+                    Log.add("christmas", "left " .. m.Name .. " alone: " .. (long and "2 minutes were not enough" or string.format("no damage for %d s", limit)))
+                    -- 9.2i: why, as far as the hub can see it (user's log, 9.2h: Workspace.ChimneyElves.Elf took no damage)
+                    if not long and hum.Health >= hp0 then X.noDamageKind(m, kind, (X.named[m] or 0) - named0, os.clock() - t0) end
                     break
                 end
                 task.wait()
@@ -14149,12 +16946,119 @@ local christmasTab = win.Tab("Christmas")
             return false
         end
         christmasTab.Section("Chimney deliveries")
+        -- 9.2h, priority jobs (order and why: Config.ChristmasEvent.Priority): the free fruit and chimney delivery.
+        -- While one has work it holds the wheel: each farm mode and Auto open gifts that is on goes off (switched on
+        -- again meanwhile, it goes off again), and what it switched off goes back on when the job is done.
+        local P = { owner = nil, why = "", paused = {}, order = {}, last = nil }
+        X.xmasPriority = P
+        P.keys = { "Farm/Auto farm selected mob", "Farm/Auto farm by level", "Farm/Auto farm nearest (any mob)",
+            "Farm/Auto farm strongest enemy (bosses)", "Christmas/Auto open gifts" }
+        UI.xmasPrioLbl = christmasTab.Label("Priority: no job has work")
+        local function rank(who)
+            for i, w in ipairs(CE.Priority or {}) do if w == who then return i end end
+            return 99
+        end
+        function P.sweep()
+            for _, key in ipairs(P.keys) do
+                local e = X.regFind(key)
+                if e and e.obj.Get() == true then
+                    if not P.paused[key] then
+                        P.paused[key] = true
+                        P.order[#P.order + 1] = key
+                    end
+                    pcall(e.obj.Set, false)
+                end
+            end
+        end
+        local function grant(who, why)
+            if P.owner ~= who then
+                Log.add("christmas", string.format("priority: %s takes the wheel (%s)%s", who, why, P.owner and (", from " .. P.owner) or ""))
+            end
+            P.owner, P.why, P.since = who, why, os.clock()
+            P.sweep()
+        end
+        -- true when `who` holds the wheel now (why: what it is doing, shown in the label). A job earlier in the order
+        -- asks the holder to hand over at its next safe point (a flight or a wait). A raid is never interrupted.
+        function P.take(who, why)
+            if State.raidMode then return false end
+            if P.owner == nil or P.owner == who then
+                grant(who, why)
+                return true
+            end
+            if rank(who) < rank(P.owner) then P.want, P.wantWhy = who, why end
+            return false
+        end
+        -- the holder calls this at safe points. true: go on. false: it handed over, waited and holds the wheel again
+        -- (or was stopped meanwhile, keepGoing() says which); the caller redoes its step.
+        function P.yield(who, keepGoing)
+            if P.owner ~= who or not P.want or P.want == who then return true end
+            local w, why = P.want, P.wantWhy
+            P.want, P.wantWhy = nil, nil
+            P.waiting = who
+            clearGoal()
+            grant(w, why .. "; " .. who .. " waits")
+            while P.owner ~= who and P.owner ~= nil and keepGoing() do task.wait(0.1) end
+            if P.waiting == who then P.waiting = nil end
+            if keepGoing() and P.owner == nil then grant(who, "back after " .. w) end
+            return false
+        end
+        -- 9.2i: a paused feature that is switched off for good meanwhile (One Click stopped, Panic) leaves the list, so
+        -- the job's end does not switch it back on; keys nil = the whole list
+        function P.forget(keys)
+            local drop = {}
+            for _, k in ipairs(keys or P.order) do drop[k] = true end
+            local order = {}
+            for _, k in ipairs(P.order) do if not drop[k] then order[#order + 1] = k end end
+            for k in pairs(drop) do P.paused[k] = nil end
+            P.order = order
+        end
+        function P.holds(keys)
+            for _, k in ipairs(keys) do if P.paused[k] then return true end end
+            return false
+        end
+        function P.give(who)
+            if P.waiting == who then P.waiting = nil end
+            if P.owner ~= who then return end
+            if P.waiting then
+                local w = P.waiting
+                P.waiting = nil
+                grant(w, "back after " .. who)
+                return
+            end
+            P.owner, P.why, P.want = nil, "", nil
+            local back, kept = {}, {}
+            for _, key in ipairs(P.order) do
+                local e = X.regFind(key)
+                if e and e.obj.Get() ~= true then
+                    -- 9.2i: the selected-mob farm only with a mob chosen (9.2h switched it on without one, and the farm
+                    -- then said "Pick a mob first" every 10 s; the user's Delta log shows that warning after a stop)
+                    if key == "Farm/Auto farm selected mob" and State.mob == nil and #State.queue == 0 then
+                        kept[#kept + 1] = key
+                    else
+                        pcall(e.obj.Set, true)
+                        back[#back + 1] = key
+                    end
+                end
+            end
+            P.paused, P.order = {}, {}
+            P.last = who .. " done " .. os.date("!%H:%M") .. " UTC"
+            Log.add("christmas", "priority: " .. who .. " done, switched back on: " .. (#back > 0 and table.concat(back, ", ") or "nothing (nothing was on)")
+                .. (#kept > 0 and ("; left off: " .. table.concat(kept, ", ") .. " (no mob chosen in Farm > Mob)") or ""))
+        end
+        function P.text()
+            if P.owner then return string.format("Priority: %s (%s)", P.owner, P.why) end
+            return "Priority: no job has work" .. (P.last and (" | last: " .. P.last) or "")
+        end
         local deliverStatus = christmasTab.Label("Chimneys: not started")
 
         -- Chimney delivery. Guides: take a batch of gifts from Santa Claus at the North Pole, then jump down
         -- 8 chimneys. A new batch every 30 minutes. How Santa hands the batch over is unknown, so if he has no
         -- usable prompt the hub parks next to him and waits for you to accept it.
-        local C = { step = "idle", done = {}, count = 0, run = 0, nextBatch = 0 }
+        local C = { step = "idle", done = {}, count = 0, run = 0, nextBatch = 0, giftNames = {} }
+        -- 9.2h, my choices (not game data): one chimney is never wider than MaxWidth studs (wider is a group of chimneys
+        -- or a house), the drop goes at most MaxDepth studs below its opening, a delivery shows within SignWait seconds
+        -- and a chimney without any sign that is taller than MaxTall is smoke, a tower or a pole, never a target
+        C.MaxWidth, C.MaxDepth, C.SignWait, C.MaxTall = 40, 30, 1.0, 60
         local function findRoots(patterns, near, radius)
             local out, seen = {}, {}
             eachWorkspaceDescendant(function(inst)
@@ -14171,9 +17075,11 @@ local christmasTab = win.Tab("Christmas")
             end)
             return out
         end
-        -- blocking move; false when it was stopped or something else took over the movement
+        local function keep(run) return function() return not State.unloaded and S.chimney and C.run == run end end
+        -- blocking move; false when it was stopped. 9.2h: chimney delivery has priority, so when something else takes
+        -- the goal it is paused (P.sweep) and the trip goes on (at most 20 times; never against a raid).
         local function go(cf, run)
-            local arrived = false
+            local arrived, retakes = false, 0
             travelTo(cf, function() arrived = true end)
             local mine = State.goal
             while not arrived do
@@ -14181,9 +17087,15 @@ local christmasTab = win.Tab("Christmas")
                     if State.goal == mine then clearGoal("travel") end
                     return false
                 end
-                if State.goal ~= mine then
+                local handed = not P.yield("chimney delivery", keep(run))
+                if handed or State.goal ~= mine then
                     task.wait()
-                    return arrived
+                    if arrived then return true end
+                    retakes = retakes + 1
+                    if retakes > 20 or State.raidMode or not keep(run)() then return false end
+                    P.sweep()
+                    travelTo(cf, function() arrived = true end)
+                    mine = State.goal
                 end
                 task.wait()
             end
@@ -14193,19 +17105,31 @@ local christmasTab = win.Tab("Christmas")
             local t0 = os.clock()
             while os.clock() - t0 < seconds do
                 if State.unloaded or not S.chimney or C.run ~= run then return false end
+                P.yield("chimney delivery", keep(run))
                 task.wait(0.1)
             end
             return true
         end
         -- 9.2f: every way the game may take an interaction, at once and without the hold time (the user: "it doesn't
         -- interact with the NPCs really fast"). Returns how many prompts / click detectors / touch parts it used.
-        local function interact(inst)
+        -- 9.2h: without fireproximityprompt (some executors) the prompt's own InputHoldBegin / InputHoldEnd (Roblox API).
+        -- 9.2h: a chimney Part's OWN prompt / click detector counts too (9.2g looked only at the part itself, so a
+        -- "Chimney" part with a ProximityPrompt inside was never used: "doesn't do the chimney quests")
+        local function interact(inst, only)
             local hrp = getHRP()
             local n = 0
-            for _, d in ipairs(inst:IsA("BasePart") and { inst } or inst:GetDescendants()) do
-                if d:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+            local list = only and { only } or inst:GetDescendants()
+            if not only and inst:IsA("BasePart") then table.insert(list, 1, inst) end
+            for i, d in ipairs(list) do
+                if i > 800 then break end
+                if d:IsA("ProximityPrompt") then
                     pcall(function() d.HoldDuration = 0 d.RequiresLineOfSight = false end)
-                    pcall(fireproximityprompt, d)
+                    if type(fireproximityprompt) == "function" then
+                        pcall(fireproximityprompt, d)
+                    else
+                        pcall(function() d:InputHoldBegin() end)
+                        task.delay(0.05, function() pcall(function() d:InputHoldEnd() end) end)
+                    end
                     n = n + 1
                 elseif d:IsA("ClickDetector") and type(fireclickdetector) == "function" then
                     pcall(fireclickdetector, d)
@@ -14218,51 +17142,557 @@ local christmasTab = win.Tab("Christmas")
             end
             return n
         end
-        local function dropInto(ch, run)
-            local sp = markSpot(ch.pos)
-            local top, bottom = -math.huge, math.huge
-            local parts = ch.inst:IsA("BasePart") and { ch.inst } or ch.inst:GetDescendants()
-            for _, p in ipairs(parts) do
-                if p:IsA("BasePart") then
-                    top = math.max(top, p.Position.Y + p.Size.Y / 2)
-                    bottom = math.min(bottom, p.Position.Y - p.Size.Y / 2)
+        local function v3s(v) return string.format("(%.0f, %.0f, %.0f)", v.X, v.Y, v.Z) end
+        local function onCharacter(inst)
+            for _, pl in ipairs(Players:GetPlayers()) do
+                if pl.Character and inst:IsDescendantOf(pl.Character) then return true end
+            end
+            return false
+        end
+        -- the box around an object's own parts (9.2g used the model pivot, which can be anywhere); at most limit
+        -- descendants are looked at (600 when not given)
+        local function boxOf(inst, limit)
+            local lo, hi, n = nil, nil, 0
+            local function add(p)
+                local cf, sz = p.CFrame, p.Size
+                local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
+                local h = Vector3.new(math.abs(r.X) * sz.X / 2 + math.abs(u.X) * sz.Y / 2 + math.abs(l.X) * sz.Z / 2,
+                    math.abs(r.Y) * sz.X / 2 + math.abs(u.Y) * sz.Y / 2 + math.abs(l.Y) * sz.Z / 2,
+                    math.abs(r.Z) * sz.X / 2 + math.abs(u.Z) * sz.Y / 2 + math.abs(l.Z) * sz.Z / 2)
+                local a, b = cf.Position - h, cf.Position + h
+                if not lo then
+                    lo, hi = a, b
+                else
+                    lo = Vector3.new(math.min(lo.X, a.X), math.min(lo.Y, a.Y), math.min(lo.Z, a.Z))
+                    hi = Vector3.new(math.max(hi.X, b.X), math.max(hi.Y, b.Y), math.max(hi.Z, b.Z))
                 end
             end
-            if top == -math.huge then top, bottom = ch.pos.Y + 5, ch.pos.Y - 5 end
-            local x, z = ch.pos.X, ch.pos.Z
-            if not go(CFrame.new(x, top + 12, z), run) then return false end
-            interact(ch.inst)
-            -- straight down: a short drop is a teleport, not a flight
-            local hrp = getHRP()
-            if hrp then
-                hrp.CFrame = CFrame.new(x, bottom + 2, z)
-                hrp.AssemblyLinearVelocity = Vector3.zero
+            if inst:IsA("BasePart") then add(inst) end
+            for _, d in ipairs(inst:GetDescendants()) do
+                n = n + 1
+                if n > (limit or 600) then break end
+                if d:IsA("BasePart") then add(d) end
             end
-            interact(ch.inst)
-            if not hold(0.3, run) then return false end
-            sp.open, sp.done = os.clock(), os.clock()
-            local function going() return S.chimney and C.run == run end
-            local function status(text) deliverStatus.Set("Chimneys: " .. text) end
-            waitForSpawn(sp, going, status, false, 1)
-            killSpawned(going, status)
-            -- up again by teleport; the flight to the next chimney starts from above the roofs
+            if not (lo and isFiniteVec(lo) and isFiniteVec(hi)) then return nil end
+            return { lo = lo, hi = hi, center = (lo + hi) / 2, size = hi - lo }
+        end
+        -- 9.2h: chimney rooms (Config.ChristmasEvent.RoomFolder, from the user's 9.2h log). Looked up at most every 15 s
+        -- and without walking the map, so X.inChimneyRoom is cheap enough for every frame (water safety may use it).
+        local R = { t = -1e9, list = {} }
+        function C.rooms(force)
+            local now = os.clock()
+            if not force and now - R.t < (#R.list > 0 and 15 or 3) then return R.list, R.folder end
+            R.t = now
+            local f = Workspace
+            for _, name in ipairs(CE.RoomFolder) do f = f and f:FindFirstChild(name) end
+            local cands = {}
+            if f then
+                for _, c in ipairs(f:GetChildren()) do cands[#cands + 1] = c end
+            else
+                -- not under that path: a room named like CE.RoomPatterns among the children of Workspace.Map or Workspace
+                -- (a folder of rooms that is named like one too gives its children)
+                for _, root in ipairs({ Workspace:FindFirstChild("Map") or false, Workspace }) do
+                    for _, c in ipairs(root and root:GetChildren() or {}) do
+                        if nameHas(c.Name, CE.RoomPatterns) then
+                            local inner = 0
+                            for _, k in ipairs(c:GetChildren()) do
+                                if nameHas(k.Name, CE.RoomPatterns) then
+                                    inner = inner + 1
+                                    cands[#cands + 1] = k
+                                end
+                            end
+                            if inner == 0 then cands[#cands + 1] = c else f = f or c end
+                        end
+                    end
+                end
+            end
+            local list = {}
+            for _, c in ipairs(cands) do
+                if #list >= 40 then break end
+                local b = (c:IsA("Model") or c:IsA("Folder") or c:IsA("BasePart")) and boxOf(c, 4000)
+                if b then list[#list + 1] = { inst = c, box = b } end
+            end
+            R.list, R.folder = list, f
+            return list, f
+        end
+        -- the chimney room whose box (CE.RoomMargin studs wider) holds pos, and that box; nil when pos is in none
+        function X.inChimneyRoom(pos)
+            if typeof(pos) ~= "Vector3" then return nil end
+            local m = CE.RoomMargin
+            for _, r in ipairs((C.rooms())) do
+                local lo, hi = r.box.lo, r.box.hi
+                if r.inst.Parent and pos.X >= lo.X - m and pos.X <= hi.X + m and pos.Y >= lo.Y - m and pos.Y <= hi.Y + m
+                    and pos.Z >= lo.Z - m and pos.Z <= hi.Z + m then
+                    return r.inst, r.box
+                end
+            end
+            return nil
+        end
+        -- is inst a chimney room, their folder, or inside one
+        function C.inRoomObj(inst)
+            local list, f = C.rooms()
+            if f and f ~= Workspace and (inst == f or inst:IsDescendantOf(f)) then return true end
+            for _, r in ipairs(list) do
+                if inst == r.inst or inst:IsDescendantOf(r.inst) then return true end
+            end
+            return false
+        end
+        -- what makes a chimney look like part of the event: prompts, click detectors, touch parts, markers, attributes
+        local function hintsOf(inst)
+            local h, touch, total = {}, {}, 0
+            local function note(k) h[k] = (h[k] or 0) + 1 total = total + 1 end
+            local list = inst:GetDescendants()
+            if inst:IsA("BasePart") then table.insert(list, 1, inst) end
+            for i, d in ipairs(list) do
+                if i > 600 then break end
+                if d:IsA("ProximityPrompt") or d:IsA("ClickDetector") then
+                    note(d:IsA("ProximityPrompt") and "prompt" or "click detector")
+                    -- where you stand to use it: its part, attachment or model
+                    local at = d.Parent
+                    local pos = at and (at:IsA("BasePart") and at.Position or at:IsA("Attachment") and at.WorldPosition or nil)
+                    if not pos and at then
+                        local cf = getInstanceCFrame(at)
+                        pos = cf and cf.Position
+                    end
+                    if pos and isFiniteVec(pos) then touch[#touch + 1] = { use = d, pos = pos } end
+                elseif d:IsA("TouchTransmitter") then
+                    note("touch part")
+                    if d.Parent and d.Parent:IsA("BasePart") then touch[#touch + 1] = { part = d.Parent, pos = d.Parent.Position } end
+                elseif d:IsA("Highlight") or d:IsA("BillboardGui") or d:IsA("Beam") then note("marker")
+                end
+            end
+            if next(inst:GetAttributes()) then note("attributes") end
+            return h, touch, total
+        end
+        local function hintText(h)
+            local out = {}
+            for k, v in pairs(h) do out[#out + 1] = k .. " x" .. v end
+            table.sort(out)
+            return table.concat(out, ", ")
+        end
+        -- 9.2h, the tester's 9.2g report: "Auto chimney: it just randomly teleports you to the sky and doesn't do the
+        -- chimney quests". findRoots climbed from a chimney into every parent Model whose name also has "chimney", so a
+        -- "Chimneys" group of all of them was ONE chimney: the hub stood 12 studs over the group's tallest part at its pivot
+        -- (the sky), dropped once, called it done after 1.3 s without any check and waited 30 minutes.
+        -- Now one chimney = the box of its own parts, never a group wider than C.MaxWidth (its children are the chimneys).
+        -- Chimneys with a sign (prompt, click, touch part, marker, attributes) go first; when any has one, the plain
+        -- decorations are skipped.
+        function C.findChimneys(near, radius)
+            local raw = {}
+            eachWorkspaceDescendant(function(inst)
+                -- 9.2h: never a chimney room or what is in it ("ChimneyRoom" has "chimney" in its name)
+                if (inst:IsA("Model") or inst:IsA("BasePart")) and nameHas(inst.Name, CE.ChimneyPatterns) and not onCharacter(inst)
+                    and not C.inRoomObj(inst) then raw[#raw + 1] = inst end
+                return false
+            end)
+            local roots, seen = {}, {}
+            local function wide(b) return math.max(b.size.X, b.size.Z) > C.MaxWidth end
+            local function consider(inst)
+                if seen[inst] then return end
+                local b = boxOf(inst)
+                if not b then return end
+                if wide(b) then
+                    -- a group or a house: its own children are the chimneys
+                    seen[inst] = true
+                    for _, c in ipairs(inst:GetChildren()) do
+                        if (c:IsA("Model") or c:IsA("BasePart")) and not seen[c] then
+                            local cb = boxOf(c)
+                            if cb and not wide(cb) then
+                                seen[c] = true
+                                roots[#roots + 1] = { inst = c, box = cb, via = inst:GetFullName() }
+                            end
+                        end
+                    end
+                    return
+                end
+                local root, rb, p = inst, b, inst.Parent
+                while p and p ~= Workspace and p:IsA("Model") and nameHas(p.Name, CE.ChimneyPatterns) do
+                    local pb = boxOf(p)
+                    if not pb or wide(pb) then break end
+                    root, rb, p = p, pb, p.Parent
+                end
+                if seen[root] then return end
+                seen[root] = true
+                roots[#roots + 1] = { inst = root, box = rb }
+            end
+            for _, inst in ipairs(raw) do consider(inst) end
+            local out = {}
+            for _, r in ipairs(roots) do
+                local c = r.box.center
+                if not near or (c - near).Magnitude <= radius then
+                    local dup
+                    for _, o in ipairs(out) do
+                        -- same spot AND touching (within 4 studs up or down): smoke far above is not part of it
+                        if (Vector3.new(o.box.center.X, 0, o.box.center.Z) - Vector3.new(c.X, 0, c.Z)).Magnitude < 8
+                            and r.box.lo.Y <= o.box.hi.Y + 4 and o.box.lo.Y <= r.box.hi.Y + 4 then dup = o break end
+                    end
+                    if dup then
+                        -- one chimney in two pieces (a top and a base): one box around both
+                        local lo = Vector3.new(math.min(dup.box.lo.X, r.box.lo.X), math.min(dup.box.lo.Y, r.box.lo.Y), math.min(dup.box.lo.Z, r.box.lo.Z))
+                        local hi = Vector3.new(math.max(dup.box.hi.X, r.box.hi.X), math.max(dup.box.hi.Y, r.box.hi.Y), math.max(dup.box.hi.Z, r.box.hi.Z))
+                        dup.box = { lo = lo, hi = hi, center = (lo + hi) / 2, size = hi - lo }
+                        dup.extra = dup.extra or {}
+                        dup.extra[#dup.extra + 1] = r.inst
+                    else
+                        out[#out + 1] = r
+                    end
+                end
+            end
+            local marked = 0
+            for _, r in ipairs(out) do
+                r.hints, r.touch, r.signs = hintsOf(r.inst)
+                for _, e in ipairs(r.extra or {}) do
+                    local h2, t2, n2 = hintsOf(e)
+                    for k, v in pairs(h2) do r.hints[k] = (r.hints[k] or 0) + v end
+                    for _, tp in ipairs(t2) do r.touch[#r.touch + 1] = tp end
+                    r.signs = r.signs + n2
+                end
+                r.pos = r.box.center
+                if r.signs > 0 then marked = marked + 1 end
+            end
+            local list = {}
+            for _, r in ipairs(out) do
+                if (marked == 0 and r.box.size.Y <= C.MaxTall) or r.signs > 0 then
+                    r.why = r.signs > 0 and ("it has " .. hintText(r.hints)) or "its name has \"chimney\" (no chimney here has a prompt, click, touch part or marker)"
+                    if r.via then r.why = r.why .. ", one of the chimneys in " .. r.via end
+                    list[#list + 1] = r
+                end
+            end
+            return list, #out - #list, #raw
+        end
+        -- Santa: a model with a Humanoid and a prompt beats a decoration that only has "santa" in its name
+        -- (a "Santa" sleigh or statue in the sky has neither a Humanoid nor a prompt: it is never a target, 9.2g flew to it)
+        function C.findSanta(near)
+            local best, bestScore, bestWhy
+            local all = findRoots(CE.SantaPatterns, near, 3000)
             local me = getHRP()
-            if me then me.CFrame = CFrame.new(x, top + 12, z) end
-            return true
+            local ref = near or (me and me.Position)
+            for _, c in ipairs(all) do
+                if not onCharacter(c.inst) then
+                    local h = hintsOf(c.inst)
+                    local hum = c.inst:IsA("Model") and c.inst:FindFirstChildOfClass("Humanoid")
+                    local useful = (h.prompt or 0) + (h["click detector"] or 0)
+                    if hum or useful > 0 then
+                        local score = (useful > 0 and 0 or 2) + (hum and 0 or 1)
+                        if ref then score = score + math.min((c.pos - ref).Magnitude / 20000 + math.abs(c.pos.Y - ref.Y) / 2000, 0.9) end
+                        if not bestScore or score < bestScore then
+                            best, bestScore = c, score
+                            bestWhy = (hum and "an NPC" or "no Humanoid") .. (useful > 0 and (" with " .. hintText(h)) or ", nothing to interact with")
+                        end
+                    end
+                end
+            end
+            return best, bestWhy, #all
+        end
+        local function giftTools()
+            local n = 0
+            for _, holder in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack") or false, LocalPlayer.Character or false }) do
+                for _, t in ipairs(holder and holder:GetChildren() or {}) do
+                    -- 9.2h: also a tool name that first showed up right after Santa (C.giftNames)
+                    if t:IsA("Tool") and (nameHas(t.Name, Config.PresentPatterns) or C.giftNames[t.Name]) then n = n + 1 end
+                end
+            end
+            return n
+        end
+        -- every tool you hold, name -> count (what Santa handed over may not be named like a gift)
+        function C.toolNames()
+            local s = {}
+            for _, holder in ipairs({ LocalPlayer:FindFirstChildOfClass("Backpack") or false, LocalPlayer.Character or false }) do
+                for _, t in ipairs(holder and holder:GetChildren() or {}) do
+                    if t:IsA("Tool") then s[t.Name] = (s[t.Name] or 0) + 1 end
+                end
+            end
+            return s
+        end
+        -- quest text on screen after Santa (what the game says to do), at most 3 lines
+        local function questText()
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            local out, n = {}, 0
+            for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+                n = n + 1
+                if n > 20000 or #out >= 3 then break end
+                if d:IsA("TextLabel") and d.Visible and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
+                    local l = string.lower(d.Text)
+                    if string.find(l, "chimney", 1, true) or string.find(l, "deliver", 1, true) then out[#out + 1] = string.sub(d.Text, 1, 80) end
+                end
+            end
+            return #out > 0 and (" | on screen: " .. table.concat(out, " / ")) or ""
+        end
+        local function snapshot(ch)
+            local prompts, markers = 0, 0
+            for _, inst in ipairs({ ch.inst, table.unpack(ch.extra or {}) }) do
+                for _, d in ipairs(inst:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and d.Enabled then prompts = prompts + 1
+                    elseif (d:IsA("Highlight") and d.Enabled) or (d:IsA("BillboardGui") and d.Enabled) or d:IsA("Beam") then markers = markers + 1 end
+                end
+            end
+            return { candy = readCandy(), tools = giftTools(), prompts = prompts, markers = markers }
+        end
+        -- what says the chimney took the gift: Candy up, a gift tool used up, its prompt or marker gone
+        local function signSince(ch, s0)
+            if not ch.inst.Parent then return "the chimney object went away" end
+            local s1 = snapshot(ch)
+            if s0.candy and s1.candy and s1.candy > s0.candy then return "Candy +" .. tostring(s1.candy - s0.candy) end
+            if s1.tools < s0.tools then return "a gift left your inventory" end
+            if s1.prompts < s0.prompts then return "its prompt went away" end
+            if s1.markers < s0.markers then return "its marker went away" end
+            return nil
+        end
+        local NOSIGN = "no sign of a delivery"
+        -- 9.2h: what is in a chimney room: every present (Config.PresentPatterns, the whole present, not each part) and
+        -- every part with a prompt, click detector or touch part, presents first, the anchors (CE.RoomAnchorPatterns) last
+        local function roomItems(room)
+            local items, anchors, seen = {}, {}, {}
+            local function covered(inst)
+                for s in pairs(seen) do
+                    if inst == s or inst:IsDescendantOf(s) then return true end
+                end
+                return false
+            end
+            local function add(inst)
+                if #items + #anchors >= 16 or covered(inst) then return end
+                local cf = getInstanceCFrame(inst)
+                if not (cf and isFiniteVec(cf.Position)) then return end
+                seen[inst] = true
+                local e = { inst = inst, pos = cf.Position }
+                if nameHas(inst.Name, CE.RoomAnchorPatterns) then anchors[#anchors + 1] = e else items[#items + 1] = e end
+            end
+            for i, d in ipairs(room:GetDescendants()) do
+                if i > 4000 then break end
+                if (d:IsA("Model") or d:IsA("BasePart")) and G.named(d.Name) then
+                    local top, p = d, d.Parent
+                    while p and p ~= room do
+                        if (p:IsA("Model") or p:IsA("BasePart")) and G.named(p.Name) then top = p end
+                        p = p.Parent
+                    end
+                    add(top)
+                elseif (d:IsA("ProximityPrompt") or d:IsA("ClickDetector") or d:IsA("TouchTransmitter")) and d.Parent and d.Parent ~= room then
+                    local at = d.Parent
+                    if at:IsA("Attachment") then at = at.Parent end
+                    if at and (at:IsA("BasePart") or at:IsA("Model")) then add(at) end
+                end
+            end
+            for _, a in ipairs(anchors) do items[#items + 1] = a end
+            return items
+        end
+        -- 9.2h: inside a chimney room (X.inChimneyRoom) after going down a chimney: each present is used (its prompt,
+        -- click or touch part, and the learned present call), then the hub waits 1.5 s for the game to take you out and
+        -- else flies back over the chimney. Every step goes to the log.
+        local function roomVisit(ch, run, idx, total, room, at, going)
+            local b = ch.box
+            local cx, cz, top = b.center.X, b.center.Z, b.hi.Y
+            local tag = string.format("chimney %d/%d room", idx, total)
+            clearGoal("event")
+            local items = roomItems(room)
+            Log.add("christmas", string.format("%s: you are inside %s at %s (moved %.0f studs from the chimney top); %d present(s) or part(s) to use",
+                tag, room:GetFullName(), v3s(at), (at - Vector3.new(cx, top, cz)).Magnitude, #items))
+            deliverStatus.Set("Chimneys: inside a chimney room")
+            local fph = tonumber(Workspace.FallenPartsDestroyHeight) or -500
+            local got = 0
+            -- no hold goal in here: a room under the sea level is not the sea, and a goal there would be moved over the
+            -- water by water safety (seen in rbxsim); you are put next to each item and kept there
+            local function put(cf)
+                local hrp = getHRP()
+                if hrp then
+                    hrp.CFrame = cf
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                end
+            end
+            for i, it in ipairs(items) do
+                if not going() then break end
+                if it.inst.Parent then
+                    local p, name, class = it.pos, it.inst:GetFullName(), it.inst.ClassName
+                    local cf = CFrame.new(p.X, math.max(p.Y + 2, fph + 50), p.Z)
+                    put(cf)
+                    task.wait(0.1)
+                    local t0, c0 = giftTools(), readCandy()
+                    local used = interact(it.inst)
+                    local rep = C.replay("present", it.inst)
+                    local sign
+                    local w0 = os.clock()
+                    while os.clock() - w0 < 0.8 and going() do
+                        local c1 = readCandy()
+                        if G.gone(it.inst) then sign = "it went away"
+                        elseif giftTools() ~= t0 then sign = string.format("gift tools %d -> %d", t0, giftTools())
+                        elseif c0 and c1 and c1 > c0 then sign = "Candy +" .. tostring(c1 - c0) end
+                        if sign then break end
+                        put(cf)
+                        task.wait(0.1)
+                    end
+                    if sign then got = got + 1 end
+                    Log.add("christmas", string.format("%s: %d/%d %s %s at %s: %s%s; %s", tag, i, #items, class, name, v3s(p),
+                        used > 0 and (used .. " prompt/click/touch used") or "nothing to use, stood on it",
+                        rep and ", sent the learned present call" or "", sign or "no sign"))
+                end
+            end
+            clearGoal("event")
+            if not going() then return false end
+            -- out: the game may take you out by itself
+            local function stillIn()
+                local h = getHRP()
+                return h and X.inChimneyRoom(h.Position) ~= nil
+            end
+            local w0 = os.clock()
+            while stillIn() and os.clock() - w0 < 1.5 and going() do task.wait(0.1) end
+            if not going() then return false end
+            if stillIn() then
+                Log.add("christmas", tag .. ": still inside after 1.5 s, flying back over the chimney")
+                deliverStatus.Set("Chimneys: flying out of the chimney room")
+                if not go(CFrame.new(cx, top + 6, cz), run) then return false end
+            else
+                Log.add("christmas", tag .. ": the game took you out")
+            end
+            local hrp = getHRP()
+            Log.add("christmas", string.format("%s: out at %s; %d of %d gave a sign", tag, hrp and v3s(hrp.Position) or "?", got, #items))
+            return true, got > 0 and string.format("chimney room: %d of %d gave a sign", got, #items) or NOSIGN
+        end
+        -- one chimney: over its opening, down its shaft (touch parts fire when you pass through them, also without
+        -- firetouchinterest), through each of its touch parts, interact, wait for a sign, kill what came out, up again.
+        -- 9.2h: the learned chimney call (Learn Christmas calls) is sent at the bottom, and a chimney room the game puts
+        -- you in on the way is noticed within a frame (the hold over the chimney is let go, so it never pulls you out)
+        local function dropInto(ch, run, idx, total)
+            local b = ch.box
+            local cx, cz, top = b.center.X, b.center.Z, b.hi.Y
+            local floor = math.max(b.lo.Y + 2, top - C.MaxDepth)
+            local fph = tonumber(Workspace.FallenPartsDestroyHeight) or -500
+            if floor < fph + 50 then floor = fph + 50 end -- never below the map
+            Log.add("christmas", string.format("chimney %d/%d: %s, opening at %s, box %.0fx%.0fx%.0f, down to Y %.0f; chosen because %s",
+                idx, total, ch.inst:GetFullName(), v3s(Vector3.new(cx, top, cz)), b.size.X, b.size.Y, b.size.Z, floor, ch.why))
+            local sp = markSpot(ch.pos)
+            if not go(CFrame.new(cx, top + 6, cz), run) then return false end
+            local s0 = snapshot(ch)
+            interact(ch.inst)
+            -- an "event" goal holds you where the hub puts you, with collisions off (no fling out of the roof)
+            local holdCF = CFrame.new(cx, top + 2, cz)
+            setGoal("eventchimney", function() return holdCF end, State.speed, false)
+            local function going() return S.chimney and C.run == run and not State.unloaded end
+            local watch, t0 = { on = true }, os.clock()
+            -- did the game move you into a chimney room? (looked at every frame and before each step down, so a step
+            -- never takes you back out of it)
+            local function look()
+                if watch.room then return true end
+                local hrp = getHRP()
+                local d = hrp and (hrp.Position - holdCF.Position).Magnitude or 0
+                if d > CE.RoomJump then
+                    local room = X.inChimneyRoom(hrp.Position)
+                    if room then
+                        watch.room, watch.at = room, hrp.Position
+                        clearGoal("event")
+                        return true
+                    elseif not watch.told then
+                        watch.told = true
+                        Log.add("christmas", string.format("chimney %d/%d: you were moved %.0f studs to %s, not into a chimney room", idx, total, d, v3s(hrp.Position)))
+                    end
+                end
+                return false
+            end
+            task.spawn(function()
+                while watch.on and going() and os.clock() - t0 < 60 do
+                    if look() then break end
+                    task.wait()
+                end
+            end)
+            local function on() return going() and not watch.room end
+            local function place(cf)
+                if look() then return end
+                holdCF = cf
+                local hrp = getHRP()
+                if hrp then
+                    hrp.CFrame = cf
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                end
+            end
+            local y = top + 2
+            while y > floor and on() do
+                y = math.max(floor, y - 3)
+                place(CFrame.new(cx, y, cz))
+                task.wait()
+            end
+            if not going() then
+                watch.on = false
+                clearGoal("event")
+                return false
+            end
+            -- each touch part (stand in it) and each prompt / click detector (stand next to it, use that one), at most 8
+            -- (a trigger deeper than the drop is still visited: you are held there with collisions off and taken up
+            -- after; never lower than 50 studs over the map's kill height)
+            for i, t in ipairs(ch.touch) do
+                if i > 8 or not on() then break end
+                if t.part and t.part.Parent then
+                    local tp = t.part.Position
+                    place(CFrame.new(tp.X, math.max(tp.Y, fph + 50), tp.Z))
+                    task.wait(0.1)
+                elseif t.use and t.use.Parent then
+                    place(CFrame.new(t.pos.X, math.max(t.pos.Y + 2, fph + 50), t.pos.Z))
+                    task.wait()
+                    interact(ch.inst, t.use)
+                    task.wait(0.05)
+                end
+            end
+            if not watch.room then
+                interact(ch.inst)
+                for _, e in ipairs(ch.extra or {}) do interact(e) end
+                local rep = C.replay("chimney", ch.inst)
+                if rep then Log.add("christmas", string.format("chimney %d/%d: sent the learned chimney call %s", idx, total, rep.short)) end
+            end
+            sp.open, sp.done = os.clock(), os.clock()
+            local sign
+            while os.clock() - sp.open < C.SignWait and on() do
+                sign = signSince(ch, s0)
+                if sign then break end
+                task.wait(0.1)
+            end
+            local function status(text) deliverStatus.Set("Chimneys: " .. text) end
+            if on() then waitForSpawn(sp, going, status, false, 1) end
+            watch.on = false
+            if watch.room and going() then
+                local ok, rsign = roomVisit(ch, run, idx, total, watch.room, watch.at, going)
+                if not ok then return false end
+                sign = (rsign ~= NOSIGN and rsign) or signSince(ch, s0) or NOSIGN
+                Log.add("christmas", string.format("chimney %d/%d result: %s", idx, total, sign))
+                return true, sign
+            end
+            if going() then killSpawned(going, status) end
+            sign = sign or signSince(ch, s0) or (sp.enemies and (sp.enemies .. " enemies came out")) or NOSIGN
+            Log.add("christmas", string.format("chimney %d/%d result: %s", idx, total, sign))
+            -- up again; the goal is cleared first, so the jump up is not taken for a server pull-back
+            clearGoal("event")
+            local me = getHRP()
+            if me then me.CFrame = CFrame.new(cx, top + 6, cz) end
+            if not going() then return false end
+            return true, sign
         end
         local function deliverRound(run)
+            -- 9.2h: a round stopped for want of gifts starts again as soon as you hold a gift or a call to Santa is learned
+            if C.waitGifts and os.clock() < C.nextBatch and (giftTools() > 0 or C.learn.best.santa) then
+                C.waitGifts, C.nextBatch = false, 0
+                Log.add("christmas", "chimney round: " .. (giftTools() > 0 and "you hold gifts now" or "a call to Santa was learned") .. ", starting")
+            end
+            if os.clock() < C.nextBatch then
+                deliverStatus.Set(string.format("Chimneys: %s. Next round in %d min", C.lastRound or "waiting", math.ceil((C.nextBatch - os.clock()) / 60)))
+                return
+            end
+            if not P.take("chimney delivery", "going for a batch of gifts") then
+                deliverStatus.Set("Chimneys: waiting, " .. (State.raidMode and "a raid is running" or (tostring(P.owner) .. " goes first")))
+                return
+            end
             local _, npCf = XM.northPole(false)
             local near = npCf and npCf.Position
+            C.rooms(true) -- 9.2h: rooms made since the last look are known (and never taken for chimneys)
             local hrp = getHRP()
             if near and hrp and (hrp.Position - near).Magnitude > 1500 then
                 deliverStatus.Set("Chimneys: flying to the North Pole")
                 if not go(npCf + Vector3.new(0, 40, 0), run) then return end
             end
-            local santa = findRoots(CE.SantaPatterns, near, 3000)[1]
+            local santa, santaWhy, santaN = C.findSanta(near)
             if santa then
+                Log.add("christmas", string.format("Santa: %s at %s (%s; %d object(s) named santa)", santa.inst:GetFullName(), v3s(santa.pos), santaWhy, santaN))
                 deliverStatus.Set("Chimneys: going to Santa")
+                P.take("chimney delivery", "taking the batch from Santa")
                 if not go(CFrame.new(santa.pos + Vector3.new(0, 1, 6)), run) then return end
+                local tools0, names0 = giftTools(), C.toolNames()
                 local used = interact(santa.inst)
+                local sent, heard
                 if used > 0 then
                     -- the hub talked to Santa itself (prompt / click): twice more within half a second in case the first
                     -- came before the prompt was in reach, then straight on (the user: "talk to it really fast and then go back")
@@ -14272,50 +17702,561 @@ local christmasTab = win.Tab("Christmas")
                         interact(santa.inst)
                     end
                 else
-                    notify("Chimneys", "Santa has no prompt the hub can use: talk to him and take the gifts. Deliveries start in 8 seconds.", "ok")
-                    deliverStatus.Set("Chimneys: accept the gifts from Santa now")
-                    if not hold(8, run) then return end
+                    -- 9.2h: no prompt (the user's log: "an NPC, nothing to interact with"): the call the game sent when you
+                    -- talked to him by hand (Learn Christmas calls), else 8 s for you to do it
+                    sent = C.replay("santa", santa.inst)
+                    if sent then
+                        Log.add("christmas", "Santa has no prompt: sent the learned Santa call " .. sent.short)
+                        deliverStatus.Set("Chimneys: asked Santa with the learned call")
+                        if not hold(1.5, run) then return end
+                    else
+                        notify("Chimneys", "Santa has no prompt the hub can use: talk to him and take the gifts. Deliveries start in 8 seconds.", "ok")
+                        deliverStatus.Set("Chimneys: accept the gifts from Santa now")
+                        local heard0 = C.learn.added
+                        if not hold(8, run) then return end
+                        heard = C.learn.added - heard0
+                    end
                 end
+                -- a tool that showed up while at Santa is what he handed over, whatever its name
+                local newNames = {}
+                for name, k in pairs(C.toolNames()) do
+                    if k > (names0[name] or 0) then
+                        newNames[#newNames + 1] = name
+                        if not C.giftNames[name] and not nameHas(name, Config.PresentPatterns) then
+                            C.giftNames[name] = true
+                            Log.add("christmas", "a new tool after Santa: " .. name .. " (counted as a gift from now on)")
+                        end
+                    end
+                end
+                local tools1 = giftTools()
+                Log.add("christmas", string.format("after Santa: gift tools %d -> %d%s%s%s", tools0, tools1,
+                    #newNames > 0 and (" | new tools: " .. table.concat(newNames, ", ")) or "",
+                    heard and heard > 0 and string.format(" | %d game call(s) recorded at Santa", heard) or "", questText()))
+                -- 9.2h, the user's log: gift tools 0 -> 0 and then 17 chimneys with no sign. Without a gift, a way to ask
+                -- Santa (prompt, click or a learned call) or a call the game sent while you stood at him, the chimneys
+                -- would be visited for nothing: stop here and say once what helps
+                if tools1 == 0 and used == 0 and not sent and (heard or 0) == 0 and #newNames == 0 then
+                    C.noGift = (C.noGift or 0) + 1
+                    C.nextBatch = os.clock() + (C.noGift == 1 and 60 or C.noGift == 2 and 300 or CE.BatchSeconds)
+                    C.waitGifts, C.lastRound = true, "stopped: Santa gave no gifts"
+                    Log.add("christmas", string.format("chimney round stopped before the chimneys: Santa gave no gifts (gift tools 0 -> 0), he has no prompt and no call to him is learned; next try in %d s",
+                        math.floor(C.nextBatch - os.clock() + 0.5)))
+                    if not C.noGiftTold then
+                        C.noGiftTold = true
+                        notify("Chimneys", "talk to Santa by hand with Learn Christmas calls on, then send the Console", "warn")
+                    end
+                    deliverStatus.Set("Chimneys: Santa gave no gifts. Turn on Learn Christmas calls and talk to him by hand")
+                    return
+                end
+                C.noGift = 0
             else
-                notify("Chimneys", "Santa was not found. If you already hold the gifts this still works.", "warn")
+                notifyOnce("xmasnosanta", "Chimneys", "Santa was not found. If you already hold the gifts this still works.", "warn")
             end
-            local chims = findRoots(CE.ChimneyPatterns, near, 4000)
+            local chims, skipped, rawN = C.findChimneys(near, 4000)
+            Log.add("christmas", string.format("chimneys: %d to visit, %d skipped (no sign while others have one, or plain and taller than " .. C.MaxTall .. " studs), %d object(s) named chimney%s", #chims, skipped, rawN,
+                near and string.format(" (within 4000 studs of %s)", v3s(near)) or " (North Pole not found: whole map)"))
             if #chims == 0 then
+                -- 9.2h: no 30 s wait holding the wheel; the farm gets it back and the hub looks again in a minute
                 deliverStatus.Set("Chimneys: no chimney object found. Tap Copy Christmas report and send it")
-                hold(30, run)
+                C.nextBatch, C.lastRound = os.clock() + 60, "no chimney found"
                 return
             end
-            local delivered = 0
+            local delivered, signed, total = 0, 0, #chims
             while #chims > 0 do
                 local me = getHRP()
                 if not me then return end
                 table.sort(chims, function(a, b) return (a.pos - me.Position).Magnitude < (b.pos - me.Position).Magnitude end)
                 local ch = table.remove(chims, 1)
                 deliverStatus.Set(string.format("Chimneys: visited %d, %d to go", delivered, #chims + 1))
-                if not dropInto(ch, run) then return end
+                P.take("chimney delivery", string.format("carrying the gifts: chimney %d of %d", delivered + 1, total))
+                local ok, sign = dropInto(ch, run, delivered + 1, total)
+                if not ok then return end
                 delivered = delivered + 1
+                if sign ~= NOSIGN then signed = signed + 1 end
             end
-            Log.add("christmas", "chimney round finished, visited " .. delivered .. ", Candy " .. tostring(readCandy() or "unknown"))
-            C.nextBatch = os.clock() + CE.BatchSeconds
-            while os.clock() < C.nextBatch do
-                deliverStatus.Set(string.format("Chimneys: visited %d. Next batch in %d min", delivered, math.ceil((C.nextBatch - os.clock()) / 60)))
-                if not hold(5, run) then return end
+            Log.add("christmas", "chimney round finished, visited " .. delivered .. ", " .. signed .. " with a sign of a delivery, Candy " .. tostring(readCandy() or "unknown"))
+            if signed == 0 then
+                -- nothing took a gift: try Santa and the chimneys again in 1 min, then 5 min, then every 30 min (each
+                -- round pauses the farm, so a world where the hub cannot see a delivery must not take the wheel every minute)
+                notifyOnce("xmasnosign", "Chimneys", "No chimney showed a delivery (no Candy, no gift used up, no prompt gone). Copy Christmas report and send it: it lists each chimney tried.", "warn")
+                C.noSign = (C.noSign or 0) + 1
+                C.nextBatch = os.clock() + (C.noSign == 1 and 60 or C.noSign == 2 and 300 or CE.BatchSeconds)
+            else
+                C.noSign = 0
+                C.nextBatch = os.clock() + CE.BatchSeconds
             end
+            C.lastRound = string.format("visited %d (%d took a gift)", delivered, signed)
+            -- the wait for the next batch holds no priority: the farm and gifts get the wheel back now
         end
+        -- 9.2h: no longer switches the farm or gifts off for good (X.takeWheel) and is not switched off by them: it takes
+        -- the wheel for each round (P) and gives it back for the 30-minute wait
         local chimneyToggle = christmasTab.Toggle("Auto chimney delivery", false, function(v)
-            if v then X.takeWheel("chimney") end
             S.chimney = v
             C.run = C.run + 1
+            C.nextBatch, C.noSign = 0, 0
+            C.noGift, C.noGiftTold, C.waitGifts = 0, false, false
             local run = C.run
             if v then
-                startLoop("xmasChimney", 1, function() if S.chimney and C.run == run then deliverRound(run) end end)
+                startLoop("xmasChimney", 1, function()
+                    if not (S.chimney and C.run == run) then return end
+                    local ok, err = pcall(deliverRound, run)
+                    if not ok then Log.add("err", "chimney round: " .. tostring(err)) end
+                    if C.run == run then
+                        clearGoal("event")
+                        P.give("chimney delivery")
+                    end
+                end)
             else
                 stopLoop("xmasChimney")
                 clearGoal("travel")
+                clearGoal("event")
+                P.give("chimney delivery")
                 deliverStatus.Set("Chimneys: stopped")
             end
-        end, "Goes to Santa, drops down every chimney and kills what spawns. New batch every 30 min")
-        X.steer.chimney = function() chimneyToggle.Set(false) end
+        end, "Goes to Santa, drops down every chimney and kills what spawns. New batch every 30 min. Has priority: farms and gifts pause during a round")
+
+        -- 9.2h: Learn Christmas calls. The user's log: "Santa: Workspace.NPCs.Santa Claus ... (an NPC, nothing to interact
+        -- with)", gift tools 0 -> 0 and 17 chimneys with "no sign of a delivery"; no script the hub knows calls Santa or a
+        -- chimney. So the calls are learned in game: while this is on, every FireServer / InvokeServer the game's own scripts
+        -- send (the one namecall hook, installRemoteHook: checkcaller and X.own keep the hub's own calls out) within
+        -- CE.LearnSeconds after you reach Santa, a chimney, a chimney room or a present, or after your gift tools or Candy
+        -- change (the calls of the 3 s before count too), is logged and saved to CE.LearnFile. The best call per job is
+        -- sent by the chimney round: to Santa when he has no prompt, at each chimney, to each present of a chimney room.
+        -- n: calls seen in a window; added: calls written to the list (a call the game repeats is written 3 times at most)
+        local L = { on = false, calls = {}, recent = {}, shapes = {}, best = {}, n = 0, added = 0, untilT = 0, replays = 0, t0 = os.clock() }
+        C.learn, X.xmasLearn, X.xmasC = L, L, C
+        local function wordy(v, depth)
+            if type(v) == "string" then return nameHas(v, CE.LearnWords) end
+            if type(v) == "table" and depth < 3 then
+                for k, x in pairs(v) do
+                    if wordy(k, depth + 1) or wordy(x, depth + 1) then return true end
+                end
+            end
+            return false
+        end
+        function C.evidence(r)
+            local t = {}
+            if r.gave then t[#t + 1] = "gift tools +" .. r.gave .. " after it" end
+            if r.took then t[#t + 1] = "a gift or Candy changed after it" end
+            if r.mentions then t[#t + 1] = "it names " .. tostring(r.refPath) end
+            if r.words then t[#t + 1] = "a Christmas word in it" end
+            if (L.shapes[r.shape] or 0) > 3 then t[#t + 1] = "sent " .. L.shapes[r.shape] .. " times (too often to be the one)" end
+            return #t > 0 and table.concat(t, ", ") or "no sign yet"
+        end
+        -- the best call per job: a gift or Candy change right after it beats naming the object, which beats a Christmas
+        -- word; a call the game sends over and over (more than 3 times) or the keyed hit call is never the one
+        local function promote(r)
+            r.score = ((r.gave or r.took) and 10 or 0) + (r.mentions and 5 or 0) + (r.words and 3 or 0)
+            local job = r.ctx == "room" and "present" or r.ctx
+            if not (job == "santa" or job == "chimney" or job == "present") then return end
+            local cur = L.best[job]
+            if cur and (L.shapes[cur.shape] or 0) > 3 then
+                L.best[job], cur = nil, nil
+            end
+            if r.score < 3 or not r.tpl or (L.shapes[r.shape] or 0) > 3 or r.remote == X.keyRemotes() then return end
+            if cur and r.score < cur.score then return end
+            if cur ~= r then
+                Log.add("christmas", string.format("learn: the %s call is now %s (%s)", job, r.short, C.evidence(r)))
+                L.dirty = true
+            end
+            L.best[job] = r
+        end
+        local function credit(r, ch)
+            if ch.up then r.gave = (r.gave or 0) + ch.delta else r.took = true end
+            promote(r)
+        end
+        local function keep(c)
+            c.kept = true
+            L.n = L.n + 1
+            local path = c.remote:GetFullName()
+            local a1 = c.args[1]
+            local shape = path .. ":" .. c.method .. "/" .. c.args.n .. "/" .. (type(a1) == "string" and a1 or typeof(a1))
+            local seen = L.shapes[shape] or 0
+            L.shapes[shape] = seen + 1
+            if seen >= 3 then
+                -- the same call again: counted, not logged again (a best call that turns out to repeat is dropped)
+                for job, r in pairs(L.best) do
+                    if r.shape == shape then promote(r) if L.best[job] == nil then Log.add("christmas", "learn: dropped the " .. job .. " call, the game sends it over and over") end end
+                end
+                return
+            end
+            -- slot 1: the object you were at (Santa, the chimney, the present); slot 2: your character (a new one after
+            -- a respawn), so the call can be sent again later with the objects of that moment
+            local ref, mentions, char = L.ref, false, LocalPlayer.Character
+            local tpl = { n = c.args.n }
+            local okT = pcall(function()
+                for i = 1, c.args.n do
+                    tpl[i] = X.template(c.args[i], function(v)
+                        if ref and (v == ref or v:IsDescendantOf(ref)) then
+                            mentions = true
+                            return 1, v ~= ref and v.Name or nil
+                        end
+                        if char and (v == char or v:IsDescendantOf(char)) then return 2, v ~= char and v.Name or nil end
+                        return nil
+                    end, 0)
+                end
+            end)
+            local parts = {}
+            for i = 1, c.args.n do parts[i] = formatValue(c.args[i], 0) end
+            local r = { t = c.t, ctx = L.ctx, ref = ref, refPath = L.refPath, remote = c.remote, method = c.method, n = c.args.n, shape = shape,
+                tpl = okT and tpl or nil, mentions = mentions, words = nameHas(c.remote.Name, CE.LearnWords) or wordy(c.args, 0) }
+            r.short = path .. ":" .. c.method .. "(" .. table.concat(parts, ", ") .. ")"
+            if #L.calls >= 80 then table.remove(L.calls, 1) end
+            L.calls[#L.calls + 1] = r
+            L.added = L.added + 1
+            L.dirty = true
+            Log.add("christmas", string.format("learn [%s] %s", r.ctx, r.short))
+            -- a gift tool seen just before this record (the hook hands calls over a moment late) counts for it
+            local ch = L.change
+            if ch and c.t - ch.t < 0.5 and ch.t - c.t < 3 then credit(r, ch) else promote(r) end
+        end
+        -- called by the namecall hook's sink (HookState.sink) for every call of the game's own scripts
+        function X.xmasCapture(remote, method, args)
+            if not L.on or State.unloaded or typeof(remote) ~= "Instance" or type(args) ~= "table" then return end
+            local now = os.clock()
+            local c = { t = now, remote = remote, method = method, args = args }
+            for i = #L.recent, 1, -1 do
+                if now - L.recent[i].t > 3 then table.remove(L.recent, i) end
+            end
+            if #L.recent >= 30 then table.remove(L.recent, 1) end
+            L.recent[#L.recent + 1] = c
+            if L.ctx and now < L.untilT then keep(c) end
+        end
+        local function arm(ctx, ref, why)
+            local now = os.clock()
+            local fresh = not (L.ctx == ctx and L.ref == ref and now < L.untilT)
+            L.ctx, L.ref, L.untilT = ctx, ref, now + CE.LearnSeconds
+            if not fresh then return end
+            L.refPath = ref and ref:GetFullName() or "nothing near"
+            Log.add("christmas", string.format("learn: %s, recording the game's calls for %d s", why, CE.LearnSeconds))
+            for _, c in ipairs(L.recent) do
+                if not c.kept and now - c.t <= 3 then keep(c) end
+            end
+        end
+        -- how far pos is from a box (0 inside it)
+        local function boxGap(bx, pos)
+            local q = Vector3.new(math.clamp(pos.X, bx.lo.X, bx.hi.X), math.clamp(pos.Y, bx.lo.Y, bx.hi.Y), math.clamp(pos.Z, bx.lo.Z, bx.hi.Z))
+            return (q - pos).Magnitude
+        end
+        function L.save()
+            L.savedT, L.dirty = os.clock(), false
+            if not Cap.files then return false end
+            local out = { string.format("Brandz Hub %s | Christmas calls the game sent (Learn Christmas calls) | place %d | %s", VERSION, game.PlaceId, os.date("!%Y-%m-%d %H:%M:%S UTC")) }
+            for _, job in ipairs({ "santa", "chimney", "present" }) do
+                local r = L.best[job]
+                out[#out + 1] = "best " .. job .. " call: " .. (r and (r.short .. " | " .. C.evidence(r)) or "none yet")
+            end
+            for _, r in ipairs(L.calls) do
+                out[#out + 1] = string.format("%.1f s [%s at %s] %s | %s", r.t - L.t0, r.ctx, tostring(r.refPath), r.short, C.evidence(r))
+            end
+            return (pcall(writefile, CE.LearnFile, table.concat(out, "\n")))
+        end
+        local function learnTick()
+            if not L.on then return end
+            local hrp = getHRP()
+            if not hrp then return end
+            local now, pos = os.clock(), hrp.Position
+            if now - (L.scanT or -1e9) > 15 then
+                L.scanT = now
+                local _, npCf = XM.northPole(false)
+                local s = C.findSanta(npCf and npCf.Position)
+                L.santa = s and s.inst
+                L.chims = C.findChimneys(npCf and npCf.Position, 4000)
+                now, pos = os.clock(), (getHRP() or hrp).Position
+            end
+            -- where you are: Santa, a chimney room, a chimney, a present (nearest kind first)
+            local near, ref, why
+            if L.santa and L.santa.Parent then
+                local cf = getInstanceCFrame(L.santa)
+                if cf and (cf.Position - pos).Magnitude <= CE.LearnNear.santa then near, ref, why = "santa", L.santa, "you are next to " .. L.santa:GetFullName() end
+            end
+            if not near then
+                local room = X.inChimneyRoom(pos)
+                if room then near, ref, why = "room", room, "you are in " .. room:GetFullName() end
+            end
+            if not near then
+                for _, c in ipairs(L.chims or {}) do
+                    if c.inst.Parent and boxGap(c.box, pos) <= CE.LearnNear.chimney then
+                        near, ref, why = "chimney", c.inst, "you are at " .. c.inst:GetFullName()
+                        break
+                    end
+                end
+            end
+            if not near then
+                local best, bd = nil, CE.LearnNear.present
+                for _, p in ipairs(G.scan()) do
+                    local d = (p.pos - pos).Magnitude
+                    if d <= bd and p.inst.Parent then best, bd = p, d end
+                end
+                if best then near, ref, why = "present", best.inst, "you are next to " .. best.inst:GetFullName() end
+            end
+            if near then arm(near, ref, why) end
+            -- gift tools or Candy changed: the calls of the last 3 s get the credit, and a window opens
+            local tools, candy = giftTools(), readCandy()
+            local ch
+            if L.tools and tools ~= L.tools then
+                ch = { t = now, up = tools > L.tools, delta = math.abs(tools - L.tools), text = string.format("gift tools %d -> %d", L.tools, tools) }
+            elseif L.candy and candy and candy > L.candy then
+                ch = { t = now, up = false, delta = 0, text = string.format("Candy %s -> %s", tostring(L.candy), tostring(candy)) }
+            end
+            if ch then
+                L.change = ch
+                Log.add("christmas", "learn: " .. ch.text)
+                for i = #L.calls, 1, -1 do
+                    local r = L.calls[i]
+                    if now - r.t > 3 then break end
+                    credit(r, ch)
+                end
+                if L.ctx and now < L.untilT then L.untilT = now + CE.LearnSeconds
+                else arm(near or (ch.up and "present" or "chimney"), ref, "your " .. ch.text) end
+            end
+            L.tools, L.candy = tools, candy
+            if L.dirty and now - (L.savedT or -1e9) > 2 then L.save() end
+        end
+        local learnToggle
+        learnToggle = christmasTab.Toggle("Learn Christmas calls", false, function(v)
+            if v and not installRemoteHook() then
+                notify("Learn Christmas calls", "This executor has no hookmetamethod, so the game's calls cannot be seen here. Talk to Santa by hand and tap Copy Christmas report.", "err")
+                learnToggle.Set(false, true)
+                return
+            end
+            L.on, State.learnXmas = v, v
+            updateHookEnabled()
+            if v then
+                L.t0, L.scanT, L.tools, L.candy, L.ctx, L.change = os.clock(), nil, nil, nil, nil, nil
+                if not Cap.checkcaller then notify("Learn Christmas calls", "No checkcaller in this executor: calls the hub sends itself may be listed too.", "warn") end
+                notify("Learn Christmas calls", "On. Talk to Santa, go down a chimney or pick up a present by hand. Each call the game sends is in the Console"
+                    .. (Cap.files and (" and in " .. CE.LearnFile) or "") .. "; the chimney round uses them.", "ok")
+                startLoop("xmasLearn", 0.25, learnTick)
+            else
+                stopLoop("xmasLearn")
+                L.ctx = nil
+                local saved = L.n > 0 and L.save()
+                notify("Learn Christmas calls", string.format("Off. %d call(s) recorded%s.", L.n, saved and (", saved to " .. CE.LearnFile) or ""), "ok")
+            end
+        end, "Needs hookmetamethod (Delta). Logs and saves what the game sends when you talk to Santa, use a chimney or pick up a present by hand; the chimney round sends it again")
+        christmasTab.Button("Forget learned Christmas calls", function()
+            L.calls, L.recent, L.shapes, L.best, L.n, L.added, L.change = {}, {}, {}, {}, 0, 0, nil
+            notify("Learn Christmas calls", "Forgotten.", "ok")
+        end)
+        -- sends the learned call of a job ("santa", "chimney" or "present") with target in place of the object it named.
+        -- Checked first: the remote and every object in the arguments must still be in the game.
+        local function alive(v, depth)
+            if typeof(v) == "Instance" then return v.Parent ~= nil end
+            if type(v) == "table" and depth < 5 then
+                for _, x in pairs(v) do
+                    if not alive(x, depth + 1) then return false end
+                end
+            end
+            return true
+        end
+        function C.replay(job, target)
+            local r, char = L.best[job], LocalPlayer.Character
+            if not (r and r.tpl and r.remote.Parent and typeof(target) == "Instance" and target.Parent and char) then return nil end
+            local part = target:IsA("BasePart") and target or target:FindFirstChildWhichIsA("BasePart", true)
+            local targets = { { model = target, part = part }, { model = char, part = getHRP() } }
+            local args = { n = r.n }
+            for i = 1, r.n do args[i] = X.subst(r.tpl[i], 0, targets) end
+            for i = 1, args.n do
+                if not alive(args[i], 0) then
+                    Log.add("christmas", "the learned " .. job .. " call was not sent: an object in it is gone (" .. r.short .. ")")
+                    return nil
+                end
+            end
+            X.fireOwn(r.remote, r.method, args)
+            L.replays = L.replays + 1
+            return r
+        end
+
+        -- 9.2h: what the next fix needs (the self-test probe and Copy Christmas report), each section at most about 40
+        -- lines: Santa's insides, every chimney attribute, one chimney room, the Candy candidates, the learned calls.
+        -- Only looks: nothing moves, nothing is used. add(kind, text) like the self-test's report.
+        local function prop(d, k)
+            local ok, v = pcall(function() return d[k] end)
+            if ok then return v end
+            return nil
+        end
+        local function attrText(inst, max)
+            local t = {}
+            for name, v in pairs(inst:GetAttributes()) do t[#t + 1] = name .. "=" .. formatValue(v, 0) end
+            table.sort(t)
+            max = max or 12
+            if #t > max then
+                local n = #t
+                for i = n, max + 1, -1 do t[i] = nil end
+                t[#t + 1] = "... " .. (n - max) .. " more"
+            end
+            return t
+        end
+        local function useText(d)
+            local function q(k) return formatValue(prop(d, k), 0) end
+            if d:IsA("ProximityPrompt") then
+                return string.format("ProximityPrompt %s: action %s, object %s, hold %s s, reach %s, enabled %s", d:GetFullName(), q("ActionText"), q("ObjectText"),
+                    q("HoldDuration"), q("MaxActivationDistance"), q("Enabled"))
+            elseif d:IsA("ClickDetector") then
+                return string.format("ClickDetector %s, reach %s", d:GetFullName(), q("MaxActivationDistance"))
+            elseif d.ClassName == "Dialog" then
+                return string.format("Dialog %s: prompt %s, purpose %s, distance %s", d:GetFullName(), q("InitialPrompt"), q("Purpose"), q("ConversationDistance"))
+            elseif d.ClassName == "DialogChoice" then
+                return string.format("DialogChoice %s: %s -> %s", d:GetFullName(), q("UserDialog"), q("ResponseDialog"))
+            elseif d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("BindableEvent") or d:IsA("BindableFunction") or d.ClassName == "UnreliableRemoteEvent" then
+                return d.ClassName .. " " .. d:GetFullName()
+            elseif d.ClassName == "Script" or d.ClassName == "LocalScript" or d.ClassName == "ModuleScript" then
+                return d.ClassName .. " " .. d:GetFullName()
+            elseif d:IsA("ValueBase") then
+                return string.format("%s %s = %s", d.ClassName, d:GetFullName(), q("Value"))
+            elseif d:IsA("TouchTransmitter") then
+                return "TouchTransmitter in " .. (d.Parent and d.Parent:GetFullName() or "?")
+            end
+            return nil
+        end
+        function C.candyCandidates()
+            local out = {}
+            local function want(s) return type(s) == "string" and nameHas(s, CE.CandyWords) end
+            local function attrs(inst)
+                for name, v in pairs(inst:GetAttributes()) do
+                    if #out < 38 and (want(name) or want(v)) then out[#out + 1] = string.format("attribute %s of %s = %s", name, inst:GetFullName(), formatValue(v, 0)) end
+                end
+            end
+            local function one(d)
+                if d:IsA("ValueBase") and want(d.Name) and #out < 38 then out[#out + 1] = string.format("%s %s = %s", d.ClassName, d:GetFullName(), formatValue(prop(d, "Value"), 0)) end
+                attrs(d)
+            end
+            attrs(LocalPlayer)
+            if LocalPlayer.Character then attrs(LocalPlayer.Character) end
+            -- the player's own folders (Data, leaderstats, ...), not the GUI, scripts or tools
+            for _, c in ipairs(LocalPlayer:GetChildren()) do
+                if not (c:IsA("PlayerGui") or c:IsA("PlayerScripts") or c:IsA("Backpack")) then
+                    one(c)
+                    for i, d in ipairs(c:GetDescendants()) do
+                        if i > 5000 or #out >= 30 then break end
+                        one(d)
+                    end
+                end
+            end
+            -- text on the game's screen that says Candy, or a label named like it (the counter)
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            local n = 0
+            for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+                n = n + 1
+                if n > 20000 or #out >= 38 then break end
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and not (X.hubGui and d:IsDescendantOf(X.hubGui)) then
+                    local txt = prop(d, "Text")
+                    if type(txt) == "string" and (string.find(string.lower(txt), "candy", 1, true) or (want(d.Name) and txt ~= "")) then
+                        out[#out + 1] = string.format("text %s: \"%s\"%s", d:GetFullName(), string.sub(string.gsub(txt, "%c", " "), 1, 60), prop(d, "Visible") == false and " (hidden)" or "")
+                    end
+                end
+            end
+            return out
+        end
+        function C.dump(add, near)
+            local budget = 0
+            local function line(kind, text)
+                if budget > 0 then
+                    budget = budget - 1
+                    add(kind, text)
+                elseif budget == 0 then
+                    budget = -1
+                    add("info", "  ... (cut at 40 lines)")
+                end
+            end
+            -- Santa: the objects named santa, then the one the round uses, inside out
+            budget = 40
+            local santa = C.findSanta(near)
+            local all = findRoots(CE.SantaPatterns, nil, 0)
+            line("info", string.format("santa dump: %d object(s) named santa", #all))
+            for i = 1, math.min(#all, 6) do
+                local c = all[i]
+                line("info", string.format("  %s %s at %s%s", c.inst.ClassName, c.inst:GetFullName(), v3s(c.pos), santa and c.inst == santa.inst and " (the one the round uses)" or ""))
+            end
+            if santa then
+                local list = santa.inst:GetDescendants()
+                local a = attrText(santa.inst)
+                line("info", string.format("santa %s: %d descendant(s), %s", santa.inst:GetFullName(), #list, #a > 0 and ("attributes " .. table.concat(a, ", ")) or "no attributes"))
+                local plain, uses = {}, 0
+                for i, d in ipairs(list) do
+                    if i > 1500 then break end
+                    local u = useText(d)
+                    local da = attrText(d, 6)
+                    if u then
+                        uses = uses + 1
+                        line("info", "  " .. u)
+                    else
+                        plain[#plain + 1] = d.ClassName .. ":" .. d.Name
+                    end
+                    if #da > 0 then line("info", string.format("  attributes of %s:%s: %s", d.ClassName, d.Name, table.concat(da, ", "))) end
+                end
+                if uses == 0 then line("info", "  no ProximityPrompt, ClickDetector, Dialog, remote, script or value inside") end
+                for i = 1, #plain, 8 do line("info", "  " .. table.concat(plain, ", ", i, math.min(i + 7, #plain))) end
+            end
+            -- every chimney attribute (and of the parts inside)
+            budget = 40
+            local chims = C.findChimneys(near, 4000)
+            line("info", string.format("chimney attributes: %d chimney(s)", #chims))
+            for i, c in ipairs(chims) do
+                local a, inner = attrText(c.inst), {}
+                for j, d in ipairs(c.inst:GetDescendants()) do
+                    if j > 300 or #inner >= 3 then break end
+                    local da = attrText(d, 4)
+                    if #da > 0 then inner[#inner + 1] = d.ClassName .. ":" .. d.Name .. " {" .. table.concat(da, ", ") .. "}" end
+                end
+                for _, e in ipairs(c.extra or {}) do
+                    local ea = attrText(e, 4)
+                    if #ea > 0 then inner[#inner + 1] = e:GetFullName() .. " {" .. table.concat(ea, ", ") .. "}" end
+                end
+                line("info", string.format("  chimney %d %s: %s%s", i, c.inst:GetFullName(), #a > 0 and ("{" .. table.concat(a, ", ") .. "}") or "no attributes",
+                    #inner > 0 and (" | inside: " .. table.concat(inner, "; ")) or ""))
+            end
+            -- one chimney room (the nearest): its presents, anchor and anything to use, then the rest by name
+            budget = 40
+            local rooms, folder = C.rooms(true)
+            line(#rooms > 0 and "pass" or "info", string.format("chimney rooms: %d in %s", #rooms, folder and folder:GetFullName() or ("Workspace." .. table.concat(CE.RoomFolder, ".") .. " (not found)")))
+            local me = getHRP()
+            local room = rooms[1]
+            for _, r in ipairs(rooms) do
+                if me and (r.box.center - me.Position).Magnitude < (room.box.center - me.Position).Magnitude then room = r end
+            end
+            if room then
+                local desc = room.inst:GetDescendants()
+                line("info", string.format("room %s (%s): box %.0fx%.0fx%.0f at %s, %d descendant(s)%s", room.inst:GetFullName(), room.inst.ClassName, room.box.size.X,
+                    room.box.size.Y, room.box.size.Z, v3s(room.box.center), #desc, me and string.format(", %.0f studs from you", (room.box.center - me.Position).Magnitude) or ""))
+                local items, mark = roomItems(room.inst), {}
+                for _, it in ipairs(items) do
+                    mark[it.inst] = true
+                    local a, inside = attrText(it.inst, 6), {}
+                    for j, d in ipairs(it.inst:GetDescendants()) do
+                        if j > 200 or #inside >= 3 then break end
+                        local u = useText(d)
+                        if u then inside[#inside + 1] = u end
+                    end
+                    line("info", string.format("  %s %s at %s%s; %s", it.inst.ClassName, it.inst.Name, v3s(it.pos), #a > 0 and (" {" .. table.concat(a, ", ") .. "}") or "",
+                        #inside > 0 and table.concat(inside, "; ") or "nothing to use inside"))
+                end
+                local rest = {}
+                for _, c in ipairs(room.inst:GetChildren()) do
+                    if not mark[c] then rest[#rest + 1] = c.ClassName .. ":" .. c.Name end
+                end
+                for i = 1, #rest, 8 do line("info", "  other: " .. table.concat(rest, ", ", i, math.min(i + 7, #rest))) end
+            end
+            -- Candy
+            budget = 40
+            local cands = C.candyCandidates()
+            local cv, csrc = X.xmasCandy()
+            line("info", string.format("Candy candidates: %d (the hub reads %s)", #cands, cv and (tostring(cv) .. " from " .. tostring(csrc)) or "nothing"))
+            for _, t in ipairs(cands) do line("info", "  " .. t) end
+            -- the learned calls
+            budget = 40
+            line("info", string.format("learn christmas calls: hook %s, %s, %d call(s) recorded, %d sent by the hub", Cap.hook and "yes" or "no", L.on and "on" or "off", L.n, L.replays))
+            for _, job in ipairs({ "santa", "chimney", "present" }) do
+                local r = L.best[job]
+                line("info", "  best " .. job .. " call: " .. (r and (r.short .. " | " .. C.evidence(r)) or "none yet"))
+            end
+            for i = math.max(1, #L.calls - 20), #L.calls do
+                local r = L.calls[i]
+                line("info", string.format("  [%s at %s] %s | %s", r.ctx, tostring(r.refPath), r.short, C.evidence(r)))
+            end
+        end
+        X.xmasDump = C.dump
 
         -- free hourly fruit at the North Pole
         local function fruitWindow()
@@ -14334,15 +18275,37 @@ local christmasTab = win.Tab("Christmas")
                 S.np, S.npT = cf and cf.Position or nil, os.clock()
             end
             local best, bestD
+            S.fruitSkip = S.fruitSkip or setmetatable({}, { __mode = "k" })
             for _, f in ipairs(scanFruits()) do
                 local ref = S.np or hrp.Position
                 local d = (f.part.Position - ref).Magnitude
-                if (not S.np or d < 1500) and (not bestD or d < bestD) then best, bestD = f, d end
+                if (not S.np or d < 1500) and (not bestD or d < bestD) and os.clock() > (S.fruitSkip[f.inst] or 0) then best, bestD = f, d end
             end
-            if best then
-                notifyOnce("xmasfruit" .. tostring(best.inst), "Free fruit", best.inst.Name .. " spotted, grabbing it.", "ok")
-                goToFruit(best)
+            if not best then return end
+            -- 9.2h: first in the priority order: the chimney round hands over at its next flight or wait
+            local why = string.format("%s lies %.0f studs away", best.inst.Name, (best.part.Position - hrp.Position).Magnitude)
+            local function here() return best.inst.Parent == Workspace and best.part.Parent ~= nil end
+            local t0 = os.clock()
+            while not P.take("free fruit", why) do
+                if not S.fruit or State.unloaded or not here() or os.clock() - t0 > 30 then return end
+                task.wait(0.2)
             end
+            notifyOnce("xmasfruit" .. tostring(best.inst), "Free fruit", best.inst.Name .. " spotted, grabbing it.", "ok")
+            goToFruit(best)
+            t0 = os.clock()
+            while here() and S.fruit and not State.unloaded and os.clock() - t0 < 25 do
+                local g, me = State.goal, getHRP()
+                if (not g or g.key ~= "fruit") and me and (me.Position - best.part.Position).Magnitude > 5 then
+                    P.sweep()
+                    goToFruit(best)
+                end
+                task.wait(0.1)
+            end
+            local got = not here()
+            if not got then S.fruitSkip[best.inst] = os.clock() + 120 end
+            Log.add("christmas", string.format("free fruit: %s %s after %.1f s", best.inst.Name, got and "picked up" or "still there, skipped for 2 min", os.clock() - t0))
+            clearGoal("fruit")
+            P.give("free fruit")
         end
         christmasTab.Section("Extras")
         christmasTab.Toggle("Hit storm + freeze on event enemies", false, function(v)
@@ -14358,8 +18321,14 @@ local christmasTab = win.Tab("Christmas")
         end, "Turns on Farm > Hit storm and Farm > Freeze mobs: gift and chimney enemies are held and hit every frame")
         christmasTab.Toggle("Auto grab the free North Pole fruit", false, function(v)
             S.fruit = v
-            if v then startLoop("xmasFreeFruit", 5, fruitTick) else stopLoop("xmasFreeFruit") clearGoal("fruit") end
-        end, "Only during the window from the guides: Dec 25 05:00 to Dec 27 03:00 UTC")
+            if v then
+                startLoop("xmasFreeFruit", 2, fruitTick)
+            else
+                stopLoop("xmasFreeFruit")
+                clearGoal("fruit")
+                P.give("free fruit")
+            end
+        end, "Only during the window from the guides: Dec 25 05:00 to Dec 27 03:00 UTC. Has priority over everything: farms, gifts and chimneys wait")
 
         -- Candy cap
         christmasTab.Toggle("Stop farming at the Candy cap (" .. CE.CandyCap .. ")", false, function(v)
@@ -14370,12 +18339,18 @@ local christmasTab = win.Tab("Christmas")
                 local candy = readCandy()
                 if candy and candy >= CE.CandyCap then
                     X.takeWheel()
+                    if S.chimney then chimneyToggle.Set(false) end -- 9.2h: chimneys are no longer in X.steer
                     clearGoal()
                     notify("Candy", "Candy is at " .. candy .. " (cap). Farming stopped: spend it at the gacha.", "ok")
                     stopLoop("xmasCap")
                 end
             end)
         end, "Reads Candy from player Data; stops event farming and chimneys at the cap")
+        startLoop("xmasPriority", 0.25, function()
+            if P.owner == "chimney delivery" and not S.chimney then P.give(P.owner) end
+            if P.owner == "free fruit" and not S.fruit then P.give(P.owner) end
+            if P.owner and not State.raidMode then P.sweep() end
+        end)
         -- status line
         local function fmt(sec)
             sec = math.max(0, math.floor(sec))
@@ -14388,6 +18363,100 @@ local christmasTab = win.Tab("Christmas")
                 now < CE.EventEnd and ("event ends in " .. fmt(CE.EventEnd - now)) or "event is over",
                 (w == "open" and ("free fruit open, " .. fmt(left) .. " left")) or (w == "before" and ("free fruit in " .. fmt(left))) or "free fruit is over"))
         end)
+
+        -- 9.2h self-test (Test tab). Without opts.live it only looks: nothing moves, nothing is hit or bought.
+        -- With opts.live it flies to the nearest gift and opens it (at most ~22 s).
+        local function useInfo(inst)
+            local out = {}
+            local list = inst:GetDescendants()
+            if inst:IsA("BasePart") then table.insert(list, 1, inst) end
+            for i, d in ipairs(list) do
+                if i > 600 or #out >= 3 then break end
+                if d:IsA("ProximityPrompt") then
+                    out[#out + 1] = string.format("prompt \"%s\" hold %.1f s, reach %.0f, %s", d.ActionText, d.HoldDuration, d.MaxActivationDistance, d.Enabled and "on" or "off")
+                elseif d:IsA("ClickDetector") then
+                    out[#out + 1] = string.format("click detector reach %.0f", d.MaxActivationDistance)
+                end
+            end
+            return #out > 0 and table.concat(out, "; ") or "nothing to use"
+        end
+        X.selfTest = X.selfTest or {}
+        X.selfTest["christmas"] = function(report, opts)
+            local hrp = getHRP()
+            local me = hrp and hrp.Position
+            local function dist(v) return me and string.format("%.0f studs", (v - me).Magnitude) or "? studs" end
+            report("info", string.format("executor: fireproximityprompt %s, fireclickdetector %s, firetouchinterest %s, hook %s; gift hit %s",
+                type(fireproximityprompt) == "function" and "yes" or "no (prompt InputHoldBegin instead)", type(fireclickdetector) == "function" and "yes" or "no",
+                Cap.touch and "yes" or "no (touch parts are walked into)", Cap.hook and "yes" or "no (gift hits are not learned from the game)",
+                G.call and ("learned: " .. G.call.remote:GetFullName()) or "not learned"))
+            -- gifts by kind and folder
+            local kinds, order = {}, {}
+            for _, p in ipairs(G.scan(true)) do
+                local k = kinds[p.kind]
+                if not k then
+                    k = { n = 0, best = nil, folder = p.inst.Parent and p.inst.Parent:GetFullName() or "?" }
+                    kinds[p.kind] = k
+                    order[#order + 1] = p.kind
+                end
+                k.n = k.n + 1
+                local d = me and (p.pos - me).Magnitude or 0
+                if not k.best or d < k.best then k.best = d end
+            end
+            if #order == 0 then report("warn", "gifts: none found here (none spawned, or streamed out: fly closer and run again)") end
+            for i = 1, math.min(#order, 6) do
+                local k = kinds[order[i]]
+                report("pass", string.format("gifts: %d x %s in %s, nearest %.0f studs%s", k.n, order[i], k.folder, k.best or 0,
+                    G.good[order[i]] and ", opens" or G.bad[order[i]] and ", decoration" or ""))
+            end
+            local np, npCf = XM.northPole(true)
+            if np then report("pass", string.format("North Pole: %s (%s), %s", np:GetFullName(), tostring(XM.npHow), dist(npCf.Position)))
+            else report("warn", "North Pole: not found by name (Santa and chimneys are searched on the whole map)") end
+            local near = npCf and npCf.Position
+            local santa, why, n = C.findSanta(near)
+            if santa then report("pass", string.format("Santa: %s, %s, %s; %s", santa.inst:GetFullName(), dist(santa.pos), why, useInfo(santa.inst)))
+            else report("warn", string.format("Santa: no NPC or prompt among %d object(s) named santa", n)) end
+            local chims, skipped, raw = C.findChimneys(near, 4000)
+            report(#chims > 0 and "pass" or "warn", string.format("chimneys: %d to visit, %d skipped, %d object(s) named chimney", #chims, skipped, raw))
+            if me then table.sort(chims, function(a, b) return (a.pos - me).Magnitude < (b.pos - me).Magnitude end) end
+            for i = 1, math.min(#chims, 3) do
+                local c = chims[i]
+                report("info", string.format("chimney %d: %s, %s, box %.0fx%.0fx%.0f, top Y %.0f; %s; %s", i, c.inst:GetFullName(), dist(c.pos),
+                    c.box.size.X, c.box.size.Y, c.box.size.Z, c.box.hi.Y, c.why, useInfo(c.inst)))
+            end
+            local candy, src = X.xmasCandy()
+            if candy then report("pass", string.format("Candy: %s (%s)", tostring(candy), tostring(src))) else report("warn", "Candy: not found in Data, leaderstats or the player") end
+            local w, left = fruitWindow()
+            report("info", string.format("free fruit window: %s%s | %s", w, w ~= "after" and string.format(", %.0f min", left / 60) or "", P.text()))
+            -- 9.2h: Santa's insides, chimney attributes, a chimney room, Candy candidates, learned calls (only looks)
+            C.dump(report, near)
+            if not (opts and opts.live) then return end
+            -- live: the nearest gift, with the wheel borrowed like a priority job (farms and gifts pause, come back after)
+            local p = X.findPresents(1)[1]
+            if not p then report("warn", "live: no gift to open here") return end
+            if P.owner then report("warn", "live: not run, " .. P.owner .. " holds the wheel") return end
+            P.take("self test", "opening the nearest gift")
+            local t0, giftName = os.clock(), p.inst:GetFullName() -- (an opened gift is gone, and so is its path)
+            -- whatever happens in here, the wheel is given back (a stuck owner would pause the farm for good)
+            local okL, errL = pcall(function()
+                local function inTime() return not State.unloaded and os.clock() - t0 < 22 and P.owner == "self test" end
+                local arrived = false
+                travelTo(CFrame.new(p.pos + Vector3.new(0, 3, 6)), function() arrived = true end)
+                while not arrived and inTime() and os.clock() - t0 < 12 do task.wait(0.1) end
+                if not arrived then
+                    report("fail", string.format("live: did not reach %s (%s) in %.0f s", giftName, dist(p.pos), os.clock() - t0))
+                    return
+                end
+                local c0 = readCandy()
+                local ok, sp = collectPresent(p, inTime)
+                report(ok and "pass" or "fail", string.format("live: %s %s after %.1f s; Candy %s -> %s; %s enemies came out; gift hit %s",
+                    giftName, ok and "opened" or "did not open", os.clock() - t0, tostring(c0), tostring(readCandy()),
+                    tostring(sp and sp.enemies or 0), G.call and "learned" or "not learned"))
+            end)
+            clearGoal("travel")
+            clearGoal("gift")
+            P.give("self test")
+            if not okL then report("fail", "live: " .. tostring(errL)) end
+        end
     end)()
     -- one tap: everything needed to fix wrong names, on the clipboard and in the log file
     christmasTab.Button("Copy Christmas report (send this to me)", function()
@@ -14441,6 +18510,13 @@ local christmasTab = win.Tab("Christmas")
                 end
                 return n >= 60
             end)
+            -- 9.2h: Santa's insides, chimney attributes, a chimney room, Candy candidates and the learned calls
+            if X.xmasDump then
+                add("-- christmas dump")
+                local _, npCf = XM.northPole(false)
+                local okD, errD = pcall(X.xmasDump, function(_, text) add("%s", text) end, npCf and npCf.Position)
+                if not okD then add("dump failed: %s", tostring(errD)) end
+            end
             add("-- player data")
             local data = LocalPlayer:FindFirstChild("Data")
             for _, c in ipairs(data and data:GetChildren() or {}) do add("%s:%s", c.ClassName, c.Name) end
@@ -14507,8 +18583,11 @@ end)()
         local d = root and (root.Position - hrp.Position).Magnitude or 0
         local way = WAY[f.method] or tostring(f.method)
         if f.phase == "find" then way = way .. " (testing)" elseif f.phase == "tune" then way = way .. " (tuning)" end
-        local dps = now - f.hurtT < 3 and (f.dps or 0) or 0
-        local out = string.format("%s | %s | %.0f studs | %.0f dmg/s", X.baseName(t.Name), way, d, dps)
+        -- 9.2i: the storm sends the hits while it is on (fast attack waits), and the damage counts every enemy hurt
+        if State.storm and X.storm.conn then way = State.hitSpeed == "God mode" and "God mode" or "hit storm" end
+        if State.weaponType == "Best measured" then way = way .. ", " .. X.bwText() end
+        local n, dps = X.hitSummary(now)
+        local out = string.format("%s | %s | %.0f studs | hitting %d %s, %.0f damage/s", X.baseName(t.Name), way, d, n, n == 1 and "enemy" or "enemies", dps)
         local why
         if g.flee then why = "low HP: healing high up"
         elseif g.dodge then why = "losing HP: hitting from higher up"
@@ -14575,6 +18654,7 @@ end)()
     local stats = tab.Label("Level: ? | Points: ?")
     -- the real state of the farm decides, never a remembered flag: other features can stop the farm too
     local function farming() return State.levelFarm or State.farmAny end
+    OC.farms = { "Farm/Auto farm by level", "Farm/Auto farm nearest (any mob)" } -- the farm modes One Click runs
     local RESUME = "BFHub_resume.json"
     -- Sea 2 opens at level 700 and Sea 3 at 1500; mobs of an older sea give almost no levels
     local function bestSea(level) return level >= 1500 and "Sea 3" or level >= 700 and "Sea 2" or "Sea 1" end
@@ -14617,7 +18697,9 @@ end)()
         -- "multi everything" (the user, 9.2g): every mob around is pulled in and hit, not only the quest mob
         setReg("Farm/Multi-target hits", 20)
         setReg("Farm/Bring every kind of mob", true)
-        if State.stormRange < 80 then setReg("Farm/Storm range", 80) end
+        -- vihieufarm hits mobs within 60 studs ("Magnitude <= 60"); further ones may be out of the server's reach, so the
+        -- pull (bring every kind) brings them in instead of a longer range (9.2g used 80)
+        if State.stormRange < 60 then setReg("Farm/Storm range", 60) end
         setReg("Farm/Dodge when I lose HP", true)
         if State.height < 20 then setReg("Farm/Height above mob", 25) end -- out of the mobs' reach
         setReg("Farm/Auto equip weapon", true)
@@ -14650,6 +18732,10 @@ end)()
     end
     local function stopMax()
         OC.on, OC.run, OC.moving = false, nil, false
+        -- 9.2i: a Christmas priority job that paused One Click's farm must not switch it back on after this stop
+        if X.xmasPriority and X.xmasPriority.forget then X.xmasPriority.forget(OC.farms) end
+        -- 9.2h: a sea move asked before the stop must not start One Click again in the new server
+        if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
         setReg("Farm/Auto farm by level", false)
         setReg("Farm/Auto farm nearest (any mob)", false)
         setReg("Farm/Bring mobs", false)
@@ -14663,16 +18749,91 @@ end)()
     OC.deaths = 0
     maid:Give(LocalPlayer.CharacterAdded:Connect(function() if OC.on and not X.tpr.recent() then OC.deaths = OC.deaths + 1 end end))
     OC.autoSea = true
+    -- 9.2h: Panic ends One Click too. Its 15 s max-level check still saw OC.on and switched the gift opening back on after a
+    -- Panic (user's Solara log: "Panic: Every toggle switched off." then One Click again), and a sea move could resume it.
+    function X.oneClickPanic()
+        OC.on, OC.run, OC.moving, OC.maxGifts = false, nil, false, false
+        if Cap.files then pcall(function() writefile(RESUME, "{}") end) end
+    end
     function OC.tapMax()
-        if OC.on and (farming() or OC.moving) then stopMax() else startMax() end
+        -- 9.2h: at max level One Click switched over to gifts; a tap then stops those instead of starting the farm again
+        -- (which went to max level and back to gifts 15 s later: the user needed Panic to stop it)
+        if OC.maxGifts then
+            OC.maxGifts = false
+            setReg("Christmas/Auto open gifts", false)
+            setReg("Farm/Freeze mobs", false)
+            status.Set("Auto farm to max: OFF (gift opening stopped)")
+            notify("One Click", "Gift opening stopped.", "ok")
+            return
+        end
+        -- 9.2i: while a Christmas priority job has paused its farm, a tap stops One Click (9.2h started it again)
+        local paused = X.xmasPriority and X.xmasPriority.holds and X.xmasPriority.holds(OC.farms)
+        if OC.on and (farming() or OC.moving or paused) then stopMax() else startMax() end
     end
     tab.Toggle("Go to the best sea for my level", true, function(v) OC.autoSea, OC.seaRefused = v, false end, "Sea 2 from level 700, Sea 3 from 1500")
     -- 2x XP: one code at a time, the next one when the time of the last is over. Every code is tried once per account.
-    local codes, codesFile = { used = {}, over = 0 }, "BFHub_codes_" .. tostring(LocalPlayer.UserId) .. ".json"
+    -- 9.2i: a code counts as used only when the answer says it worked; codes the server refuses are dropped for good
+    -- (Config.XpCodeRefused, kept in Config.XpCodesDroppedFile)
+    local codes, codesFile = { used = {}, over = 0, tries = {} }, "BFHub_codes_" .. tostring(LocalPlayer.UserId) .. ".json"
+    local dropped, droppedFile = {}, string.format(Config.XpCodesDroppedFile, tostring(LocalPlayer.UserId))
     if Cap.files then
         local ok, d = pcall(function() return isfile(codesFile) and HttpService:JSONDecode(readfile(codesFile)) or nil end)
         if ok and type(d) == "table" and type(d.used) == "table" and isFiniteNum(d.over) then codes = d end
+        local okD, dd = pcall(function() return isfile(droppedFile) and HttpService:JSONDecode(readfile(droppedFile)) or nil end)
+        if okD and type(dd) == "table" then
+            for k, v in pairs(dd) do if type(k) == "string" then dropped[k] = tostring(v) end end
+        end
     end
+    if type(codes.tries) ~= "table" then codes.tries = {} end
+    local function saveCodes()
+        if not Cap.files then return end
+        pcall(function() writefile(codesFile, HttpService:JSONEncode(codes)) end)
+        pcall(function() writefile(droppedFile, HttpService:JSONEncode(dropped)) end)
+    end
+    -- "redeemed", "refused", "unclear" or "none" (no answer from the server)
+    function X.xpCodeAnswer(ok, res)
+        if not ok then return "none" end
+        local a = string.lower(tostring(res))
+        for _, w in ipairs(Config.XpCodeRefused) do if string.find(a, w, 1, true) then return "refused" end end
+        for _, w in ipairs(Config.XpCodeUnsure) do if string.find(a, w, 1, true) then return "unclear" end end
+        for _, w in ipairs(Config.XpCodeRedeemed) do if string.find(a, w, 1, true) then return "redeemed" end end
+        return "unclear"
+    end
+    -- the next code to ask for: never one that worked or one that was dropped
+    local function nextCode()
+        for _, c in ipairs(Config.XpCodes) do
+            if not codes.used[c[1]] and not dropped[c[1]] then return c[1], c[2] end
+        end
+        return nil
+    end
+    -- asks for one code; true when the next one may be asked at once (the server refused this one)
+    local function tryCode(code, minutes)
+        local ok, res = X.redeem(code)
+        local kind = X.xpCodeAnswer(ok, res)
+        local said = string.sub(tostring(res), 1, 120)
+        Log.add("cmd", "code " .. code .. " -> " .. tostring(ok) .. " / " .. said .. " (" .. kind .. ")")
+        if kind == "redeemed" then
+            codes.used[code], codes.tries[code] = true, nil
+            codes.over = os.time() + minutes * 60
+            notify("One Click", "2x XP code " .. code .. " redeemed (\"" .. said .. "\"), next one in " .. minutes .. " min.", "ok")
+        elseif kind == "refused" then
+            dropped[code], codes.tries[code] = said, nil
+            Log.add("info", "One Click: 2x XP code " .. code .. " refused by the server (\"" .. said .. "\"): dropped for good")
+        elseif kind == "unclear" then
+            local n = (codes.tries[code] or 0) + 1
+            codes.tries[code] = n
+            codes.over = os.time() + minutes * 60
+            if n >= Config.XpCodeTries then dropped[code], codes.tries[code] = string.format("no clear answer %d times: %s", n, said), nil end
+            notify("One Click", string.format("2x XP code %s: the server answered \"%s\", neither yes nor no. The next code waits %d min (this one may have worked)%s.",
+                code, said, minutes, n >= Config.XpCodeTries and "; this one is dropped now" or "; this one is asked again then"), "info")
+        else
+            codes.over = os.time() + 300
+            Log.add("warn", "One Click: 2x XP code " .. code .. ": no answer (" .. said .. "), asked again in 5 min")
+        end
+        saveCodes()
+        return kind == "refused"
+    end
+    X.xpCodes = { codes = codes, dropped = dropped, try = tryCode, next = nextCode, file = droppedFile }
     -- A quest mob that is not in this sea (called by the farm): travel when One Click may, otherwise say it once.
     function X.seaHint(mob)
         local level, here = Res.Level(), Config.Places[game.PlaceId]
@@ -14715,6 +18876,7 @@ end)()
         notify("One Click", string.format("Level %.0f: quests and mobs give no more levels. The last levels to 3000 come from the 40 First Sea Island Secrets (5 levels each): One Click > Open the First Sea Secrets tab.", level), "ok")
         if OC.atMax == "Open gifts instead" then
             stopMax()
+            OC.maxGifts = true
             setReg("Christmas/Auto open gifts", true)
             status.Set("Auto farm to max: max level reached, opening gifts instead")
         elseif OC.atMax == "Stop farming" then
@@ -14729,28 +18891,16 @@ end)()
     tab.Toggle("Use 2x XP codes while farming", true, function(v) OC.useCodes = v end, "One code at a time. Each code works only once per account")
     startLoop("oneClickCodes", 5, function()
         if not (OC.on and OC.useCodes and farming()) or os.time() < codes.over then return end
-        for _, c in ipairs(Config.XpCodes) do
-            local code, minutes = c[1], c[2]
-            if not codes.used[code] then
-                codes.used[code] = true
-                local ok, res = X.redeem(code)
-                local answer = string.lower(tostring(res))
-                local refused = not ok or res == false
-                for _, w in ipairs({ "invalid", "expired", "already", "not found", "used", "doesn't", "does not", "error" }) do
-                    if string.find(answer, w, 1, true) then refused = true break end
-                end
-                if not refused then codes.over = os.time() + minutes * 60 end
-                if Cap.files then pcall(function() writefile(codesFile, HttpService:JSONEncode(codes)) end) end
-                Log.add("cmd", "code " .. code .. " -> " .. tostring(ok) .. " / " .. tostring(res))
-                if not refused then
-                    notify("One Click", "2x XP code " .. code .. " sent, next one in " .. minutes .. " min.", "ok")
-                    return
-                end
-                task.wait(1)
-                if not (OC.on and OC.useCodes) then return end
+        while true do
+            local code, minutes = nextCode()
+            if not code then
+                codes.over = os.time() + 3600 -- every code worked or was dropped
+                return
             end
+            if not tryCode(code, minutes) then return end
+            task.wait(1)
+            if not (OC.on and OC.useCodes) then return end
         end
-        codes.over = os.time() + 3600 -- all used
     end)
     -- continue after the move to another sea
     task.spawn(function()
@@ -14817,7 +18967,7 @@ end)()
             add("picked: none of %d quests fits here", QuestDB.count())
         end
         add("quest text: %s", QuestDB.text())
-        add("speed %s | snap-backs %d", tostring(State.speed), #X.rb.snaps)
+        add("speed %s | anti snap-back: %s", tostring(State.speed), X.rbStatus())
         local hum, g = getHum(), X.guard
         add("me: hp %s | height %.0f | dodging %s | fled %d times | deaths %d | points %s | team %s", hum and string.format("%.0f/%.0f", hum.Health, hum.MaxHealth) or "?", (X.standoff()), tostring(g.dodge), g.saved,
             OC.deaths or 0, tostring(Res.Points()), LocalPlayer.Team and LocalPlayer.Team.Name or "none")
@@ -14830,7 +18980,15 @@ end)()
     end)
 
     tab.Section("More one-click modes")
-    tab.BigButton("Open all gifts", "Breaks every gift • searches island by island", function()
+    tab.BigButton("Open all gifts", "Breaks every gift • tap again to stop", function()
+        local on = X.regFind("Christmas/Auto open gifts")
+        if on and on.obj.Get() then
+            setReg("Christmas/Auto open gifts", false)
+            setReg("Farm/Freeze mobs", false)
+            OC.maxGifts = false
+            notify("One Click", "Gift opening stopped (kill aura and hit storm stay on).", "ok")
+            return
+        end
         X.enableFast(true)
         setReg("Farm/Kill aura", true)
         setReg("Farm/Hit storm", true)
@@ -14838,7 +18996,14 @@ end)()
         setReg("Christmas/Auto open gifts", true)
         notify("One Click", "Opening gifts with hit storm + freeze on the enemies that come out. Open one by hand first if they do not break.", "ok")
     end, "gift")
-    tab.BigButton("Christmas Candy rush", "Chimney deliveries • stops at the Candy cap", function()
+    tab.BigButton("Christmas Candy rush", "Chimney deliveries • tap again to stop", function()
+        local on = X.regFind("Christmas/Auto chimney delivery")
+        if on and on.obj.Get() then
+            setReg("Christmas/Auto chimney delivery", false)
+            setReg("Farm/Freeze mobs", false)
+            notify("One Click", "Candy rush stopped (kill aura and hit storm stay on).", "ok")
+            return
+        end
         setReg("Christmas/Auto chimney delivery", true)
         setReg("Christmas/Stop farming at the Candy cap (" .. Config.ChristmasEvent.CandyCap .. ")", true)
         X.enableFast(true)
@@ -14871,7 +19036,13 @@ end)()
         if OC.on and OC.startLevel and lv and os.clock() - OC.startT > 60 then
             rate = string.format(" | %.0f levels/hour", (lv - OC.startLevel) / ((os.clock() - OC.startT) / 3600))
         end
-        if OC.on and not farming() and not OC.moving and os.clock() - OC.startT > 2 then
+        -- 9.2i: a Christmas priority job that paused One Click's farm is not "another feature": One Click waits for it.
+        -- Switching off here left the job's end to turn the farm back on without One Click (the user's Delta log:
+        -- One Click stopped, then "Auto farm: Pick a mob first").
+        local held = X.xmasPriority and X.xmasPriority.holds and X.xmasPriority.holds(OC.farms)
+        if OC.on and held then
+            status.Set("Auto farm to max: paused while " .. tostring(X.xmasPriority.owner or "a priority job") .. " runs")
+        elseif OC.on and not farming() and not OC.moving and os.clock() - (OC.startT or 0) > 2 then
             OC.on, OC.run = false, nil
             status.Set("Auto farm to max: OFF (another feature took over, tap to start again)")
         elseif OC.on and farming() then
@@ -15009,7 +19180,7 @@ miscTab.Dropdown("Speed", { "250", "275", "320", "325", "350", "375" }, tostring
     local n = tonumber(v)
     if not n then return end
     State.speed, State.ws = n, n
-    X.rb.max, X.rb.snaps, X.rb.cap = nil, {}, nil -- your choice counts, not what an earlier pull-back lowered it to
+    X.rbForget("you chose " .. n) -- your choice counts, not what an earlier pull-back lowered it to
     if State.goal then State.goal.speed = n end
     for _, key in ipairs({ "Farm/Travel speed (uncalibrated)", "Player/Walk speed value" }) do
         local e = X.regFind(key)
@@ -15091,6 +19262,12 @@ miscTab.Button("Resolver status", function()
     line("Data.Level", Res.Level(), tostring(Res.Level()))
     line("Data.Points", Res.Points(), tostring(Res.Points()))
     line("Quest gui", Res.QuestActive(), tostring(Res.QuestActive()))
+    do -- 9.2h: where the quest window is on this build, and what PlayerGui holds named *quest*
+        local where = QuestDB.windowNote()
+        local seen = QuestDB.probeGui()
+        Log.add("probe", "Quest window   " .. (where or "none yet (the farm finds it by its text once a quest is open)")
+            .. " | named *quest*: " .. (#seen > 0 and table.concat(seen, "; ") or "none"))
+    end
     line("HasBuso", Res.HasHaki(), tostring(Res.HasHaki()))
     line("Quests module", Res.QuestModule() and #QuestDB.entries > 0 or nil, QuestDB.count() .. " usable entries")
     line("EnemySpawns", Res.EnemySpawns())
@@ -15212,13 +19389,22 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
     end)
     miscTab.Button("Load settings", function() X.loadSettings(false) end)
     miscTab.Toggle("Auto-load saved settings", false, function(v) State.autoload = v end, "Applied one second after the hub starts; press Save to store")
+    -- 9.2h: Panic stops features (switches that start off) and the walk speed. Switches that start on are settings of a
+    -- feature ("Silent aim: gun shots too", "Use skills on beasts and boats", the sea's fight targets...): switching
+    -- those off too left silent aim and the sea half off after the next start, without a word.
+    local panicAlsoOff = { ["Player/Walk speed"] = true }
     local function panic()
+        -- 9.2i: switching the chimney delivery off below gives the wheel back; what it had paused stays off
+        if X.xmasPriority and X.xmasPriority.forget then pcall(X.xmasPriority.forget) end
         for _, e in ipairs(win.Registry) do
-            if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" then pcall(e.obj.Set, false) end
+            if e.kind == "toggle" and e.key ~= "Misc/Anti-AFK" and (not e.obj.default or panicAlsoOff[e.key]) then
+                pcall(e.obj.Set, false)
+            end
         end
         Macro.stop()
+        if X.oneClickPanic then pcall(X.oneClickPanic) end
         clearGoal()
-        notify("Panic", "Every toggle switched off.", "warn")
+        notify("Panic", "Every feature switched off (settings that start on are kept).", "warn")
     end
     X.panic = panic
     miscTab.Button("Panic: switch everything off", panic, true)
@@ -15347,6 +19533,447 @@ miscTab.Label("New in 9.1: one window for phones and PCs, only larger on a big m
 miscTab.Label("Fixed since 8.0: the hub starts again after a server hop, also when one address is dead, and never twice; the fly buttons stop when your finger lifts, also beside the button; walk speed goes back to the game's own value when the hub unloads or the switch goes off (8.0 left 350); kill aura rests while nothing is in range; the level farm finishes a half-done quest before a boss quest; auto board sits when the flight arrives; aim lock smoothing feels the same at any frame rate; fruit alerts use the fruit webhook; macros find objects whose names contain dots; warnings are amber and still show when pop-ups are muted; status lines refresh only for the tab on screen; toasts no longer cover the STOP, search and minimise buttons.")
 
 -- Console tab
+-- ============================================================================
+-- Test tab: one run checks this executor, this server and every feature that registered a probe, and gives one
+-- text to send. Areas register X.selfTest[name] = function(report, opts) ... end:
+--   report(kind, text)   kind "pass" / "fail" / "warn" / "info" (report.pass(text) and friends, report.section(name))
+--   opts.live            false in the quick test: read only, no movement, no deaths, no purchases, no hit calls
+--                        true in the full test: the probe may move you, hit, and kill you once
+--   opts.buy             true only with "Allow buying in the test" on (full test only)
+-- Each probe runs in its own thread, at most TC.ProbeTimeout seconds; errors and timeouts become fail lines.
+-- ============================================================================
+;(function()
+    local TC = {
+        RawUrl = "https://raw.githubusercontent.com/hdhkd4549-ctrl/Walking-Dead-game/claude/keen-keller-t19olz/BrandzHub10.lua",
+        ReportFile = "BFHub_test_report.txt",
+        ProbeTimeout = 30,  -- seconds per area probe
+        ConfirmWindow = 5,  -- seconds for the second tap of "Run full test"
+        KeepLines = 400,    -- Console lines kept for the report (the Console tab itself keeps 150)
+        SendLines = 200,
+        RespawnWait = 20,   -- full test: how long to wait for a live character after a probe
+        Order = { "teleport", "sea", "hitting", "christmas", "pvp", "raid" },
+    }
+    X.testCfg = TC
+    X.selfTest = X.selfTest or {}
+
+    -- the Console keeps 150 lines; the report bundle wants more, so every line is kept here as well
+    local mirror = {}
+    for _, l in ipairs(Log.lines) do mirror[#mirror + 1] = l end
+    local logAdd = Log.add
+    Log.add = function(kind, msg)
+        logAdd(kind, msg)
+        mirror[#mirror + 1] = Log.lines[#Log.lines]
+        if #mirror > TC.KeepLines then table.remove(mirror, 1) end
+    end
+
+    -- "9.2" < "9.2b" < "9.2g" < "9.3" < "9.10"; -1 when a is older than b, 0 the same, 1 newer
+    function X.versionCmp(a, b)
+        local function tokens(v)
+            local out = {}
+            for tok in string.gmatch(tostring(v), "%d+%a*") do
+                local n, w = string.match(tok, "^(%d+)(%a*)$")
+                out[#out + 1] = tonumber(n)
+                if w ~= "" then out[#out + 1] = string.lower(w) end
+            end
+            return out
+        end
+        local ta, tb = tokens(a), tokens(b)
+        for i = 1, math.max(#ta, #tb) do
+            local x, y = ta[i], tb[i]
+            if x == nil then return -1 end
+            if y == nil then return 1 end
+            if type(x) ~= type(y) then return type(x) == "number" and 1 or -1 end
+            if x ~= y then return x < y and -1 or 1 end
+        end
+        return 0
+    end
+    function X.loaderLine()
+        return 'loadstring(game:HttpGet("' .. TC.RawUrl .. '?v=" .. os.time()))()'
+    end
+
+    -- is this the newest published build? The query string makes GitHub's cache hand out a fresh copy.
+    X.build = { state = "not checked", text = "not checked yet", remote = nil, told = false }
+    function X.buildCheck(quiet)
+        local B = X.build
+        local src, err = httpGet(TC.RawUrl .. "?v=" .. tostring(os.time()))
+        if not src then
+            B.state, B.text = "unknown", "could not read the newest copy (" .. tostring(err) .. ")"
+        else
+            local remote = string.match(src, 'local VERSION = "([^"]+)"')
+            if not remote then
+                B.state, B.text = "unknown", "the newest copy has no VERSION line (" .. #src .. " bytes)"
+            else
+                B.remote = remote
+                local c = X.versionCmp(VERSION, remote)
+                if c < 0 then
+                    B.state, B.text = "older", string.format("you run %s, the newest is %s: run the loadstring below", VERSION, remote)
+                    if not B.told then
+                        B.told = true
+                        notify("Old build", "You run Brandz Hub " .. VERSION .. ", the newest is " .. remote .. ". Load it with: " .. X.loaderLine()
+                            .. " (Test > Copy the newest loadstring)", "warn")
+                    end
+                elseif c > 0 then
+                    B.state, B.text = "newer", string.format("you run %s, newer than the published %s", VERSION, remote)
+                else
+                    B.state, B.text = "same", "you run the newest build (" .. VERSION .. ")"
+                end
+            end
+        end
+        if not quiet or B.state == "older" or B.state == "newer" then
+            Log.add(B.state == "older" and "warn" or "info", "Build check: " .. B.text)
+        end
+        if UI.testBuildLbl then UI.testBuildLbl.Set("Build: " .. B.text) end
+        return B.state, B.text
+    end
+
+    local T = { running = false, lines = {}, text = "", counts = { pass = 0, fail = 0, warn = 0, info = 0 }, armedT = -1e9, step = "idle", late = 0, runs = 0 }
+    X.testState = T
+    local kindMap = { pass = "pass", ok = "pass", good = "pass", fail = "fail", err = "fail", error = "fail", bad = "fail",
+        warn = "warn", warning = "warn", info = "info", note = "info" }
+    local function addLine(text)
+        T.lines[#T.lines + 1] = text
+        Log.add("test", text)
+    end
+    local function count(kind, text)
+        T.counts[kind] = T.counts[kind] + 1
+        addLine("[" .. string.upper(kind) .. "] " .. tostring(text))
+    end
+    -- accepts report(kind, text), report(text), report:add(kind, text), report.pass(text), report:pass(text)
+    local function makeReport()
+        local R = { closed = false }
+        local function add(a, b, c)
+            if a == R then a, b = b, c end
+            if R.closed then T.late = T.late + 1 return end
+            if b == nil then a, b = "info", a end
+            count(kindMap[string.lower(tostring(a))] or "info", b)
+        end
+        R.add = add
+        for _, k in ipairs({ "pass", "fail", "warn", "info" }) do
+            R[k] = function(a, b) add(k, a == R and b or a) end
+        end
+        R.section = function(a, b)
+            if R.closed then return end
+            addLine("== " .. tostring(a == R and b or a) .. " ==")
+        end
+        return setmetatable(R, { __call = function(_, a, b) add(a, b) end })
+    end
+    local function describe(v)
+        if typeof(v) == "Instance" then return v:GetFullName() end
+        return tostring(v)
+    end
+    local function yn(v) return v and "yes" or "no" end
+    local function kids(inst) return inst and (#inst:GetChildren() .. " children") or nil end
+
+    local function header(opts)
+        addLine("== Brandz Hub self test ==")
+        count("info", string.format("Hub: Brandz Hub %s | %s test | buying allowed: %s | run %d", VERSION, opts.live and "full" or "quick", yn(opts.buy), T.runs))
+        if httpGet then X.buildCheck(true) end
+        local B = X.build
+        count(B.state == "older" and "warn" or (B.state == "same" and "pass" or "info"), "Build: " .. B.text)
+        local okE, exName, exVer = pcall(function() return identifyexecutor() end)
+        count("info", "Executor: " .. (okE and (tostring(exName) .. " " .. tostring(exVer or "")) or Platform.executor))
+        local keys = {}
+        for k in pairs(Cap) do keys[#keys + 1] = k end
+        table.sort(keys)
+        local caps = {}
+        for _, k in ipairs(keys) do caps[#caps + 1] = k .. "=" .. yn(Cap[k]) end
+        count("info", "Executor features: " .. table.concat(caps, ", "))
+        local fns = {
+            { "fireproximityprompt", fireproximityprompt }, { "fireclickdetector", fireclickdetector }, { "firetouchinterest", firetouchinterest },
+            { "isnetworkowner", isnetworkowner }, { "sethiddenproperty", sethiddenproperty }, { "setsimulationradius", setsimulationradius },
+            { "hookmetamethod", hookmetamethod }, { "getnamecallmethod", getnamecallmethod }, { "hookfunction", hookfunction },
+            { "newcclosure", newcclosure }, { "getconnections", getconnections }, { "firesignal", firesignal }, { "getrawmetatable", getrawmetatable },
+            { "mousemoveabs", mousemoveabs }, { "mouse1click", mouse1click }, { "keypress", keypress }, { "setclipboard", setclipboard },
+            { "writefile", writefile }, { "request", request }, { "queue_on_teleport", queue_on_teleport }, { "getcustomasset", getcustomasset },
+        }
+        local have = {}
+        for _, f in ipairs(fns) do have[#have + 1] = f[1] .. " " .. yn(type(f[2]) == "function") end
+        have[#have + 1] = "Drawing " .. yn(type(Drawing) == "table" and type(Drawing.new) == "function")
+        have[#have + 1] = "VirtualInputManager " .. yn(X.vim ~= nil)
+        count("info", "Executor functions: " .. table.concat(have, ", "))
+        count("info", "Device: " .. Platform.name)
+        local sea = Config.Places[game.PlaceId]
+        count(sea and "info" or "warn", string.format("Place: %s = %s | place version %s | server %s | players %d/%s", tostring(game.PlaceId),
+            sea or "unknown (not in Config.Places)", tostring(game.PlaceVersion), string.sub(tostring(game.JobId), 1, 8), #Players:GetPlayers(), tostring(Players.MaxPlayers)))
+        local hum, hrp = getHum(), getHRP()
+        local p = hrp and hrp.Position
+        count("info", string.format("You: level %s | team %s | health %s | position %s | seated on %s", tostring(Res.Level()), tostring(LocalPlayer.Team and LocalPlayer.Team.Name),
+            hum and string.format("%.0f/%.0f", hum.Health, hum.MaxHealth) or "no character", p and string.format("(%.0f, %.0f, %.0f)", p.X, p.Y, p.Z) or "?",
+            tostring(hum and X.seatedOn(hum) and (X.seatedOn(hum)):GetFullName() or "nothing")))
+        local ping = X.pingMs and X.pingMs()
+        count("info", string.format("Time: %s | FPS %.0f | ping %s ms", os.date("%Y-%m-%d %H:%M:%S"), X.fps or 0, ping and string.format("%.0f", ping) or "?"))
+    end
+
+    local function resolver(R)
+        R.section("resolver")
+        local function probe(label, fn, missing)
+            local ok, v, extra = pcall(fn)
+            if not ok then R("fail", label .. ": error " .. tostring(v))
+            elseif v == nil or v == false then R(missing or "warn", label .. ": not found" .. (extra and (" (" .. extra .. ")") or ""))
+            else R("pass", label .. ": " .. (extra or describe(v))) end
+        end
+        probe("Remotes.CommF_", function() return Res.CommF() end, "fail")
+        probe("workspace.Enemies", function()
+            local f = Res.Enemies()
+            if not f then return nil end
+            local alive = 0
+            for _, m in ipairs(f:GetChildren()) do
+                local h = m:FindFirstChildOfClass("Humanoid")
+                if h and h.Health > 0 then alive = alive + 1 end
+            end
+            return f, string.format("%d models, %d alive", #f:GetChildren(), alive)
+        end)
+        probe("workspace.Map", function() local m = Res.Map() return m, kids(m) end)
+        probe("workspace.NPCs", function() local n = Res.NPCs() return n, kids(n) end)
+        probe("_WorldOrigin.EnemySpawns", function() local e = Res.EnemySpawns() return e, kids(e) end)
+        probe("Player.Data", function() return LocalPlayer:FindFirstChild("Data") end, "fail")
+        probe("Data.Level", function() return Res.Level() end)
+        probe("Data.Points", function() return Res.Points() end)
+        local okQ, q = pcall(Res.QuestActive)
+        -- 9.2i: info, not warn (the user's 9.2h self test): the farm finds the quest window by its text (QuestDB.text)
+        if not okQ then R("fail", "Quest gui: error " .. tostring(q)) elseif q == nil then
+            local okT, t = pcall(QuestDB.text)
+            R("info", "Quest gui (PlayerGui.Main.Quest): not on this build; the farm finds the quest window by its text"
+                .. ((okT and type(t) == "string" and t ~= "") and (", open now: " .. string.sub(t, 1, 60)) or ", none open now"))
+        else R("pass", "Quest gui: found, a quest is open: " .. yn(q)) end
+        local okH, hk = pcall(Res.HasHaki)
+        if not okH then R("fail", "Haki flag: error " .. tostring(hk)) elseif hk == nil then R("warn", "Haki flag (HasBuso): not found")
+        else R("pass", "Haki flag: found, value " .. tostring(hk)) end
+        local qn = QuestDB.count()
+        R(qn > 0 and "pass" or "warn", string.format("Quest database: %d entries (%s)", qn, tostring(QuestDB.source)))
+        local givers = 0
+        for _ in pairs(QuestDB.givers or {}) do givers = givers + 1 end
+        R("info", "Learned quest givers: " .. givers .. ", manual quest overrides: " .. #Farm.valid)
+        probe("workspace.SeaBeasts", function() local f = Workspace:FindFirstChild("SeaBeasts") return f, kids(f) end, "info")
+        probe("workspace.Boats", function() local f = Workspace:FindFirstChild("Boats") return f, kids(f) end, "info")
+        probe("Remotes.Redeem", function() local r = ReplicatedStorage:FindFirstChild("Remotes") return r and r:FindFirstChild("Redeem") end)
+        local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+        for _, n in ipairs({ "RE/RegisterAttack", Config.HitKey.HitName, Config.HitKey.SeedRemote }) do
+            probe("Modules.Net." .. n .. " (name from vihieufarm)", function() return net and net:FindFirstChild(n) end)
+        end
+        probe("keyed hit remote", function()
+            local rem, seed = X.keyRemotes()
+            if not rem then return nil, "no RemoteEvent with an " .. Config.HitKey.Attribute .. " attribute in " .. table.concat(Config.HitKey.Folders, "/") end
+            return rem, rem:GetFullName() .. " (Id " .. tostring(X.key.id) .. "), seed " .. (seed and seed:GetFullName() or "missing")
+        end)
+        local okT, tips = pcall(listToolTips)
+        R("info", "Tool ToolTips you own: " .. (okT and tips ~= "" and tips or "none"))
+    end
+
+    -- only used for the four main areas when their own probe is not there: facts the resolvers give, nothing else
+    local generic = {}
+    function generic.teleport(R)
+        R("info", string.format("Teleport and reset: %s, method %s | last: %s | works: %s | used %d, failed %d", State.tpReset and "on" or "off",
+            tostring(State.tpResetMethod), tostring(X.tpr.last), tostring(X.tpr.good), X.tpr.uses or 0, X.tpr.fails or 0))
+        local okP, pts = pcall(X.tpr.islandPoints)
+        R(okP and #pts > 0 and "pass" or "warn", "Island points for teleport and reset: " .. (okP and #pts or ("error " .. tostring(pts))))
+        local wo = Workspace:FindFirstChild("_WorldOrigin")
+        if not wo then R("warn", "workspace._WorldOrigin: not found") return end
+        local names = {}
+        for i, c in ipairs(wo:GetChildren()) do
+            if i > 30 then break end
+            names[#names + 1] = c.Name .. "(" .. #c:GetChildren() .. ")"
+        end
+        R("info", "_WorldOrigin children: " .. table.concat(names, ", "))
+        local ps = wo:FindFirstChild("PlayerSpawns") -- path recalled from public scripts, unverified
+        R(ps and "info" or "warn", "_WorldOrigin.PlayerSpawns (recalled path): " .. (ps and kids(ps) or "not found"))
+    end
+    function generic.sea(R)
+        R("info", "Sea from the place id: " .. tostring(X.seaName and X.seaName() or Config.Places[game.PlaceId]))
+        local own, ownHow = nil, nil
+        if X.myBoat then own, ownHow = X.myBoat() end
+        R("info", "Your boat: " .. (own and (own:GetFullName() .. " (by " .. tostring(ownHow) .. ")") or "none"))
+        if X.boatDealer then
+            local pos, name = X.boatDealer()
+            R(pos and "pass" or "warn", "Boat dealer: " .. (pos and (tostring(name) .. " at " .. tostring(pos)) or "not found"))
+        end
+        local okS, list = pcall(scanSeaTargets)
+        R("info", "Sea targets now: " .. (okS and #list or ("error " .. tostring(list))))
+        R(X.vim and "pass" or "warn", "VirtualInputManager for skills: " .. yn(X.vim))
+        R(Cap.hook and "pass" or "warn", "Hook for aiming skills at sea targets: " .. yn(Cap.hook))
+    end
+    function generic.hitting(R)
+        if X.stormStatus then R("info", X.stormStatus()) end
+        if X.fastStatus then R("info", X.fastStatus()) end
+        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        R("info", "Held tool: " .. (tool and (tool.Name .. ", ToolTip " .. tostring(tool.ToolTip) .. ", " .. Config.HitKey.WeaponAttr .. " " .. tostring(tool:GetAttribute(Config.HitKey.WeaponAttr))) or "none"))
+    end
+    function generic.christmas(R)
+        local hits = {}
+        for _, c in ipairs(Workspace:GetChildren()) do
+            local l = string.lower(c.Name)
+            if string.find(l, "gift", 1, true) or string.find(l, "christmas", 1, true) or string.find(l, "chimney", 1, true) or string.find(l, "santa", 1, true) then
+                hits[#hits + 1] = c.Name .. "(" .. #c:GetChildren() .. ")"
+            end
+        end
+        R(#hits > 0 and "info" or "warn", "Christmas objects in workspace: " .. (#hits > 0 and table.concat(hits, ", ") or "none"))
+        local santa = 0
+        for _, n in ipairs(Res.NPCs() and Res.NPCs():GetChildren() or {}) do
+            if string.find(string.lower(n.Name), "santa", 1, true) then santa = santa + 1 end
+        end
+        R("info", "NPCs named Santa: " .. santa)
+    end
+
+    local function liveCharacter()
+        local hum = getHum()
+        return hum and hum.Health > 0 and getHRP() ~= nil
+    end
+    local function runProbe(name, fn, opts)
+        local R = makeReport()
+        local res
+        local th = task.spawn(function() res = table.pack(pcall(fn, R, opts)) end)
+        local t0 = os.clock()
+        while not res and os.clock() - t0 < TC.ProbeTimeout and not State.unloaded do task.wait(0.1) end
+        R.closed = true
+        if not res then
+            pcall(task.cancel, th)
+            count("fail", string.format("%s: no answer within %d s, stopped", name, TC.ProbeTimeout))
+        elseif not res[1] then
+            count("fail", name .. ": error: " .. tostring(res[2]))
+        elseif res[2] == false then
+            count("fail", name .. ": " .. tostring(res[3] or "the probe said it failed"))
+        end
+    end
+
+    local function setStatus(text)
+        T.step = text
+        if UI.testLbl then UI.testLbl.Set("Test: " .. text) end
+    end
+    function X.runSelfTest(opts)
+        if T.running then
+            notify("Test", "A test is running (" .. T.step .. ").", "warn")
+            return false
+        end
+        opts = { live = opts and opts.live == true, buy = opts and opts.live == true and opts.buy == true }
+        T.running, T.lines, T.late = true, {}, 0
+        T.counts = { pass = 0, fail = 0, warn = 0, info = 0 }
+        T.runs = T.runs + 1
+        local t0 = os.clock()
+        local hrp0 = getHRP()
+        local pos0 = hrp0 and hrp0.Position
+        local deaths, active = 0, true
+        local conns = {}
+        local function watch(char)
+            local h = char and char:FindFirstChildOfClass("Humanoid")
+            if h then conns[#conns + 1] = h.Died:Connect(function() deaths = deaths + 1 end) end
+        end
+        watch(LocalPlayer.Character)
+        conns[#conns + 1] = LocalPlayer.CharacterAdded:Connect(function(c)
+            task.wait(0.5)
+            if active then watch(c) end
+        end)
+        local ok, err = pcall(function()
+            setStatus("header")
+            local okH, errH = pcall(header, opts)
+            if not okH then count("fail", "report header stopped: " .. tostring(errH)) end
+            setStatus("resolver")
+            local okR, errR = pcall(resolver, makeReport())
+            if not okR then count("fail", "resolver section stopped: " .. tostring(errR)) end
+            local names, seen = {}, {}
+            for _, n in ipairs(TC.Order) do names[#names + 1] = n seen[n] = true end
+            local extra = {}
+            for n in pairs(X.selfTest) do if not seen[n] then extra[#extra + 1] = n end end
+            table.sort(extra)
+            for _, n in ipairs(extra) do names[#names + 1] = n end
+            for i, name in ipairs(names) do
+                local fn = X.selfTest[name]
+                if type(fn) == "function" or generic[name] then
+                    setStatus(string.format("%d/%d %s", i, #names, name))
+                    addLine("== " .. name .. (type(fn) == "function" and "" or " (generic: this area has no probe of its own yet)") .. " ==")
+                    runProbe(name, type(fn) == "function" and fn or generic[name], opts)
+                    if opts.live and not liveCharacter() then
+                        local w = os.clock()
+                        while not liveCharacter() and os.clock() - w < TC.RespawnWait and not State.unloaded do task.wait(0.25) end
+                        if not liveCharacter() then count("warn", "no live character " .. TC.RespawnWait .. " s after " .. name) end
+                    end
+                end
+                if State.unloaded then return end
+            end
+        end)
+        active = false
+        for _, c in ipairs(conns) do c:Disconnect() end
+        if not ok then count("fail", "test runner: " .. tostring(err)) end
+        addLine("== checks of the run ==")
+        local hrp1 = getHRP()
+        if not opts.live then
+            local moved = pos0 and hrp1 and (hrp1.Position - pos0).Magnitude
+            count(moved and moved < 5 and "pass" or "warn", "quick test left you where you were" .. (moved and string.format(" (moved %.1f studs)", moved) or " (no character)"))
+            count(deaths == 0 and "pass" or "fail", "quick test: deaths " .. deaths)
+        else
+            count("info", "full test: deaths " .. deaths)
+        end
+        if T.late > 0 then count("warn", T.late .. " line(s) came after their probe's time was up and were dropped") end
+        local C = T.counts
+        local summary = string.format("Summary: %d pass, %d fail, %d warn, %d info | %s test | %.1f s | Brandz Hub %s", C.pass, C.fail, C.warn, C.info,
+            opts.live and "full" or "quick", os.clock() - t0, VERSION)
+        addLine(summary)
+        T.text = table.concat(T.lines, "\n")
+        T.running = false
+        setStatus(string.format("done, %d pass, %d fail, %d warn. Copy the report and send it.", C.pass, C.fail, C.warn))
+        notify("Test", summary, C.fail > 0 and "warn" or "ok")
+        return true
+    end
+    function X.testTapFull()
+        if T.running then
+            notify("Test", "A test is running (" .. T.step .. ").", "warn")
+            return false
+        end
+        if os.clock() - T.armedT <= TC.ConfirmWindow then
+            T.armedT = -1e9
+            task.spawn(X.runSelfTest, { live = true, buy = State.testBuy })
+            return true
+        end
+        T.armedT = os.clock()
+        notify("Test", "Tap Run full test again within " .. TC.ConfirmWindow .. " s to start. It may move you, hit mobs and kill you once (Teleport and reset). "
+            .. (State.testBuy and "Buying is ALLOWED (spends Beli)." or "Nothing is bought."), "warn")
+        return false
+    end
+    -- what to send: the report, then the Console without the report's own lines
+    function X.testBundle()
+        local parts = { T.text ~= "" and T.text or "(no test run yet: tap Run quick test first)" }
+        local cons = {}
+        for _, l in ipairs(mirror) do
+            if string.sub(l, 1, 6) ~= "[test]" then cons[#cons + 1] = l end
+        end
+        local first = math.max(1, #cons - TC.SendLines + 1)
+        parts[#parts + 1] = string.format("---- Console, last %d lines ----", #cons - first + 1)
+        parts[#parts + 1] = table.concat(cons, "\n", first, #cons)
+        return table.concat(parts, "\n")
+    end
+
+    if win.U and win.U.meta then win.U.meta["Test"] = { "SYSTEM", "check", "Self test: one report to send" } end
+    local tab = win.Tab("Test")
+    tab.Section("Self test")
+    UI.testLbl = tab.Label("Test: not run yet. Quick test reads only; full test may move you, hit and kill you once.")
+    UI.testBuildLbl = tab.Label("Build: " .. X.build.text)
+    tab.Button("Run quick test (safe, reads only)", function() task.spawn(X.runSelfTest, { live = false }) end)
+    tab.Button("Run full test (tap twice)", function() X.testTapFull() end)
+    tab.Toggle("Allow buying in the test (spends Beli)", State.testBuy, function(v) State.testBuy = v end, "Full test only: the Sea probe may buy a boat")
+    tab.Section("Send the result")
+    tab.Button("Copy report + last " .. TC.SendLines .. " Console lines (send this)", function()
+        if copyText(X.testBundle()) then notify("Test", "Report and Console copied. Paste it in the chat.", "ok") else notify("Test", "No clipboard API: use Save test report to file.", "err") end
+    end)
+    tab.Button("Copy test report", function()
+        if T.text == "" then notify("Test", "Run a test first.", "warn") return end
+        if copyText(T.text) then notify("Test", "Report copied.", "ok") else notify("Test", "No clipboard API: use Save test report to file.", "err") end
+    end)
+    tab.Button("Save test report to file", function()
+        if type(writefile) ~= "function" then notify("Test", "No file API in this executor.", "err") return end
+        local okW, errW = pcall(writefile, TC.ReportFile, X.testBundle())
+        if okW then notify("Test", "Saved as " .. TC.ReportFile .. " in the executor's workspace folder (report + Console).", "ok") else notify("Test", tostring(errW), "err") end
+    end)
+    tab.Section("Build")
+    tab.Button("Check for a newer build", function()
+        task.spawn(function()
+            local st, text = X.buildCheck(false)
+            notify("Build", text, st == "older" and "warn" or "ok")
+        end)
+    end)
+    tab.Button("Copy the newest loadstring", function()
+        if copyText(X.loaderLine()) then notify("Build", "Loadstring copied: " .. X.loaderLine(), "ok") else notify("Build", X.loaderLine(), "warn") end
+    end)
+end)()
+
 local consoleTab = win.Tab("Console")
 consoleTab.Section("Log")
 UI.logCountLbl = consoleTab.Label("0 lines stored")
@@ -15358,7 +19985,7 @@ end)
 consoleTab.Button("Copy log", function()
     if copyText(table.concat(Log.lines, "\n")) then notify("Console", "Log copied.", "ok") else notify("Console", "No clipboard API.", "err") end
 end)
-consoleTab.Dropdown("Show", { "All", "err", "cmd", "remote", "macro", "quest", "probe", "farm", "sea", "fruit", "learn", "info", "warn" }, "All", function(v)
+consoleTab.Dropdown("Show", { "All", "err", "cmd", "remote", "macro", "quest", "probe", "farm", "sea", "fruit", "learn", "info", "warn", "test" }, "All", function(v)
     State.logFilter = v
     Log.dirty = true
 end)
@@ -15485,8 +20112,8 @@ function X.uiTick()
 
     if X.seen(UI.boatLbl) then
         local hum = getHum()
-        local seat = hum and hum.SeatPart
-        if seat and (seat:IsA("VehicleSeat") or seat:IsA("Seat")) then
+        local seat = X.seatedOn(hum)
+        if seat then
             local look = seat.CFrame.LookVector
             local heading = (math.deg(math.atan2(look.X, -look.Z)) + 360) % 360
             local root = seat.AssemblyRootPart or seat
@@ -15510,6 +20137,26 @@ function X.uiTick()
     if X.seen(UI.boatFlyLbl) then UI.boatFlyLbl.Set(X.boatFlyStatus()) end
     if X.seen(UI.seaLbl) then UI.seaLbl.Set(X.seaStatus()) end
     if X.seen(UI.tprLbl) then UI.tprLbl.Set("Teleport and reset: " .. tostring(X.tpr.last or "not used yet") .. (X.tpr.good and (" | works: " .. X.tpr.good) or "")) end
+    -- [labels: teleport]
+    if X.seen(UI.waterLbl) then UI.waterLbl.Set(X.mv.status()) end
+    if X.seen(UI.portalLbl) then UI.portalLbl.Set(X.portal.status()) end
+
+    -- [labels: sea]
+
+    -- [labels: hitting and farm]
+    if X.seen(UI.fskLbl) then UI.fskLbl.Set(X.fskStatus()) end
+    if X.seen(UI.bwLbl) then UI.bwLbl.Set(X.bwStatus()) end
+
+    -- [labels: christmas]
+    if X.seen(UI.xmasPrioLbl) and X.xmasPriority then UI.xmasPrioLbl.Set(X.xmasPriority.text()) end
+
+    -- [labels: self test]
+
+    -- [labels: compatibility]
+
+    -- [labels: pvp and raid]
+    if X.seen(UI.silentLbl) then UI.silentLbl.Set(X.silentStatus()) end
+
     if X.seen(UI.farmTargetLbl) then
         local ft = Farm.target
         if ft and enemyOk(ft) then
@@ -15578,13 +20225,7 @@ function X.uiTick()
             end
         end
     end
-    if X.seen(UI.raidLbl) then
-        local isl = X.raidIslands()
-        local count = 0
-        for _ in pairs(isl) do count = count + 1 end
-        UI.raidLbl.Set(string.format("Raid: %s | islands %d | target island %d | chip in bag: %s",
-            X.raidState and "ACTIVE" or (count > 0 and "detecting" or "idle"), count, X.raidIdx, X.hasChip() and "yes" or "no"))
-    end
+    if X.seen(UI.raidLbl) then UI.raidLbl.Set(X.raidStatus()) end
 
     if X.seen(UI.spotDistLbl) then
         local sp = spotDD.Get() and findSpot(spotDD.Get())
@@ -15676,6 +20317,8 @@ local function unload()
     State.aimLock, State.silentAim, State.orbit = false, false, false
     State.autoRaid, State.raidMode, State.fastAttack, State.isleHunt, State.bossHunt = false, false, false, false, false
     HookState.silent = false
+    HookState.silentPart, HookState.silentPos, HookState.pvpArgs = nil, nil, nil
+    pcall(X.assistRelease)
     State.lsdESP, State.lsdNotify, State.baristaESP, State.berryESP = false, false, false, false
     X.finderTick()
     X.setStorm(false)
@@ -15688,6 +20331,11 @@ local function unload()
     maid:Clean()
     GENV.BFHub = nil
 end
+-- self test: once per load, is this the newest published build? Quiet when it is.
+task.spawn(function()
+    task.wait(6)
+    if not State.unloaded and X.buildCheck then pcall(X.buildCheck, true) end
+end)
 GENV.BFHub = { Unload = unload, Version = VERSION }
 
 Spots.onChange = function(selected)
@@ -15734,7 +20382,6 @@ function X.bootChecks()
             local probes = {
                 { "workspace.Enemies", Res.Enemies }, { "Remotes.CommF_", Res.CommF }, { "workspace.Map", Res.Map }, { "workspace.NPCs", Res.NPCs },
                 { "_WorldOrigin.EnemySpawns", Res.EnemySpawns }, { "Player.Data", function() return LocalPlayer:FindFirstChild("Data") end },
-                { "PlayerGui.Main.Quest", function() return Res.QuestActive() ~= nil or nil end },
             }
             local miss = {}
             for _, p in ipairs(probes) do
@@ -15742,6 +20389,15 @@ function X.bootChecks()
                 if not ok or v == nil then miss[#miss + 1] = p[1] end
             end
             local found = #probes - #miss
+            -- 9.2h: the quest window is not a required path. Without PlayerGui.Main.Quest the farm finds the window by its
+            -- text once a quest is open, and until then asks for the quest again after the kills it needs: never blocked.
+            local okQ, where = pcall(QuestDB.windowNote)
+            if not (okQ and where) then
+                local okP, seen = pcall(QuestDB.probeGui)
+                Log.add("info", "Quest window: not at PlayerGui.Main.Quest on this build. Auto farm by level reads the window by its text "
+                    .. "(mob name + 0/5) once a quest is open, and asks again after the kills until then; farming is not blocked. "
+                    .. "Objects named *quest* in PlayerGui: " .. ((okP and #seen > 0) and table.concat(seen, "; ") or "none"))
+            end
             if #miss == 0 then return "ok", found .. " of " .. #probes .. " found" end
             Log.add("warn", "Game paths not found: " .. table.concat(miss, ", ") .. ". Misc > Resolver status shows every probe.")
             return Res.CommF() and "warn" or "err", found .. " of " .. #probes .. " found"
