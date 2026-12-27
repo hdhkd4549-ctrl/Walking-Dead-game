@@ -2813,8 +2813,8 @@ function Farm.patrol(mobName)
     setGoal("spawn", function() return Farm.dry(CFrame.new(best + Vector3.new(0, State.height + 5, 0))) end, State.speed, false)
 end
 
-local function hoverCF(mobHRP)
-    local p = mobHRP.Position
+local function hoverCF(mobHRP, over)
+    local p = over or mobHRP.Position
     local height, side = X.standoff()
     if X.guard.flee then return CFrame.new(p + Vector3.new(0, 160, 0)) end
     if side then
@@ -2827,6 +2827,61 @@ local function hoverCF(mobHRP)
         return CFrame.new(p - Vector3.new(0, height, 0)) * CFrame.Angles(math.pi / 2, 0, 0)
     end
     return CFrame.new(p + Vector3.new(0, height, 0)) * CFrame.Angles(-math.pi / 2, 0, 0)
+end
+
+-- 9.2k: where the farm hovers while it hits a group: above the target, as before, unless a point above the group puts
+-- more enemies inside the hit range (Farm > Storm range with the storm on, else fast attack's hitbox) while the target
+-- stays in it. Mobs that Bring cannot pull (the server simulates them, or Bring is off) are then hit together instead
+-- of one or two a call (sim, 9.2j: a ring of 6 server-held mobs 40 studs around, 1.95 hurt per call). Only from the
+-- first stand (your Height) and with Hover position "Above"; closer stands are for a server that wants you close.
+X.pack = { t = -1e9, target = nil, at = nil, n = 0 }
+function X.packCenter(target)
+    local P, now = X.pack, os.clock()
+    if P.target == target and now - P.t < 0.25 then return P.at end
+    P.t, P.target, P.at, P.n = now, target, nil, 0
+    if not State.hitAll or not (State.storm or State.fastAttack) or X.fast.stand ~= 1 or X.guard.flee then return nil end
+    if State.hoverMode == "Behind" or State.hoverMode == "Below" then return nil end
+    local root, folder = target and target:FindFirstChild("HumanoidRootPart"), Res.Enemies()
+    if not (root and folder) then return nil end
+    local range = (State.storm and State.stormRange or State.fastHitbox or 60) - 4
+    local height = (X.standoff())
+    local tp = root.Position
+    local pts, list = {}, folder:GetChildren()
+    for m in pairs(X.spawned) do if m.Parent and m.Parent ~= folder then list[#list + 1] = m end end
+    for i, m in ipairs(list) do
+        if i > 300 or #pts >= 60 then break end
+        local r = enemyOk(m) and m.HumanoidRootPart
+        if r and (r.Position - tp).Magnitude <= range * 2 then pts[#pts + 1] = r.Position end
+    end
+    if #pts < 2 or height >= range then return nil end
+    local function inRange(at)
+        local n = 0
+        for _, q in ipairs(pts) do if (q - at).Magnitude <= range then n = n + 1 end end
+        return n
+    end
+    local up = Vector3.new(0, height, 0)
+    local best, bestN = nil, inRange(tp + up)
+    -- the target must stay inside the range from the hover point
+    local maxOff = math.sqrt(range * range - height * height) - 2
+    local function try(sum, k)
+        if k < 2 then return end
+        local c = sum / k
+        local off = Vector3.new(c.X - tp.X, 0, c.Z - tp.Z)
+        if off.Magnitude > maxOff then off = off.Unit * maxOff end
+        local at = tp + off
+        local n = inRange(at + up)
+        if n > bestN then best, bestN = at, n end
+    end
+    -- the centre of every mob around, and the centre of the ones within reach of the target
+    local s1, k1, s2, k2 = Vector3.zero, 0, Vector3.zero, 0
+    for _, q in ipairs(pts) do
+        s1, k1 = s1 + q, k1 + 1
+        if (q - tp).Magnitude <= range then s2, k2 = s2 + q, k2 + 1 end
+    end
+    try(s1, k1)
+    try(s2, k2)
+    P.at, P.n = best, bestN
+    return best
 end
 
 -- ============================================================================
@@ -3354,7 +3409,7 @@ local function farmTick()
             local cur = Farm.target
             if not enemyOk(cur) then return nil end
             -- a mob in or at the water (knocked into the sea, on a low deck) with a low stand, or "Below": not into the sea
-            return Farm.dry(hoverCF(cur.HumanoidRootPart))
+            return Farm.dry(hoverCF(cur.HumanoidRootPart, X.packCenter(cur)))
         end, State.speed, false)
     end
 
@@ -7812,7 +7867,7 @@ end
 end)()
 -- HP lost since the last call by everything that was hit
 function X.watchDamage(now)
-    local f, lost = X.fast, 0
+    local f, lost, nHurt = X.fast, 0, 0
     local hrp = getHRP()
     for m, hp in pairs(f.seenHP) do
         local hum = m.Parent and m:FindFirstChildOfClass("Humanoid")
@@ -7824,7 +7879,7 @@ function X.watchDamage(now)
         else
             if hum.Health < hp then
                 lost = lost + hp - math.max(hum.Health, 0)
-                f.hurtBy[m] = now
+                f.hurtBy[m], nHurt = now, nHurt + 1
                 local root = m:FindFirstChild("HumanoidRootPart")
                 if hrp and root then
                     local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
@@ -7845,6 +7900,7 @@ function X.watchDamage(now)
         f.hits = f.hits + 1
         f.hurtT = now
     end
+    f.frameHurt = nHurt -- 9.2k: enemies that lost HP in this frame (X.stormFrame)
     -- 9.2i: damage per second over all enemies, whichever sender runs (fast attack or the storm; the state line shows it)
     f.dpsAcc = (f.dpsAcc or 0) + lost
     if now - (f.dpsT or 0) >= 1 then
@@ -8479,6 +8535,8 @@ function X.stormLevel(now)
     local S = X.storm
     local cap = math.clamp(math.floor(State.stormCalls), 1, 6)
     if not State.stormAuto then S.level = cap return cap end
+    -- 9.2k: while the calls are paced (X.stormPace) one call goes out a beat; the steps are measured again after it
+    if S.pace then S.level, S.winDmg, S.winT = 1, 0, 0 return 1 end
     if S.level > cap then S.level = cap end
     -- 9.2i: while weapons are measured (X.bw) the damage changes with the weapon, not with the calls: the level stays
     if X.bw.phase == "measure" then
@@ -8512,16 +8570,89 @@ function X.stormLevel(now)
     end
     return S.level
 end
+-- 9.2k: the paced storm. 9.2j's slowest step was one call a frame (about 60 a second, twice that with the keyed twin,
+-- which is a call as well). A server that stops counting hits that come too fast (the user's 9.2i report: 8 hits a
+-- second counted, 12 a second did not, then no damage for a second) counted none of them: the storm, and One Click
+-- with it, hurt nothing there. Now, as God mode's beat (X.godGate): one call a frame landing nothing for 1.5 s from the
+-- closest stand (or where you stand yourself) = paced calls, at most 8 a second, halved with the keyed twin. No damage
+-- for 0.8 s slows the pace (never below 2 a second, at most once in 3 s) and holds it 4 s; the pace that stopped counting
+-- is not reached again for 60 s (85 % of it at most). While hits land it rises 20 % every 2 s, up to the rate fast attack's tuner found
+-- counting (X.fast, when it found one), else 8 a second; at that ceiling with hits landing for 20 s, one call a frame is
+-- tried again. Only with "Storm: auto calls" on: a fixed number of calls a frame is sent as set.
+function X.paceCap()
+    local f = X.fast
+    local sp = f.phase == "use" and f.best and X.speeds[f.best.speed or 0]
+    if sp and sp.pace and sp.pace > 0 then return math.max(2, 1 / sp.pace) end
+    return 1 / X.speeds[X.startSpeed].pace
+end
+function X.stormPace(now, lost, quiet, perBeat, blind)
+    local S = X.storm
+    local P = S.pace
+    if not State.stormAuto then S.pace = nil return true end
+    if P and X.bw.phase ~= "measure" and not blind then
+        local cap = X.paceCap()
+        -- landed: hits counted at this pace (not the last hits of the pace before it, one round trip late)
+        if lost > 0 then
+            P.hurtT = now
+            if now - P.changeT > 0.3 then P.landed = true end
+        end
+        if now - P.seenT > 1.5 then P.hurtT = math.max(P.hurtT, now) end -- targets just came: give the hits time to land
+        P.seenT = now
+        local top = cap
+        if P.bad and now - P.badT < 60 then top = math.min(top, math.max(2, P.bad * 0.85)) end
+        P.rate = math.min(P.rate, cap)
+        if now - P.hurtT > (quiet or 0.8) then
+            -- 3 s between slow-downs: a server that blocks for a while after a flood keeps blocking a bit after the pace
+            -- that caused it is gone. A pace that landed, or that a rise just reached, is the one too fast: remembered
+            -- and cut to 70 %. One that never landed after a slow-down or the start (still blocked from before) is halved.
+            if quiet and now - P.cutT > 3 then
+                local guilty = P.landed or P.raised
+                if guilty then P.bad, P.badT = P.rate, now end
+                P.rate = math.max(2, P.rate * (guilty and 0.7 or 0.5))
+                P.cutT, P.holdUntil, P.hurtT, P.cuts, P.landed, P.raised, P.changeT = now, now + 4, now, P.cuts + 1, false, false, now
+            end
+            P.topT = nil
+        else
+            if now > P.holdUntil and now - P.upT > 2 and now - P.hurtT < 0.5 and P.rate < top then
+                P.rate, P.upT, P.landed, P.raised, P.changeT = math.min(top, P.rate * 1.2), now, false, true, now
+            end
+            if P.rate >= cap - 0.01 and now - P.hurtT < 0.5 then
+                P.topT = P.topT or now
+                if now - P.topT > 20 then
+                    S.pace, S.hurtT = nil, now
+                    Log.add("info", "hit storm: paced calls count at the most fast attack found, trying one call a frame again")
+                    return true
+                end
+            else
+                P.topT = nil
+            end
+        end
+    elseif not P then
+        -- weapons being measured (X.bw) keep the pace as it is and do not start one; a stand move starts the wait again
+        if X.bw.phase == "measure" or not (S.level == 1 and quiet and now - math.max(S.callHurtT or now, S.standT or -1e9) > math.max(quiet, 1.2)) then return true end
+        P = { rate = math.max(2, math.min(X.paceCap(), 8) / perBeat), nextT = now, hurtT = now, seenT = now, cutT = now, holdUntil = now, upT = now,
+            cuts = 0, landed = false, changeT = now }
+        S.pace = P
+        Log.add("warn", string.format("hit storm: one call a frame lands nothing, pacing the calls (%.1f a second)", P.rate))
+    end
+    if now < P.nextT then return false end
+    P.nextT = math.max(P.nextT + 1 / P.rate, now - 0.05)
+    return true
+end
 -- 9.2c: where to stand while the storm hits. With the storm on, the Auto engine's tests (which picked the height) do not
 -- run, so 9.2 hovered at your Height setting even when the server counts no hit from there ("no damage from above").
 -- Now: mobs in range, the hub is moving you (farm, aura, gifts) and no damage for 1.2 s = one stand closer
 -- (X.stands: your height, 16, 8, 5, then 4 beside). While hits land, after 60 s it tries one stand higher again.
-function X.stormStand(now, lost)
+function X.stormStand(now, lost, landedHere)
     local S, f = X.storm, X.fast
     if lost > 0 then S.hurtT, S.goodStand = now, f.stand end
     if S.state ~= "hitting" then S.hurtT = now return end
     if State.goal == nil then return end -- you stand where you want: nothing to move
-    if now - S.hurtT > 1.2 and now - (S.standT or -1e9) > 1.2 and f.stand < #X.stands then
+    -- 9.2k: not within 3 s of a change of the pace (X.stormPace, God mode's beat): a server that blocked hits that came
+    -- too fast counts again only a moment after they slow down; moving closer then was no help (sim, flood rule)
+    local G, P = X.god, S.pace
+    if (P and now - P.changeT < 3) or (State.hitSpeed == "God mode" and now - (G.changeT or -1e9) < 3) then return end
+    if now - S.hurtT > (landedHere and 2 or 1.2) and now - (S.standT or -1e9) > 1.2 and f.stand < #X.stands then
         f.stand, S.standT, S.hurtT = f.stand + 1, now, now
         Log.add("warn", string.format("hit storm: no damage from here, moving closer (%.0f studs)", (X.standoff())))
     elseif lost > 0 and f.stand > 1 and now - (S.standT or -1e9) > 60 and S.goodStand == f.stand then
@@ -8618,7 +8749,14 @@ function X.stormFrame()
     S.lastT = now
     local char, hrp, hum = LocalPlayer.Character, getHRP(), getHum()
     if not (char and hrp and hum and hum.Health > 0) then S.state = "no character" return end
+    -- 9.2k: the pace (X.stormPace, X.godGate) and the call steps must see whether the CALLS count. The game's own swing
+    -- (below, S.swingFor) hurts one enemy a swing: a frame in which one enemy lost HP within 0.6 s of a swing is the
+    -- swing's; two or more at once, or one with no swing around, is the calls'. 9.2j's beat and steps counted the swing's
+    -- damage as the calls': where the calls stopped counting and only swings landed, nothing slowed down (sim, flood rule).
+    local swingMob = S.swingFor
     local lost = X.watchDamage(now)
+    local callLost = lost
+    if lost > 0 and (X.fast.frameHurt or 0) <= 1 and now - (S.swingT or -1e9) < 0.6 then callLost = 0 end
     S.dmgAcc = S.dmgAcc + lost
     if S.state == "hitting" then
         -- 9.2d: a window in which the mobs changed (one died, new ones came, you moved to the next group) measures the
@@ -8628,7 +8766,7 @@ function X.stormFrame()
         if S.mobs ~= S.winMobs or S.level ~= S.winLevel then S.winDmg, S.winT, S.winMobs, S.winLevel, S.settleUntil = 0, 0, S.mobs, S.level, now + 0.4 end
         if now >= (S.settleUntil or 0) then
             S.winT = S.winT + dt
-            S.winDmg = S.winDmg + lost / math.max(S.mobs, 1)
+            S.winDmg = S.winDmg + callLost / math.max(S.mobs, 1) -- 9.2k: the calls' damage, not the swing's
         end
     else
         S.winDmg, S.winT, S.winMobs, S.winLevel = 0, 0, nil, nil
@@ -8650,17 +8788,29 @@ function X.stormFrame()
         return
     end
     if State.noCooldown then X.clearCooldown(now) end
+    if S.state ~= "hitting" then S.callLandT = nil end
+    if callLost > 0 or S.state ~= "hitting" then S.callHurtT = now end
+    if callLost > 0 then S.callLandT = now end
+    -- the calls landed from this stand and then stopped: the stand is not the problem, the pace is (a server that stops
+    -- counting hits that come too fast blocks after a first burst). The pace may slow down from here, after 1.2 s
+    -- without damage instead of 0.8 s: a server with a hit budget a second leaves gaps shorter than that (sim).
+    local landedHere = S.callLandT ~= nil and S.callLandT > (S.standT or -1e9)
+    -- one enemy, and it is the one being swung at: whether the calls count cannot be told apart from the swing
+    local blind = swingMob ~= nil and mobs == 1 and recs[1].model == swingMob
     local head = recs[1].part
     local keyed = State.stormKeyed and type(bit32) == "table"
     if keyed then
         local kr, ks = X.keyRemotes()
         keyed = kr ~= nil and ks ~= nil
     end
-    X.stormStand(now, lost)
+    X.stormStand(now, callLost, landedHere) -- 9.2k: the calls' damage; a landing swing says nothing about the stand
     local god = State.hitSpeed == "God mode"
     local driven = State.goal ~= nil
-    if god and not X.godGate(now, lost, true, not driven or X.fast.stand >= #X.stands) then S.state = "hitting" return end
+    -- 9.2k: seconds without damage before the pace may slow down (nil: not yet, the stand moves first)
+    local quiet = (not driven or X.fast.stand >= #X.stands) and 0.8 or (landedHere and 1.2) or nil
+    if god and not X.godGate(now, blind and lost or callLost, true, quiet) then S.state = "hitting" return end
     local calls = god and 1 or X.stormLevel(now)
+    if not god and not X.stormPace(now, callLost, quiet, keyed and 2 or 1, blind) then S.state = "hitting" return end
     X.fast.nHit, X.fast.sendT = mobs, now
     for _, r in ipairs(recs) do X.named[r.model] = (X.named[r.model] or 0) + calls end
     for _ = 1, calls do
@@ -8682,7 +8832,7 @@ function X.stormFrame()
         S.swingT, S.swings = now, (S.swings or 0) + 1
         attackOnce()
     end
-    if State.hitSpeed == "God mode" then
+    if god and now >= (X.god.liteUntil or 0) then
         X.godPart1(char, tool)
         X.godPart3(char, hrp, tool)
     end
@@ -8701,21 +8851,36 @@ X.god = { p1 = 0, p3 = 0, cu = nil, cuT = -1e9, rate = nil, nextT = 0, hurtT = 0
 -- 9.2b: God mode is paced. All three loops share one beat of "God mode hits per second" (the slider is the most it
 -- uses). A server that stops counting hits when they come too fast is noticed (mobs in range, no damage for 0.8 s):
 -- the beat is halved (never below 4 a second) and held for 10 s; while hits land it rises 20 % every 2 s back to the slider.
-function X.godGate(now, lost, hasTargets, mayCut)
+function X.godGate(now, lost, hasTargets, quiet)
     local G = X.god
     local cap = math.max(4, State.godRate)
     G.rate = math.min(G.rate or math.min(10, cap), cap)
-    if lost > 0 then G.hurtT = now end
+    if lost > 0 then
+        G.hurtT = now
+        if now - (G.changeT or -1e9) > 0.3 then G.landed = true end -- 9.2k: hits counted at this beat
+    end
     if not hasTargets then G.seenT = now return false end
     if now - G.seenT > 1.5 then G.hurtT = math.max(G.hurtT, now) end -- targets just came: give the hits time to land
     G.seenT = now
-    if now - G.hurtT > 0.8 then
-        -- no damage: first the storm moves you closer (X.stormStand); only from the closest spot is it the pace
-        if mayCut and now - (G.cutT or -1e9) > 1 then
+    if now - G.hurtT > (quiet or 0.8) then
+        -- no damage: first the storm moves you closer (X.stormStand); only from the closest spot is it the pace.
+        -- 9.2k: quiet = seconds without damage before a slow-down, nil = not here (X.stormFrame)
+        if quiet and now - (G.cutT or -1e9) > 1 then
+            if G.rate <= 4.01 then
+                -- 9.2k: the slowest beat still lands nothing. Parts 1 and 3 send a call per enemy each beat (9 calls a beat
+                -- for 6 mobs, 36 a second at the slowest beat): they pause, so a beat is the storm's call and its keyed
+                -- twin. 20 s, doubled when it happens again soon after (at most 160 s); then they are tried again.
+                G.liteHold = (G.liteT and now - G.liteT < (G.liteHold or 0) + 60) and math.min((G.liteHold or 20) * 2, 160) or 20
+                G.liteT, G.liteUntil = now, now + G.liteHold
+            end
+            if G.landed or G.raised then G.bad, G.badT = G.rate, now end
             G.rate, G.cutT, G.holdUntil, G.hurtT, G.cuts = math.max(4, G.rate * 0.5), now, now + 10, now, G.cuts + 1
+            G.landed, G.raised, G.changeT = false, false, now
         end
     elseif now > G.holdUntil and now - G.upT > 2 and now - G.hurtT < 0.5 then
-        G.rate, G.upT = math.min(cap, G.rate * 1.2), now
+        -- 9.2k: the beat that stopped counting is not reached again for 60 s (85 % of it at most)
+        local top = (G.bad and now - G.badT < 60) and math.max(4, math.min(cap, G.bad * 0.85)) or cap
+        if G.rate < top then G.rate, G.upT, G.landed, G.raised, G.changeT = math.min(top, G.rate * 1.2), now, false, true, now end
     end
     if now < G.nextT then return false end
     G.nextT = math.max(G.nextT + 1 / G.rate, now - 0.05)
@@ -8823,11 +8988,11 @@ function X.stormStatus()
     local S, K = X.storm, X.key
     if not State.storm then return "Hit storm: off" end
     return string.format("Hit storm: %s | stand %.0f studs |" .. " %d mobs, %d parts per hit (hurt now: %d) | %s | %.0f hit calls/s | %.0f damage/s | keyed twin: %s",
-        S.state, (X.standoff()), S.mobs, S.parts, (X.hitSummary(os.clock())), State.hitSpeed == "God mode" and "1 call per God mode beat" or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
+        S.state, (X.standoff()), S.mobs, S.parts, (X.hitSummary(os.clock())), State.hitSpeed == "God mode" and "1 call per God mode beat" or (State.stormAuto and S.pace) and string.format("paced: %.1f calls a second (one a frame landed nothing; %d slow-downs)", S.pace.rate, S.pace.cuts) or State.stormAuto and string.format("%d of max %d calls a frame (auto)", S.level, math.clamp(math.floor(State.stormCalls), 1, 6))
             or string.format("%d calls a frame", math.clamp(math.floor(State.stormCalls), 1, 6)), S.rate, S.dps,
         (K.remote and K.seedRF) and string.format("sent %d, skipped %d", K.sent, K.dropped) or "not in this game")
         .. (State.hitSpeed == "God mode" and string.format(" | God mode: %.0f beats/s of max %d (%d slow-downs), part 1 x%d, part 3 x%d",
-            X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) or "")
+            X.god.rate or 0, State.godRate, X.god.cuts, X.god.p1, X.god.p3) .. (os.clock() < (X.god.liteUntil or 0) and " (paused: the slowest beat landed nothing)" or "") or "")
 end
 
 -- 9.2h self-test of hitting and farm. report(kind, text), kind = "pass" | "fail" | "warn" | "info". Without opts.live
@@ -19407,6 +19572,9 @@ end)()
         -- 9.2j: Bring is on by default now; the stop puts back what the user had before the start
         if OC.prevBring == nil then OC.prevBring = { bring = State.bring, all = State.bringAll } end
         setReg("Farm/Bring every kind of mob", true)
+        -- 9.2k: skills on bosses and crowds (X.fsk) while One Click runs; the stop puts back what the user had
+        if OC.prevSkills == nil then OC.prevSkills = State.farmSkills == true end
+        if X.vim then setReg("Farm/Skills on bosses and crowds", true) end
         -- vihieufarm hits mobs within 60 studs ("Magnitude <= 60"); further ones may be out of the server's reach, so the
         -- pull (bring every kind) brings them in instead of a longer range (9.2g used 80)
         if State.stormRange < 60 then setReg("Farm/Storm range", 60) end
@@ -19452,6 +19620,8 @@ end)()
         OC.prevBring = nil
         setReg("Farm/Bring mobs", pb.bring == true)
         setReg("Farm/Bring every kind of mob", pb.all == true)
+        if OC.prevSkills ~= nil then setReg("Farm/Skills on bosses and crowds", OC.prevSkills) end
+        OC.prevSkills = nil
         setReg("Farm/Freeze mobs", false)
         setReg("Stats/Auto add points", false)
         clearGoal()
