@@ -529,7 +529,7 @@ local Config = {
         Settle = 0.5, SettleMin = 0.15, -- s between arriving at a giver and asking: starts as before, gets shorter while the first question works
         AskFrom = 800,    -- studs: from no farther than this is it tested whether the server takes the quest without the flight to its giver
         OtherWait = 4,    -- s a camp has to stay empty after your last kill before the same giver's other quest fills the time
-        OtherLevel = 0.9, -- and that quest must be at least this share of the level of your best one
+        OtherLevel = 0.95, -- and that quest must be at least this share of the level of your best one (further down the steps of a quest line are too far apart)
     },
 
     RemoteLogRatePerSecond = 3,
@@ -4344,9 +4344,10 @@ function Farm.patrol(mobName)
         pt = { mob = mobName, seen = {}, rounds = 0 }
         Farm.pt = pt
     end
-    -- 9.2n: a quest attempt replaces this flight with its own. 9.2m took that for "still flying there" and stood beside the
-    -- giver until an enemy showed up: seconds per quest, and for ever where the camp is not loaded from the giver
-    if pt.pos and not (State.goal and State.goal.key == "spawn") then pt.pos = nil end
+    -- 9.2n: this flight can be gone: a quest attempt replaced it with its own, or you died on the way. 9.2m took that for "still
+    -- flying there" and stood beside the giver until an enemy showed up: seconds per quest, and for ever where the camp is not
+    -- loaded from there. A flight of yours (a teleport, a fruit) is let finish first
+    if pt.pos and not State.goal then pt.pos = nil end
     if pt.pos then
         if (hrp.Position - pt.pos).Magnitude > 40 + State.height then return end -- still flying there
         pt.arrived = pt.arrived or now
@@ -4693,7 +4694,7 @@ end
 -- the same flight to the giver leads to enemies that are there. Only when q's camp will stay empty (learned, Farm.camps),
 -- for a quest line that has another step near your level, and only while enough of its enemies are in view.
 function QuestDB.otherFor(q)
-    local LF, now, c = Config.LevelFarm, os.clock(), Farm.camps[X.baseName(q.mob)]
+    local LF, now, c, level = Config.LevelFarm, os.clock(), Farm.camps[X.baseName(q.mob)], Res.Level() or 0
     local since = c and (c.emptyT or (c.alive > 0 and now)) -- the last look is up to half a second old
     if not (since and c.back) or c.back - (now - since) < LF.OtherWait then return nil end
     local alive, folder = {}, Res.Enemies()
@@ -4707,12 +4708,20 @@ function QuestDB.otherFor(q)
     local best
     for _, o in ipairs(QuestDB.entries) do
         local key = QuestDB.keyOf(o)
-        if o.quest == q.quest and o ~= q and o.count ~= 1 and o.minLevel <= q.minLevel and o.minLevel >= q.minLevel * LF.OtherLevel and not Farm.skip[key]
+        if o.quest == q.quest and o ~= q and o.count ~= 1 and o.minLevel <= math.min(q.minLevel, level) and o.minLevel >= q.minLevel * LF.OtherLevel and not Farm.skip[key]
             and now > (QuestDB.pauseUntil[key] or 0) and (alive[X.baseName(o.mob)] or 0) >= math.min((o.count or 8) / 2, 4) and (not best or o.minLevel > best.minLevel) then
             best = o
         end
     end
     return best, c.back - (now - since)
+end
+-- 9.2n: and back to the best quest (q) before the other one (o) is done: when o's camp has nobody left (another player was
+-- faster), q's is alive again and less than half of o is done. Every farm tick: only the counts of the mobspots loop
+function QuestDB.otherDry(q, o)
+    local alive = Farm.alive
+    if not alive or (alive[X.baseName(o.mob)] or 0) > 0 or (alive[X.baseName(q.mob)] or 0) == 0 then return false end
+    local done, need = X.questProgress(QuestDB.text())
+    return not (done and need) or done < need / 2
 end
 -- Runs inside its own thread. Returns true once the quest is open.
 -- 9.2n: run.note keeps what was tried and what the server answered, for the reason line (QuestDB.failText); run.untilT is how
@@ -4850,6 +4859,7 @@ function QuestDB.take(q, run)
             QuestDB.farOk = math.max(QuestDB.farOk or 0, d or 0)
             return true
         end
+        if not alive() then return false end -- cut short (a Christmas job, a raid, a death): that is no refusal
         QuestDB.remoteOk = false
         if d then QuestDB.farNo, QuestDB.farOk = math.min(QuestDB.farNo or math.huge, d), math.min(QuestDB.farOk or 0, d * 0.7) end
         note.asked, note.answer = 0, nil -- an answer from far away explains nothing
@@ -5008,8 +5018,11 @@ function QuestDB.keep(q)
     if st == "yes" then QuestDB.reason = nil end -- 9.2n: it is open, however it was taken
     -- 9.2n: the giver's other quest, taken on purpose (QuestDB.otherFor): finish it
     if QuestDB.other and st == "wrong" and other and QuestDB.keyOf(other) == QuestDB.keyOf(QuestDB.other) then
-        QuestDB.reason = nil
-        return false, other
+        if not QuestDB.otherDry(q, other) then
+            QuestDB.reason = nil
+            return false, other
+        end
+        Log.add("quest", string.format("nobody of %s is left and %s are back: dropping %s for the better quest", other.mob, q.mob, QuestDB.keyOf(other)))
     end
     local due
     if st == nil then
@@ -5321,6 +5334,7 @@ startLoop("mobspots", 0.5, function()
             alive[name] = (alive[name] or 0) + 1
         end
     end
+    Farm.alive = alive
     if Farm.watchCamps then Farm.watchCamps(alive, os.clock()) end
     if os.clock() - (Farm.spotsT or 0) > 60 then
         Farm.spotsT = os.clock()
