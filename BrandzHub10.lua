@@ -25794,7 +25794,9 @@ miscTab.Dropdown("Speed", { "250", "275", "320", "325", "350", "375" }, tostring
     local n = tonumber(v)
     if not n then return end
     State.speed, State.ws = n, n
-    X.rbForget("you chose " .. n) -- your choice counts, not what an earlier pull-back lowered it to
+    -- your choice counts, not what an earlier pull-back lowered it to; 9.2n: saved settings that load are no new choice (with
+    -- Auto-load saved settings on, every start dropped what the pull-backs had taught)
+    if not X.settingsLoad then X.rbForget("you chose " .. n) end
     if State.goal then State.goal.speed = n end
     for _, key in ipairs({ "Farm/Travel speed (uncalibrated)", "Player/Walk speed value" }) do
         local e = X.regFind(key)
@@ -26001,7 +26003,10 @@ miscTab.Button("Unload hub", function() if GENV.BFHub then GENV.BFHub.Unload() e
             return
         end
         if onlyIfAutoload and data.autoload ~= true then return end
-        local n = apply(data.values)
+        X.settingsLoad = true
+        local okA, n = pcall(apply, data.values)
+        X.settingsLoad = nil
+        if not okA then Log.add("err", "settings: " .. tostring(n)) return end
         notify("Settings", "Applied " .. n .. " value(s).", "ok")
     end
     miscTab.Button("Save settings", function()
