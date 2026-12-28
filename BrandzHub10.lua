@@ -3510,6 +3510,15 @@ function X.fetchRoot(now)
     end
     return nil
 end
+-- what this server showed about pulling, for the reports
+function X.pullText()
+    local now = os.clock()
+    local function studs(d) return d and string.format("%.0f studs", d) or "-" end
+    return string.format("pulling mobs: %s | counts on the server: %s | put back %d times; from its own place the farthest that stayed: %s, the nearest that did not: %s, limit now: %s | short trips: %d, %d brought one back",
+        not State.bring and "off" or Farm.pullBad and string.format("off for %.0f s more, it moved nothing here", math.max((Farm.pullBadT or now) - now, 0))
+            or Farm.pullGlide and "in small steps, jumps moved nothing here" or "in jumps",
+        Farm.pullOK and "yes" or Farm.pullProof and "seen earlier" or "not seen yet", X.hold.back or 0, studs(K.ok), studs(K.bad), K.bad and studs(X.pullLimit(now)) or "none", K.n, K.got)
+end
 end
 local function bringMobs(mobName, target)
     local folder, now = Res.Enemies(), os.clock()
@@ -12983,6 +12992,7 @@ X.selfTest["hitting"] = function(report, opts)
     if X.tally.text then report("info", X.tally.text) end
     if X.tally.on >= 5 then report("info", (X.tally.text and "since then, " or "") .. X.tallyText()) end
     if not X.tally.text and X.tally.on < 5 then report("info", "hitting: no numbers yet, farm for a minute and run this test again") end
+    report("info", X.pullText())
     if not opts.live then
         report("info", "live hit test skipped: it needs permission to send hit calls")
         return
@@ -25533,8 +25543,7 @@ end)()
         add("damage/s: %s", #rates > 0 and table.concat(rates, " | ") or "not measured")
         add("by distance (this session): %s | %s", X.mhBands(false), X.mhText())
         for _, shape in pairs(X.fast.shapes or {}) do add("call seen: %s", string.sub(shape, 1, 300)) end
-        add("pulling: %s | isnetworkowner %s | quest window: %s", Farm.pullBad and "does nothing here" or (Farm.pullProof and "works" or "not proven"),
-            type(isnetworkowner) == "function" and "yes" or "no", QuestDB.win and QuestDB.win.title.Parent and QuestDB.win.title:GetFullName() or "not found")
+        add("%s | isnetworkowner %s | quest window: %s", X.pullText(), type(isnetworkowner) == "function" and "yes" or "no", QuestDB.win and QuestDB.win.title.Parent and QuestDB.win.title:GetFullName() or "not found")
         if not QuestDB.win then
             -- texts that could be the quest window, so its real place can be read from this report
             local pg, n = LocalPlayer:FindFirstChild("PlayerGui"), 0

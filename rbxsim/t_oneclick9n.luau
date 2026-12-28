@@ -180,6 +180,28 @@ addTest("bring 9.2n: middle of the camp, limits, walking speed", function(H, reg
     slow = 0
     for _, s in ipairs(st) do if s.model.Parent and D(s.hum)._props.Health > 0 and D(s.hum)._props.WalkSpeed ~= 16 then slow = slow + 1 end end
     check("Bring off: the pulled enemies have their walking speed back", pulled > 0 and slow == 0, string.format("%d were pulled, %d without", pulled, slow))
+    -- two enemies put back within 6 s teach how far is too far, and free the ones that were left alone until then
+    B.fresh(H)
+    local a, b, zero = st[1].model, st[5].model, V3(0, 0, 0)
+    X.hold.leash[a] = os.clock() + 60
+    X.pullFailed(a, zero, V3(50, 0, 0), zero, os.clock())
+    check("one enemy put back proves nothing: no limit, the one left alone stays so", X.pullLimit(os.clock()) == nil and X.leashed(a, os.clock()))
+    X.pullFailed(b, zero, V3(48, 0, 0), zero, os.clock())
+    local lim = X.pullLimit(os.clock())
+    check("the second one sets the limit, and nobody is left alone any more", lim ~= nil and lim > 40 and lim < 48 and not X.leashed(a, os.clock()), tostring(lim))
+    local text = X.pullText()
+    check("report: the pulling line names the distance and the limit", string.find(text, "the nearest that did not: 48 studs", 1, true) ~= nil and string.find(text, "limit now: 43 studs", 1, true) ~= nil, text)
+    -- how far hits count: names of the last half second are not judged, their HP loss may still be on its way
+    B.fresh(H)
+    local f, M = X.fast, X.mh
+    X.mhTick(1000) -- a clock of its own, nothing else runs in between
+    f.sent[0], f.hurtN[0], f.sent[1], f.sent2[7] = 100, 100, 30, 30 -- 100 names nearer than 10 studs, all hurt; 30 at 14 to 16, none
+    X.mhTick(1003)
+    X.mhTick(1003.6)
+    f.sent[1], f.sent2[5] = f.sent[1] + 10, 10 -- just walked up to 10 to 12 studs
+    X.mhTick(1005.1)
+    check("hit distance: the nearest place where names brought nothing, not the enemies that came just now", M.cut == 14, tostring(M.cut))
+    check("hit distance: your own height still goes by the safe edge", X.mhEdge ~= nil and X.mhEdge() == 10, tostring(X.mhEdge and X.mhEdge()))
     SIM.clearMobs()
     B.fresh(H)
 end)
