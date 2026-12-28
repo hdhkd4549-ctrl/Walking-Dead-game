@@ -81,6 +81,30 @@
     allows 200; 9.2k needed fewer. 32 self-contained sections are now do ... end blocks: 157 locals at -O0, room for 40
     more. Nothing else changed. Check before each release: luau-compile -O0 --null BrandzHub10.lua.
 
+    9.2n from the user's 9.2m report ("fix everything with the delivery, Christmas event", "the talking to the NPCs
+    doesn't work", "work on the hitting attack", "improve the lag back, anti-lag, the flying", "make it fly to the
+    destination", "it doesn't hit all NPCs when One Click is on, when it's grinding, make it faster") and a friend's
+    ("doesn't let you in the chimney", "it just starts flying you to nowhere", a level 12 account without quests).
+    Christmas: you are held in the chimney's mouth until the game takes you in (9.2m let go there and you fell under the
+    roof), then the house is done for you: dialogue, Give Gift, fights, the fireplace; also when you walked in by hand
+    ("Do the house for me", lets go when you move). Farms and the flight to the North Pole wait while you are in a house.
+    Sea: Start and Auto sea event fly YOU 120 studs over the water to the danger zone, hold there, look round, fight and
+    come back; "How to get there" > "Sail the boat" is the old way. Low levels: islands that have not loaded are waited
+    for, exact spawn names ("Bandit" also matched Desert Bandit's spawns: a flight to nowhere), Config.FirstSeaQuests (27
+    quests, level 1 to 650, from public scripts, unverified; two places for the Skylands), a team is joined when the game
+    asks for one, and every reason for standing still is in the status line. The farm no longer stays beside the giver
+    when the camp is not loaded from there or after a death on the way, asks sooner once that works, and from the camp
+    where the server allows it. One Click: the level 150 boost falls back to normal quests when it brings no kills.
+    Flying: one pull-back by the server lowers the speed at that place for a while (X.rb), start and stop are ramped;
+    settings that load by themselves keep the learned speed; Misc > Performance > "Anti-lag (one tap)", off by default. A
+    farm on the Submerged Island stays down there. Hitting: the storm finds its place and pace faster, comes back after a
+    pause of the server, a target that cannot be hurt is skipped, pulls that move nothing are tried in small steps and
+    then left for 5 minutes, not for good; how far hits count is learned in steps of 2 studs; a line a minute in the
+    Console ("hitting, last N s"). One Click hits the whole camp: it starts in the camp's middle, fetches enemies too far
+    away to be yours (X.fetchPick), learns how far from its own place the server lets an enemy stand (X.pullLimit), and
+    Freeze mobs no longer holds the ones that would have walked to you or drags back the ones the server took away. Again
+    rbxsim only: its server rules are inventions, none of this ran in Roblox.
+
     STATUS - read before trusting any game-specific feature
     * Generic features (UI, ESP, movement, teleport spots, server tools, remote logger)
       use only public Roblox APIs and no Blox Fruits data.
@@ -113,7 +137,7 @@ local GENV = (type(getgenv) == "function" and getgenv()) or _G
 if type(GENV.BFHub) == "table" and type(GENV.BFHub.Unload) == "function" then
     pcall(GENV.BFHub.Unload)
 end
-local VERSION = "9.2m"
+local VERSION = "9.2n"
 
 -- Executor capabilities, each feature-detected (Delta builds differ).
 local Cap = {
