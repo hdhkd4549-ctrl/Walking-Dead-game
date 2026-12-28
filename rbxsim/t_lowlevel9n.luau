@@ -291,6 +291,7 @@ function W.fresh(level, team, at)
     Farm.wet.cells = {}
     -- 9.2n's own memory
     Q.fails, Q.picked, Q.reason, Q.short, Q.fell, Q.diedOnWay = {}, {}, nil, nil, 0, nil
+    Q.farOk, Q.farNo, Q.settle = nil, nil, nil
     Farm.whyTold, Farm.reason, Farm.qRetryKey, Farm.loadLook, Farm.farToldT = {}, nil, nil, nil, nil
     Farm.menuT, Farm.teamT, Farm.teamTries, Farm.teamAnswer, Farm.deaths = nil, nil, nil, nil, 0
     OC.boostTold, OC.trial, OC.boostOff, OC.deaths = nil, nil, nil, 0
@@ -600,7 +601,7 @@ run("low level: One Click's boost and what happens when it does not work (9.2n)"
     srv.boostExp = 1
     local m2 = #SIM.hubLog
     -- the level comes while a quest attempt is under way, before its flight: it must not take him back to its giver
-    Q.remoteTries, Q.remoteOk = 0, nil
+    Q.remoteTries, Q.remoteOk, Q.farOk, Q.farNo = 0, nil, nil, nil
     local under = W.till(90, function() return Farm.qRun ~= nil and tostring(Farm.status):find("from here", 1, true) ~= nil end)
     SIM.level.Value = retry
     t = W.till(90, function() return (srv.kills["Sky Bandit"] or 0) >= 1 end)

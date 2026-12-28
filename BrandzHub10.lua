@@ -546,8 +546,6 @@ local Config = {
         -- 9.2n faster quests, my choice as well
         Settle = 0.5, SettleMin = 0.15, -- s between arriving at a giver and asking: starts as before, gets shorter while the first question works
         AskFrom = 800,    -- studs: from no farther than this is it tested whether the server takes the quest without the flight to its giver
-        OtherWait = 4,    -- s a camp has to stay empty after your last kill before the same giver's other quest fills the time
-        OtherLevel = 0.95, -- and that quest must be at least this share of the level of your best one (further down the steps of a quest line are too far apart)
     },
 
     RemoteLogRatePerSecond = 3,
@@ -4274,8 +4272,7 @@ function Farm.tail()
     if not State.levelFarm or State.raidMode then return "" end
     local b = Farm.boost
     if b then return string.format(" | level %.0f boost, no quest on purpose", b.minLevel or 0) end
-    local o = QuestDB.other
-    return QuestDB.reason and (" | no quest: " .. (QuestDB.short or "see Console")) or (o and (" | quest " .. o.quest .. " #" .. tostring(o.index) .. " until the others are back")) or ""
+    return QuestDB.reason and (" | no quest: " .. (QuestDB.short or "see Console")) or ""
 end
 -- 9.2n: is anything of the island at pos loaded yet: an NPC or an enemy within 700 studs (looked at twice a second)
 function Farm.loadedAt(pos)
@@ -4745,40 +4742,6 @@ function QuestDB.farAsk(d)
     if d <= (QuestDB.farOk or 0) * 1.1 then return true end
     return (QuestDB.remoteTries or 0) < 2 and d <= Config.LevelFarm.AskFrom and d < (QuestDB.farNo or math.huge) * 0.6
 end
--- 9.2n: the giver's other quest, to fill the time while the camp of the best one (q) is empty. Asked when the next quest is
--- due. Your kills empty a whole camp at once now, and a quest that starts on an empty camp waits for it: with the other quest
--- the same flight to the giver leads to enemies that are there. Only when q's camp will stay empty (learned, Farm.camps),
--- for a quest line that has another step near your level, and only while enough of its enemies are in view.
-function QuestDB.otherFor(q)
-    local LF, now, c, level = Config.LevelFarm, os.clock(), Farm.camps[X.baseName(q.mob)], Res.Level() or 0
-    local since = c and (c.emptyT or (c.alive > 0 and now)) -- the last look is up to half a second old
-    if not (since and c.back) or c.back - (now - since) < LF.OtherWait then return nil end
-    local alive, folder = {}, Res.Enemies()
-    for _, m in ipairs(folder and folder:GetChildren() or {}) do
-        if enemyOk(m) then
-            local name = X.baseName(m.Name)
-            alive[name] = (alive[name] or 0) + 1
-        end
-    end
-    if (alive[X.baseName(q.mob)] or 0) > 0 then return nil end
-    local best
-    for _, o in ipairs(QuestDB.entries) do
-        local key = QuestDB.keyOf(o)
-        if o.quest == q.quest and o ~= q and o.count ~= 1 and o.minLevel <= math.min(q.minLevel, level) and o.minLevel >= q.minLevel * LF.OtherLevel and not Farm.skip[key]
-            and now > (QuestDB.pauseUntil[key] or 0) and (alive[X.baseName(o.mob)] or 0) >= math.min((o.count or 8) / 2, 4) and (not best or o.minLevel > best.minLevel) then
-            best = o
-        end
-    end
-    return best, c.back - (now - since)
-end
--- 9.2n: and back to the best quest (q) before the other one (o) is done: when o's camp has nobody left (another player was
--- faster), q's is alive again and less than half of o is done. Every farm tick: only the counts of the mobspots loop
-function QuestDB.otherDry(q, o)
-    local alive = Farm.alive
-    if not alive or (alive[X.baseName(o.mob)] or 0) > 0 or (alive[X.baseName(q.mob)] or 0) == 0 then return false end
-    local done, need = X.questProgress(QuestDB.text())
-    return not (done and need) or done < need / 2
-end
 -- Runs inside its own thread. Returns true once the quest is open.
 -- 9.2n: run.note keeps what was tried and what the server answered, for the reason line (QuestDB.failText); run.untilT is how
 -- long QuestDB.keep waits for this attempt (a far island takes longer than the 120 s one attempt had)
@@ -4801,7 +4764,7 @@ function QuestDB.take(q, run)
         return false
     end
     -- returns true, false, or nil when nothing on screen can tell (the answer itself proves nothing: seen "3" both ways)
-    local function ask()
+    local function ask(how) -- how: from where or how soon, for the Console (9.2n)
         QuestDB.asked = QuestDB.asked + 1
         note.asked = note.asked + 1
         local ok, res = invokeCommF(Config.Commands.StartQuest, q.quest, q.index)
@@ -4816,7 +4779,7 @@ function QuestDB.take(q, run)
                 if QuestDB.findWindow(q.mob) then open = true break end
             end
         end
-        QuestDB.last = string.format("%s -> %s (answer %s)", name, open and "accepted" or (open == nil and "no window seen" or "refused"), note.answer)
+        QuestDB.last = string.format("%s -> %s (answer %s), asked %s", name, open and "accepted" or (open == nil and "no window seen" or "refused"), note.answer, how)
         Log.add("quest", QuestDB.last)
         return open
     end
@@ -4868,7 +4831,7 @@ function QuestDB.take(q, run)
         waitFor(S.t)
         for i = 1, 2 do
             if not alive() then return false end
-            local open = ask()
+            local open = ask(i == 1 and string.format("%.2f s after arriving", S.t) or "a second time")
             if open == nil then QuestDB.blind = true end
             if open then
                 QuestDB.blind = false
@@ -4910,7 +4873,7 @@ function QuestDB.take(q, run)
     if QuestDB.farAsk(d) then
         Farm.status = "Asking for quest " .. name .. " from here"
         QuestDB.remoteTries = (QuestDB.remoteTries or 0) + 1
-        if ask() then
+        if ask(d and string.format("%.0f studs from the giver", d) or "from here, his place is not known") then
             QuestDB.remoteOk, QuestDB.remoteTries = true, 0
             QuestDB.farOk = math.max(QuestDB.farOk or 0, d or 0)
             return true
@@ -5076,14 +5039,6 @@ function QuestDB.keep(q)
     local st, other = QuestDB.check(q)
     local key = QuestDB.keyOf(q)
     if st == "yes" then QuestDB.reason = nil end -- 9.2n: it is open, however it was taken
-    -- 9.2n: the giver's other quest, taken on purpose (QuestDB.otherFor): finish it
-    if QuestDB.other and st == "wrong" and other and QuestDB.keyOf(other) == QuestDB.keyOf(QuestDB.other) then
-        if not QuestDB.otherDry(q, other) then
-            QuestDB.reason = nil
-            return false, other
-        end
-        Log.add("quest", string.format("nobody of %s is left and %s are back: dropping %s for the better quest", other.mob, q.mob, QuestDB.keyOf(other)))
-    end
     local due
     if st == nil then
         if QuestDB.gotKey == key and now - (QuestDB.lookT or -1e9) > 8 and not QuestDB.looking then
@@ -5100,15 +5055,6 @@ function QuestDB.keep(q)
     end
     -- 9.2n: the wait after a refusal is for that quest only: a level-up to another one asks at once
     if not due or (now < (Farm.qRetry or 0) and (Farm.qRetryKey == nil or Farm.qRetryKey == key)) then return false, other end
-    if st then
-        local o, wait = nil, nil
-        if st == "no" and not QuestDB.reason then o, wait = QuestDB.otherFor(q) end
-        if o and not QuestDB.other then
-            Log.add("quest", string.format("%s will be back in about %.0f s: doing %s #%s (%s) of the same giver until then", q.mob, wait, o.quest, tostring(o.index), o.mob))
-        end
-        QuestDB.other = o
-        if o then q, key = o, QuestDB.keyOf(o) end
-    end
     local run = { untilT = now + 120 }
     Farm.qRun, Farm.qRunT = run, now
     Farm.target = nil
@@ -5386,42 +5332,12 @@ end
 Farm.loadSpots()
 startLoop("mobspots", 0.5, function()
     local folder = Res.Enemies()
-    local alive = {} -- 9.2n: living ones per kind, for Farm.watchCamps
-    for _, m in ipairs(folder and folder:GetChildren() or {}) do
-        if enemyOk(m) then
-            Farm.remember(m)
-            local name = X.baseName(m.Name)
-            alive[name] = (alive[name] or 0) + 1
-        end
-    end
-    Farm.alive = alive
-    if Farm.watchCamps then Farm.watchCamps(alive, os.clock()) end
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do if enemyOk(m) then Farm.remember(m) end end
     if os.clock() - (Farm.spotsT or 0) > 60 then
         Farm.spotsT = os.clock()
         Farm.saveSpots()
     end
 end)
--- 9.2n: how long a camp stays empty after your last kill there, per mob (X.baseName): from the kill that emptied it to the
--- first enemy back. Seen twice a second by the loop above; a camp that only unloaded counts for nothing.
-Farm.camps = {}
-function Farm.watchCamps(alive, now)
-    for mob, kills in pairs(Farm.killsBy) do
-        local c, n = Farm.camps[mob], alive[mob] or 0
-        if not c then
-            c = { alive = 0, kills = 0 }
-            Farm.camps[mob] = c
-        end
-        if n == 0 and c.alive > 0 then
-            c.emptyT = kills > c.kills and now or nil
-        elseif n > 0 and c.emptyT then
-            local gap = now - c.emptyT
-            c.back = c.back and c.back * 0.6 + gap * 0.4 or gap
-            c.emptyT = nil
-        end
-        if n > 0 then c.kills = kills end
-        c.alive = n
-    end
-end
 -- the farm may never hang: restart its loop if it has not ticked for 5 seconds
 startLoop("farmwatch", 1, function()
     if farmActive() and (not Loops.farm or os.clock() - (Farm.beat or 0) > 5) then
@@ -5493,6 +5409,8 @@ function Farm.levelLines()
     if #later > 0 then add("warn", "paused: " .. table.concat(later, "; ")) end
     add("info", "One Click boost: " .. (X.ocBoostText and X.ocBoostText(level) or "not available"))
     add(QuestDB.reason and "warn" or "info", "why no quest: " .. (QuestDB.reason or "no failed attempt since the last accepted quest"))
+    add("info", string.format("asking for quests: %.2f s after arriving at the giver | without flying to him: %s%s", QuestDB.settle and QuestDB.settle.t or Config.LevelFarm.Settle,
+        (QuestDB.farOk or 0) > 0 and string.format("works from %.0f studs", QuestDB.farOk) or "not seen to work", QuestDB.farNo and string.format(", refused from %.0f studs", QuestDB.farNo) or ""))
     add("info", string.format("farm by level: %s | status: %s | last reason: %s", State.levelFarm and "ON" or "off", tostring(Farm.status), tostring(Farm.reason)))
     return out
 end
