@@ -3336,17 +3336,22 @@ end
 function X.pullFailed(m, home, spot, back, now)
     local d = (spot - home).Magnitude
     -- so near its own place it is something else; and the server's leash sets it back toward its own place
-    if d < 12 or (back - home).Magnitude > d * 0.6 then return end
+    if d < 12 or (back - home).Magnitude > d * 0.6 then return false end
     if m == K.probe then K.probe = nil end
     if now - (K.tripT[m] or -1e9) < 8 then K.offT[m] = now + 60 end
     if (K.ok or 0) >= d then K.ok = nil end
     if K.bad and now - K.badT > 6 and K.badN < 2 then K.bad, K.badN = nil, 0 end -- a single one long ago
+    local was = X.pullLimit(now)
     K.bad, K.badN, K.badT = math.min(K.bad or math.huge, d), (K.badN or 0) + 1, now
+    -- learned something: the ones left alone until now were pulled too far, and may be pulled again as far as is allowed
+    local lower = K.badN >= 2 and (not was or X.pullLimit(now) < was - 1)
+    if lower then table.clear(X.hold.leash) end
     if K.badN == 2 then
         K.probeT = now + 60
         Log.add("farm", string.format("bring: %s was put back from %.0f studs away from its own place (the server keeps it near its spawn): only what may stand together is pulled now, at most %.0f studs",
             X.baseName(m.Name), d, X.pullLimit(now) or d))
     end
+    return lower
 end
 -- the enemy that may be pulled past the limit: one a minute. Stays it 3 s, the limit was wrong or is gone
 function X.pullProbe(m, now)
@@ -3524,8 +3529,8 @@ local function bringMobs(mobName, target)
             end
             pull = { origin = r.Position, t0 = now }
             Farm.pulled[m] = pull
-            if prev and prev.set and X.homeOf(m) then X.pullFailed(m, X.homeOf(m), prev.set, r.Position, now) end
-            if prev and X.pullBack(m, prev, pull, now) then return nil end
+            local taught = prev and prev.set and X.homeOf(m) and X.pullFailed(m, X.homeOf(m), prev.set, r.Position, now)
+            if prev and X.pullBack(m, prev, pull, now, taught) then return nil end
         end
         local from = pull.set or r.Position
         if Farm.pullGlide and (spot - from).Magnitude > 80 * dt then spot = from + (spot - from).Unit * 80 * dt end
@@ -3943,13 +3948,14 @@ function X.holdRelease()
     for _, pull in pairs(Farm.pulled) do X.pullCollide(pull) end
 end
 -- a pulled mob found away from where it was put: counted; three times within 6 s and it stays where the server keeps it
-function X.pullBack(m, prev, pull, now)
+-- 9.2n: not the one that showed how far is too far (taught, X.pullFailed): it is pulled less far from now on
+function X.pullBack(m, prev, pull, now, taught)
     local H = X.hold
     H.back = H.back + 1
     pull.cc, pull.ws, pull.hum = prev.cc, prev.ws, prev.hum
     H.backs = H.backs or setmetatable({}, { __mode = "k" })
     local B = H.backs[m]
-    B = { n = (B and now - B.t < 6) and B.n + 1 or 1, t = now }
+    B = { n = (B and now - B.t < 6 and not taught) and B.n + 1 or 1, t = now }
     H.backs[m] = B
     if B.n < 3 then return false end
     H.leash[m], H.leashN = now + 60, H.leashN + 1
@@ -4075,7 +4081,7 @@ end
 -- (X.mhReach) and the hover stays inside it (X.standoff). Every 20 s (doubling up to 2 min while nothing changes) the whole
 -- range is named again for 1.5 s; HP lost out there lifts the limit. It starts with the whole range: the user's report
 -- shows hits counting from 8 studs, and an open server must not lose its far hits while the bands fill.
-X.mh = { cut = nil, cutB = nil, s0 = {}, h0 = {}, winT = -1e9, probeUntil = -1e9, probeAt = 0, gap = 20, pS = nil, pH = nil, l0 = nil }
+X.mh = { cut = nil, cutB = nil, s0 = {}, h0 = {}, s2 = {}, winT = -1e9, probeUntil = -1e9, probeAt = 0, gap = 20, pS = nil, pH = nil, l0 = nil }
 do
 local function mhCopy(t)
     local c = {}
@@ -4085,14 +4091,25 @@ end
 function X.mhJudge(now)
     local M, f = X.mh, X.fast
     local nearS, nearH = 0, 0
+    -- 9.2n: names of the last half second do not count: their HP loss may still be on its way. Enemies that had just walked
+    -- up to 12 studs were judged a tenth of a second after the first call that reached them (sim)
+    local old = M.old
+    if not old then return end
     for b = 0, 9 do
-        local sN = (f.sent[b] or 0) - (M.s0[b] or 0)
+        local sN = (old.s[b] or 0) - (M.s0[b] or 0)
         local hN = (f.hurtN[b] or 0) - (M.h0[b] or 0)
         if nearS >= 20 and nearH > 0 and sN > 0 and hN == 0 and sN * nearH / nearS >= 5 and (not M.cutB or b < M.cutB) then
-            M.cutB, M.cut = b, b * 10
+            -- 9.2n: from the nearest place in this band where one was named, in steps of 2 studs. Nobody stood nearer in these
+            -- 5 s, so nothing is known about it: with the band's edge, enemies at 10 to 12 studs were left out where hits
+            -- count to 12 (sim)
+            local cut = b * 10
+            for i = b * 5, b * 5 + 4 do
+                if (old.s2[i] or 0) > (M.s2[i] or 0) then cut = i * 2 break end
+            end
+            M.cutB, M.cut = b, cut
             M.probeAt, M.gap = now + 20, 20
             Log.add("info", string.format("multi-hit: enemies %d+ studs from you were named %d times in 5 s and none lost HP (nearer ones did %d of %d times): "
-                .. "the calls name only enemies nearer than %d studs now, and the full range again for 1.5 s every %d s", b * 10, sN, nearH, nearS, b * 10, M.gap))
+                .. "the calls name only enemies nearer than %d studs now, and the full range again for 1.5 s every %d s", cut, sN, nearH, nearS, cut, M.gap))
             return
         end
         nearS, nearH = nearS + sN, nearH + hN
@@ -4100,11 +4117,14 @@ function X.mhJudge(now)
 end
 function X.mhTick(now)
     local M, f = X.mh, X.fast
+    if now - (M.lookT or -1e9) >= 0.5 then
+        M.lookT, M.old, M.new = now, M.new, { s = mhCopy(f.sent), s2 = mhCopy(f.sent2) } -- old: half a second to a second ago
+    end
     if M.pS and now > M.probeUntil + 0.6 then
         local hurt, named = 0, 0
-        for b = M.cutB or 10, 9 do
-            hurt = hurt + (f.hurtN[b] or 0) - (M.pH[b] or 0)
-            named = named + (f.sent[b] or 0) - (M.pS[b] or 0)
+        for i = math.floor((M.cut or 100) / 2), 49 do
+            hurt = hurt + (f.hurt2[i] or 0) - (M.pH[i] or 0)
+            named = named + (f.sent2[i] or 0) - (M.pS[i] or 0)
         end
         if hurt > 0 then
             Log.add("info", string.format("multi-hit: enemies %d+ studs from you lost HP again (%d times in the check): the calls name the whole range again", M.cut or 0, hurt))
@@ -4114,15 +4134,20 @@ function X.mhTick(now)
         end
         M.pS, M.pH = nil, nil
         M.probeAt = now + M.gap
-        M.s0, M.h0, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), now
+        M.s0, M.h0, M.s2, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), mhCopy(f.sent2), now
     end
     if M.cut and not M.pS and now >= M.probeAt then
-        M.pS, M.pH, M.probeUntil = mhCopy(f.sent), mhCopy(f.hurtN), now + 1.5
+        M.pS, M.pH, M.probeUntil = mhCopy(f.sent2), mhCopy(f.hurt2), now + 1.5
     end
     if now - M.winT >= 5 then
         if not M.pS then X.mhJudge(now) end
-        M.s0, M.h0, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), now
+        M.s0, M.h0, M.s2, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), mhCopy(f.sent2), now
     end
+end
+-- the distance your own height goes by (X.standoff): the safe edge of the band. nil: nothing learned
+function X.mhEdge()
+    local M = X.mh
+    return M.cut and (M.cutB and M.cutB * 10 or M.cut) or nil
 end
 -- the reach a sender may name enemies in: the whole range until a band is shown to be out of reach, and during a check
 function X.mhReach(range)
@@ -10411,7 +10436,7 @@ end
 -- ============================================================================
 X.fast = { hit = nil, pre = nil, recentPre = nil, ctrl = nil, ctrlT = 0, lastReal = 0, last = 0, method = "none",
     stand = 1, speed = 5, phase = "find", plan = {}, round = {}, best = nil, goodT = 0, trialT = 0, trialTime = 0, trialDmg = 0, stepT = 0, idle = 0,
-    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hurtN = {}, hits = 0,
+    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hurtN = {}, sent2 = {}, hurt2 = {}, hits = 0,
     hurtBy = setmetatable({}, { __mode = "k" }), nHit = 0, sendT = -1e9 }
 -- where to stand: height above the mob (never more than your own setting), and how far extra targets may be
 X.stands = {
@@ -10451,17 +10476,18 @@ end
 -- X.standoff holds you lower anyway, so the try "worked" without going up, and the storm ended on the highest stand. When the
 -- distance was then forgotten, that was 25 studs, where nothing landed (sim, after a flight back from the quest giver)
 function X.standOpen(i)
-    local cut = X.mh and X.mh.cut
+    local cut = X.mhEdge()
     return not cut or math.min(State.height, X.stands[i].stand or State.height) < cut
 end
 function X.standoff()
     local c = X.stands[X.fast.stand]
     local height = math.min(State.height, c.stand or State.height)
     -- 9.2l: never above the distance the server was shown to ignore (X.mh)
-    local cap = X.mh and X.mh.cut and math.max(X.mh.cut - 3, 4) or math.huge
+    local cut = X.mhEdge()
+    local cap = cut and math.max(cut - 3, 4) or math.huge
     -- 9.2n: a stand nearer than that distance stays as it is: 7 studs instead of 8 landed no more hits and put you into the
     -- enemies' reach (sim)
-    if c.stand then return (cap < math.huge and c.stand < X.mh.cut) and height or math.min(height, cap), c.side end
+    if c.stand then return (cut and c.stand < cut) and height or math.min(height, cap), c.side end
     -- highest stand: still in hit range, so losing HP only means going up a little and hitting on
     return math.min(height + X.guard.lift + (X.guard.dodge and 10 or 0), math.max(height, 45), cap), false
 end
@@ -11367,9 +11393,10 @@ function X.watchDamage(now)
                 f.hurtAll = (f.hurtAll or 0) + 1 -- 9.2n: HP drops of any enemy (X.stuckTarget)
                 local root = rec and rec.root.Parent == m and rec.root or m:FindFirstChild("HumanoidRootPart")
                 if hrp and root then
-                    local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
+                    local d = (root.Position - hrp.Position).Magnitude
+                    local b, b2 = math.min(math.floor(d / 10), 9), math.min(math.floor(d / 2), 49)
                     f.byDist[b] = (f.byDist[b] or 0) + hp - math.max(hum.Health, 0)
-                    f.hurtN[b] = (f.hurtN[b] or 0) + 1
+                    f.hurtN[b], f.hurt2[b2] = (f.hurtN[b] or 0) + 1, (f.hurt2[b2] or 0) + 1
                 end
                 local pull = Farm.pulled[m] or (m == Farm.target and Farm.targetPulled) or nil
                 if pull then
@@ -11770,8 +11797,9 @@ function X.sendHit(target, reach)
         end
         f.sentT[m] = now
         if hrp then
-            local b = math.min(math.floor((list[i].part.Position - hrp.Position).Magnitude / 10), 9)
-            f.sent[b] = (f.sent[b] or 0) + 1
+            local d = (list[i].part.Position - hrp.Position).Magnitude
+            local b, b2 = math.min(math.floor(d / 10), 9), math.min(math.floor(d / 2), 49)
+            f.sent[b], f.sent2[b2] = (f.sent[b] or 0) + 1, (f.sent2[b2] or 0) + 1
         end
     end
     local method = f.method
@@ -12496,8 +12524,8 @@ function X.stormTargets(hrp, range)
         local d = r and (p - me).Magnitude
         if not d or d > range then return end
         mobs = mobs + 1
-        local band = math.min(math.floor(d / 10), 9) -- 9.2l: names per distance band (X.mhJudge)
-        f.sent[band] = (f.sent[band] or 0) + 1
+        local band, b2 = math.min(math.floor(d / 10), 9), math.min(math.floor(d / 2), 49) -- 9.2l: names per distance band (X.mhJudge)
+        f.sent[band], f.sent2[b2] = (f.sent[band] or 0) + 1, (f.sent2[b2] or 0) + 1
         recs[mobs], pairsOut[mobs], extra[mobs] = r.hit, r.pair, X.foeParts(m, r, now)
         if f.seenHP[m] == nil then f.seenHP[m] = r.hum.Health end
         f.sentT[m] = now
@@ -13012,8 +13040,8 @@ function X.freezeFrame()
             local mine = not canTell or isnetworkowner(r)
             if not mine then
                 notMine = notMine + 1
-            elseif not Farm.pulled[m] and m ~= Farm.target and (pos - me).Magnitude > loose then
-                X.freezeLet(m)
+            elseif not Farm.pulled[m] and m ~= Farm.target and ((pos - me).Magnitude > loose or (rec.nearer and (pos - me).Magnitude > loose - 3)) then
+                X.freezeLet(m) -- rec.nearer: still walking up. Stopped at 12 studs it stood at the very edge of the hit range
             else
                 if not L then
                     local p = Farm.pulled[m]

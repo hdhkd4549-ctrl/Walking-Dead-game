@@ -28,13 +28,13 @@ function B.fresh(H, saved)
     if X.hitFresh then X.hitFresh() end -- 9.2n's own state; the rest works on older builds as well
     for k in pairs(f) do if FAST0[k] == nil then f[k] = nil end end
     for k, v in pairs(FAST0) do f[k] = v end
-    f.plan, f.round, f.byDist, f.sent, f.hurtN = {}, {}, {}, {}, {}
+    f.plan, f.round, f.byDist, f.sent, f.hurtN, f.sent2, f.hurt2 = {}, {}, {}, {}, {}, {}, {}
     for _, k in ipairs({ "seenHP", "sentT", "hurtBy" }) do f[k] = setmetatable({}, { __mode = "k" }) end
     f.saved = saved
     S.level, S.rates, S.held, S.holdUntil, S.pace, S.winDmg, S.winT, S.standT, S.hurtT, S.state = 1, {}, false, 0, nil, 0, 0, -1e9, 0, "off"
     for _, k in ipairs({ "callHurtT", "callLandT", "savedLevel", "goodStand", "main", "mainT", "swingFor", "swingT" }) do S[k] = nil end
-    M.s0, M.h0, M.winT, M.probeUntil, M.probeAt, M.gap = {}, {}, -1e9, -1e9, 0, 20
-    for _, k in ipairs({ "cut", "cutB", "pS", "pH", "l0" }) do M[k] = nil end
+    M.s0, M.h0, M.s2, M.winT, M.probeUntil, M.probeAt, M.gap = {}, {}, {}, -1e9, -1e9, 0, 20
+    for _, k in ipairs({ "cut", "cutB", "pS", "pH", "l0", "old", "new", "lookT" }) do M[k] = nil end
     Hd.back, Hd.leashN, Hd.leash, Hd.told = 0, 0, setmetatable({}, { __mode = "k" }), {}
     for _, t in ipairs({ Farm.pulled, Farm.blacklist }) do for m in pairs(t) do t[m] = nil end end
     for _, k in ipairs({ "pullBad", "pullProof", "pullFor", "noBring", "target", "stuckTarget", "pullFails" }) do Farm[k] = nil end
