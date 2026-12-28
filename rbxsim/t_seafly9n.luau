@@ -483,14 +483,14 @@ add("on the way: held, another zone, death, another job", function(H, reg, set, 
     local P = X.xmasPriority
     if P then
         -- held every frame: the hub's own loop takes the wheel back from a job that is not running
-        local take = function() P.owner = "chimney delivery" end
+        local take = function() P.owner = "test job" end
         table.insert(SIM.postFrame, take)
         SIM.run(1)
         local waits, key = X.seaFlowStatus(), State.goal and State.goal.key
         untilOff(SIM.postFrame, take)
         P.owner = nil
         SIM.run(1)
-        check("a Christmas job has the wheel: the flight waits, names it and goes on after it", waits:find("chimney delivery", 1, true) ~= nil and key ~= "zonefly" and F.phase == "fly", waits .. " | " .. X.seaFlowStatus())
+        check("a Christmas job has the wheel: the flight waits, names it and goes on after it", waits:find("test job", 1, true) ~= nil and key ~= "zonefly" and F.phase == "fly", waits .. " | " .. X.seaFlowStatus())
     end
     -- Sea diagnose: way, last flight, stand-up
     local lines = {}
