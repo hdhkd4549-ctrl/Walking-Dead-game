@@ -284,6 +284,10 @@ run("grind: how long it stands at the giver (9.2n)", function(H, set, check)
     SIM.realPrint(string.format("  [trip] at the giver: asked %.2f s after arriving at first, %.2f s at the end | %d quests, %.1f s each", first or -1, last, #srv.done, #srv.done > 1 and (srv.done[#srv.done].t - srv.done[1].t) / (#srv.done - 1) or 0))
     check("grind: the wait before asking gets shorter while the first question works", k >= 8 and first >= 0.4 and last <= 0.3, string.format("%d asked, first %.2f s, last ones at most %.2f s", k, first or -1, last))
     check("grind: the Console says how soon it asked", W.log("accepted.*asked 0%.%d+ s after arriving") ~= nil, tostring(W.log("%-> accepted")))
+    -- weak enemies: the camp is dead within a second and then comes a flight. What the storm measured at one camp waits for the
+    -- next one, so it still learns that this server takes more than its first 8 calls a second
+    local pace = H.X.storm.pace
+    check("grind: camps that die within a second still get a faster pace", pace == nil or pace.rate >= 12, pace and string.format("%.1f calls a second", pace.rate) or "one call a frame")
     check("grind: one question per quest and at most two tests", W.calls({}) <= #srv.done + 3, string.format("%d calls for %d quests", W.calls({}), #srv.done))
     W.close()
 

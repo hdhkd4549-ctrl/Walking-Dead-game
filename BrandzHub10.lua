@@ -12408,8 +12408,13 @@ function X.stormPace(now, dt, lost, quiet, perBeat, blind, flying)
     if measuring or blind or flying then
         -- the damage changes with the weapon under test, or cannot be told from the swing's, or you are not there yet: the
         -- pace stays
-        if T then P.rate, P.try, P.changeT = T.from, nil, now end
-        P.hurtT, P.refT, P.refD = now, 0, 0
+        P.hurtT = now
+        if measuring or blind then
+            if T then P.rate, P.try, P.changeT = T.from, nil, now end
+            P.refT, P.refD = 0, 0
+        elseif T then
+            T.t = now -- on the way to the next group what was measured only waits: a camp that dies within a second is no
+        end           -- measurement, several are (without this weak enemies kept the storm at its first 8 calls a second)
     elseif T then
         if now - T.t > lag then T.secs, T.dmg = T.secs + dt, T.dmg + per end
         local got = T.secs >= T.need and T.dmg / T.secs or nil
