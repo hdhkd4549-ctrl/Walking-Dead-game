@@ -381,13 +381,16 @@ local function farmOn(set)
     set("Farm/Hit storm", true)
     set("Farm/Auto farm by level", true)
 end
-local function run(name, fn)
+-- change: alters the world's tables before it is built and returns a function that puts them back
+local function run(name, fn, change)
     table.insert(SIM.extraTests, { name = name, fn = function(H, reg, set, check, arena, threadErrors)
         arena(0)
+        local back = change and change()
         W.open(H, set)
         local ok, err = pcall(fn, H, reg, set, check)
         arena(0)
         W.close()
+        if back then back() end
         if not ok then error(err, 0) end
     end })
 end
@@ -540,6 +543,28 @@ run("low level: spawn points, table and guide (9.2n)", function(H, reg, set, che
     W.say("a wrong learned giver")
     check("giver order: a learned giver that is wrong is tried, then the table's island", t ~= nil, tostring(Farm.status))
     check("giver order: what worked is remembered in its place", t ~= nil and Q.givers["JungleQuest:1"] and (Q.givers["JungleQuest:1"] - QUESTS.JungleQuest.npc).Magnitude < 30, tostring(Q.givers["JungleQuest:1"]))
+end)
+
+-- ============================================================================ the Skylands somewhere else
+-- a newer public script has the Sky Bandits 1,780 studs away from the place in the table (camp2 there). Which one the game has
+-- now is unknown, so both have to be found: this world has them at the second place, with nothing at the first
+run("low level: the Sky Bandits stand at the table's second place (9.2n)", function(H, reg, set, check)
+    local Farm, srv, OC = H.Farm, W.srv, H.X.oc
+    W.fresh(12, "Pirates", SPAWN.pirate)
+    SIM.spawnThread(OC.tapMax)
+    local t = W.till(120, function() return (srv.kills["Sky Bandit"] or 0) >= 3 end)
+    W.say("boost at level 12, the Skylands moved")
+    check("second place: One Click at level 12 finds and farms the Sky Bandits there", t ~= nil, (t and string.format("%.0f s", t) or "not within 120 s") .. " | " .. tostring(Farm.status))
+    W.fresh(155, "Pirates", SPAWN.pirate)
+    farmOn(set)
+    t = W.till(200, function() return W.took("SkyQuest:1") ~= nil end)
+    W.say("level 155, the Skylands moved")
+    check("second place: the quest giver is looked for there as well", t ~= nil, (t and string.format("%.0f s", t) or "not within 200 s") .. " | " .. tostring(Farm.status))
+end, function()
+    local isle, q = ISLES[7], QUESTS.SkyQuest
+    local c, spawn, y, npc, at = isle.c, isle.spawn, isle.y, q.npc, q.steps[1][4]
+    isle.c, isle.spawn, isle.y, q.npc, q.steps[1][4] = V(-5000, 296, -1000), V(-4980, 300, -900), 270, V(-4900, 290, -900), V(-4973.7, 280.7, -1119.4)
+    return function() isle.c, isle.spawn, isle.y, q.npc, q.steps[1][4] = c, spawn, y, npc, at end
 end)
 
 -- ============================================================================ One Click's boost

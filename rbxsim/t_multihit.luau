@@ -218,6 +218,23 @@ addTest({ name = "multi-hit: the pack with Freeze mobs on (9.2l)", fn = function
     check("freeze: the 2 mobs past the leash are found and not tugged at (8 resets at most)", r.leashLine ~= nil and r.farLeft, tostring(r.leashLine))
 end })
 
+addTest({ name = "freeze: an enemy the server moved away is held there, not dragged back (9.2n)", fn = function(H, reg, set, check, arena, threadErrors)
+    SIM.rules.mobsAttack = false
+    arena(0)
+    local s = select(2, SIM.spawnMob("Bandit", Vector3.new(20, 10, 0), 900, { moves = false, respawn = false }))
+    SIM.placePlayer(Vector3.new(0, 10, 0))
+    set("Farm/Freeze mobs", true)
+    SIM.run(0.5)
+    local held = H.X.frz.held
+    local cf = CFrame.new(90, 10, 0)
+    SIM.D(s.hrp)._props.CFrame, s.serverCF = cf, cf
+    SIM.run(0.5)
+    local d = (s.serverCF.Position - cf.Position).Magnitude
+    check("freeze: held at first, and after the server put it 70 studs away it is held there", held == 1 and H.X.frz.held == 1 and d < 1, string.format("held %d, then %d, %.1f studs from where the server put it", held, H.X.frz.held, d))
+    set("Farm/Freeze mobs", false)
+    SIM.clearMobs()
+end })
+
 -- enemies the client cannot pull (the server simulates them) 45-55 studs from you: named in the hit range of 60, never
 -- counted under the range of 35, so the calls stop naming them, and name them again once the server counts them
 addTest({ name = "multi-hit: names only enemies within the distance that counts (9.2l)", fn = function(H, reg, set, check, arena, threadErrors)

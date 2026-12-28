@@ -501,6 +501,9 @@ local Config = {
     -- Every value: recalled from the public script github.com/hoang-VN1/Source- (TestStatusMaru_fixed.lua, its quest table,
     -- read Dec 2026), unverified on this build; rounded to 0.1. A second public script (github.com/MUXHUB169/BloxFruits-Auto-farm)
     -- has the same givers within 7 studs; the marines' starter quest is in the first one only. Key = quest name:index.
+    -- camp2: the Skylands mobs stand 1,650 to 2,930 studs away from there in a newer public script
+    -- (github.com/Sankeurr/OpenSource-Blox-Fruits-Script, its Farm module). Which one is right on this build is unknown (an
+    -- update of 2026 rebuilt the First Sea): both are visited. No source has the giver's place there.
     FirstSeaQuests = {
         ["BanditQuest1:1"] = { mob = "Bandit", team = "Pirates", giver = Vector3.new(1059.4, 15.4, 1550.4), camp = Vector3.new(1046, 27, 1560.8) }, -- from level 1
         ["MarineQuest:1"] = { mob = "Trainee", team = "Marines", giver = Vector3.new(-2709.7, 24.5, 2104.2), camp = Vector3.new(-2709.7, 24.5, 2104.2) }, -- 1
@@ -513,7 +516,22 @@ local Config = {
         ["SnowQuest:1"] = { mob = "Snow Bandit", giver = Vector3.new(1389.7, 88.2, -1298.9), camp = Vector3.new(1354.3, 87.3, -1393.9) }, -- 90
         ["SnowQuest:2"] = { mob = "Snowman", giver = Vector3.new(1389.7, 88.2, -1298.9), camp = Vector3.new(1201.6, 144.6, -1550.1) }, -- 100
         ["MarineQuest2:1"] = { mob = "Chief Petty Officer", giver = Vector3.new(-5039.6, 27.4, 4324.7), camp = Vector3.new(-4881.2, 22.7, 4273.8) }, -- 120
-        ["SkyQuest:1"] = { mob = "Sky Bandit", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-4953.2, 295.7, -2899.2) }, -- 150
+        ["SkyQuest:1"] = { mob = "Sky Bandit", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-4953.2, 295.7, -2899.2), camp2 = Vector3.new(-4973.7, 280.7, -1119.4) }, -- 150
+        ["SkyQuest:2"] = { mob = "Dark Master", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-5259.8, 391.4, -2229), camp2 = Vector3.new(-5283.2, 505.1, -221) }, -- 175
+        ["PrisonerQuest:1"] = { mob = "Prisoner", giver = Vector3.new(5308.9, 1.7, 475.1), camp = Vector3.new(5099, -0.3, 474.2) }, -- 190
+        ["PrisonerQuest:2"] = { mob = "Dangerous Prisoner", giver = Vector3.new(5308.9, 1.7, 475.1), camp = Vector3.new(5654.6, 15.6, 866.3) }, -- 210
+        ["ColosseumQuest:1"] = { mob = "Toga Warrior", giver = Vector3.new(-1580, 6.4, -2986.5), camp = Vector3.new(-1820.2, 51.7, -2740.7) }, -- 250
+        ["ColosseumQuest:2"] = { mob = "Gladiator", giver = Vector3.new(-1580, 6.4, -2986.5), camp = Vector3.new(-1292.8, 56.4, -3339) }, -- 275
+        ["MagmaQuest:1"] = { mob = "Military Soldier", giver = Vector3.new(-5313.4, 11, 8515.3), camp = Vector3.new(-5411.2, 11.1, 8454.3) }, -- 300
+        ["MagmaQuest:2"] = { mob = "Military Spy", giver = Vector3.new(-5313.4, 11, 8515.3), camp = Vector3.new(-5802.9, 86.3, 8828.9) }, -- 325
+        ["FishmanQuest:1"] = { mob = "Fishman Warrior", giver = Vector3.new(61122.7, 18.5, 1569.4), camp = Vector3.new(60878.3, 18.5, 1543.8) }, -- 375
+        ["FishmanQuest:2"] = { mob = "Fishman Commando", giver = Vector3.new(61122.7, 18.5, 1569.4), camp = Vector3.new(61922.6, 18.5, 1493.9) }, -- 400
+        ["SkyExp1Quest:1"] = { mob = "God's Guard", giver = Vector3.new(-4721.9, 843.9, -1950), camp = Vector3.new(-4710, 845.3, -1927.3), camp2 = Vector3.new(-4082.9, 1087.3, -414.1) }, -- 450
+        ["SkyExp1Quest:2"] = { mob = "Shanda", giver = Vector3.new(-7859.1, 5544.2, -381.5), camp = Vector3.new(-7678.5, 5566.4, -497.2), camp2 = Vector3.new(-6040.2, 5468, 1734.2) }, -- 475
+        ["SkyExp2Quest:1"] = { mob = "Royal Squad", giver = Vector3.new(-7906.8, 5634.7, -1412), camp = Vector3.new(-7624.3, 5658.1, -1467.4), camp2 = Vector3.new(-6706.9, 5551.4, 1155.4) }, -- 525
+        ["SkyExp2Quest:2"] = { mob = "Royal Soldier", giver = Vector3.new(-7906.8, 5634.7, -1412), camp = Vector3.new(-7836.8, 5645.7, -1790.6), camp2 = Vector3.new(-7138.5, 5541.1, 1050.8) }, -- 550
+        ["FountainQuest:1"] = { mob = "Galley Pirate", giver = Vector3.new(5259.8, 37.4, 4050), camp = Vector3.new(5551, 78.9, 3930.4) }, -- 625
+        ["FountainQuest:2"] = { mob = "Galley Captain", giver = Vector3.new(5259.8, 37.4, 4050), camp = Vector3.new(5442, 42.5, 4950.1) }, -- 650
     },
     -- 9.2n the level farm, all my choice, nothing measured
     LevelFarm = {
@@ -3341,17 +3359,22 @@ end
 function X.pullFailed(m, home, spot, back, now)
     local d = (spot - home).Magnitude
     -- so near its own place it is something else; and the server's leash sets it back toward its own place
-    if d < 12 or (back - home).Magnitude > d * 0.6 then return end
+    if d < 12 or (back - home).Magnitude > d * 0.6 then return false end
     if m == K.probe then K.probe = nil end
     if now - (K.tripT[m] or -1e9) < 8 then K.offT[m] = now + 60 end
     if (K.ok or 0) >= d then K.ok = nil end
     if K.bad and now - K.badT > 6 and K.badN < 2 then K.bad, K.badN = nil, 0 end -- a single one long ago
+    local was = X.pullLimit(now)
     K.bad, K.badN, K.badT = math.min(K.bad or math.huge, d), (K.badN or 0) + 1, now
+    -- learned something: the ones left alone until now were pulled too far, and may be pulled again as far as is allowed
+    local lower = K.badN >= 2 and (not was or X.pullLimit(now) < was - 1)
+    if lower then table.clear(X.hold.leash) end
     if K.badN == 2 then
         K.probeT = now + 60
         Log.add("farm", string.format("bring: %s was put back from %.0f studs away from its own place (the server keeps it near its spawn): only what may stand together is pulled now, at most %.0f studs",
             X.baseName(m.Name), d, X.pullLimit(now) or d))
     end
+    return lower
 end
 -- the enemy that may be pulled past the limit: one a minute. Stays it 3 s, the limit was wrong or is gone
 function X.pullProbe(m, now)
@@ -3492,6 +3515,15 @@ function X.fetchRoot(now)
     end
     return nil
 end
+-- what this server showed about pulling, for the reports
+function X.pullText()
+    local now = os.clock()
+    local function studs(d) return d and string.format("%.0f studs", d) or "-" end
+    return string.format("pulling mobs: %s | counts on the server: %s | put back %d times; from its own place the farthest that stayed: %s, the nearest that did not: %s, limit now: %s | short trips: %d, %d brought one back",
+        not State.bring and "off" or Farm.pullBad and string.format("off for %.0f s more, it moved nothing here", math.max((Farm.pullBadT or now) - now, 0))
+            or Farm.pullGlide and "in small steps, jumps moved nothing here" or "in jumps",
+        Farm.pullOK and "yes" or Farm.pullProof and "seen earlier" or "not seen yet", X.hold.back or 0, studs(K.ok), studs(K.bad), K.bad and studs(X.pullLimit(now)) or "none", K.n, K.got)
+end
 end
 local function bringMobs(mobName, target)
     local folder, now = Res.Enemies(), os.clock()
@@ -3529,8 +3561,8 @@ local function bringMobs(mobName, target)
             end
             pull = { origin = r.Position, t0 = now }
             Farm.pulled[m] = pull
-            if prev and prev.set and X.homeOf(m) then X.pullFailed(m, X.homeOf(m), prev.set, r.Position, now) end
-            if prev and X.pullBack(m, prev, pull, now) then return nil end
+            local taught = prev and prev.set and X.homeOf(m) and X.pullFailed(m, X.homeOf(m), prev.set, r.Position, now)
+            if prev and X.pullBack(m, prev, pull, now, taught) then return nil end
         end
         local from = pull.set or r.Position
         if Farm.pullGlide and (spot - from).Magnitude > 80 * dt then spot = from + (spot - from).Unit * 80 * dt end
@@ -3948,13 +3980,14 @@ function X.holdRelease()
     for _, pull in pairs(Farm.pulled) do X.pullCollide(pull) end
 end
 -- a pulled mob found away from where it was put: counted; three times within 6 s and it stays where the server keeps it
-function X.pullBack(m, prev, pull, now)
+-- 9.2n: not the one that showed how far is too far (taught, X.pullFailed): it is pulled less far from now on
+function X.pullBack(m, prev, pull, now, taught)
     local H = X.hold
     H.back = H.back + 1
     pull.cc, pull.ws, pull.hum = prev.cc, prev.ws, prev.hum
     H.backs = H.backs or setmetatable({}, { __mode = "k" })
     local B = H.backs[m]
-    B = { n = (B and now - B.t < 6) and B.n + 1 or 1, t = now }
+    B = { n = (B and now - B.t < 6 and not taught) and B.n + 1 or 1, t = now }
     H.backs[m] = B
     if B.n < 3 then return false end
     H.leash[m], H.leashN = now + 60, H.leashN + 1
@@ -4080,7 +4113,7 @@ end
 -- (X.mhReach) and the hover stays inside it (X.standoff). Every 20 s (doubling up to 2 min while nothing changes) the whole
 -- range is named again for 1.5 s; HP lost out there lifts the limit. It starts with the whole range: the user's report
 -- shows hits counting from 8 studs, and an open server must not lose its far hits while the bands fill.
-X.mh = { cut = nil, cutB = nil, s0 = {}, h0 = {}, winT = -1e9, probeUntil = -1e9, probeAt = 0, gap = 20, pS = nil, pH = nil, l0 = nil }
+X.mh = { cut = nil, cutB = nil, s0 = {}, h0 = {}, s2 = {}, winT = -1e9, probeUntil = -1e9, probeAt = 0, gap = 20, pS = nil, pH = nil, l0 = nil }
 do
 local function mhCopy(t)
     local c = {}
@@ -4090,14 +4123,25 @@ end
 function X.mhJudge(now)
     local M, f = X.mh, X.fast
     local nearS, nearH = 0, 0
+    -- 9.2n: names of the last half second do not count: their HP loss may still be on its way. Enemies that had just walked
+    -- up to 12 studs were judged a tenth of a second after the first call that reached them (sim)
+    local old = M.old
+    if not old then return end
     for b = 0, 9 do
-        local sN = (f.sent[b] or 0) - (M.s0[b] or 0)
+        local sN = (old.s[b] or 0) - (M.s0[b] or 0)
         local hN = (f.hurtN[b] or 0) - (M.h0[b] or 0)
         if nearS >= 20 and nearH > 0 and sN > 0 and hN == 0 and sN * nearH / nearS >= 5 and (not M.cutB or b < M.cutB) then
-            M.cutB, M.cut = b, b * 10
+            -- 9.2n: from the nearest place in this band where one was named, in steps of 2 studs. Nobody stood nearer in these
+            -- 5 s, so nothing is known about it: with the band's edge, enemies at 10 to 12 studs were left out where hits
+            -- count to 12 (sim)
+            local cut = b * 10
+            for i = b * 5, b * 5 + 4 do
+                if (old.s2[i] or 0) > (M.s2[i] or 0) then cut = i * 2 break end
+            end
+            M.cutB, M.cut = b, cut
             M.probeAt, M.gap = now + 20, 20
             Log.add("info", string.format("multi-hit: enemies %d+ studs from you were named %d times in 5 s and none lost HP (nearer ones did %d of %d times): "
-                .. "the calls name only enemies nearer than %d studs now, and the full range again for 1.5 s every %d s", b * 10, sN, nearH, nearS, b * 10, M.gap))
+                .. "the calls name only enemies nearer than %d studs now, and the full range again for 1.5 s every %d s", cut, sN, nearH, nearS, cut, M.gap))
             return
         end
         nearS, nearH = nearS + sN, nearH + hN
@@ -4105,11 +4149,14 @@ function X.mhJudge(now)
 end
 function X.mhTick(now)
     local M, f = X.mh, X.fast
+    if now - (M.lookT or -1e9) >= 0.5 then
+        M.lookT, M.old, M.new = now, M.new, { s = mhCopy(f.sent), s2 = mhCopy(f.sent2) } -- old: half a second to a second ago
+    end
     if M.pS and now > M.probeUntil + 0.6 then
         local hurt, named = 0, 0
-        for b = M.cutB or 10, 9 do
-            hurt = hurt + (f.hurtN[b] or 0) - (M.pH[b] or 0)
-            named = named + (f.sent[b] or 0) - (M.pS[b] or 0)
+        for i = math.floor((M.cut or 100) / 2), 49 do
+            hurt = hurt + (f.hurt2[i] or 0) - (M.pH[i] or 0)
+            named = named + (f.sent2[i] or 0) - (M.pS[i] or 0)
         end
         if hurt > 0 then
             Log.add("info", string.format("multi-hit: enemies %d+ studs from you lost HP again (%d times in the check): the calls name the whole range again", M.cut or 0, hurt))
@@ -4119,15 +4166,20 @@ function X.mhTick(now)
         end
         M.pS, M.pH = nil, nil
         M.probeAt = now + M.gap
-        M.s0, M.h0, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), now
+        M.s0, M.h0, M.s2, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), mhCopy(f.sent2), now
     end
     if M.cut and not M.pS and now >= M.probeAt then
-        M.pS, M.pH, M.probeUntil = mhCopy(f.sent), mhCopy(f.hurtN), now + 1.5
+        M.pS, M.pH, M.probeUntil = mhCopy(f.sent2), mhCopy(f.hurt2), now + 1.5
     end
     if now - M.winT >= 5 then
         if not M.pS then X.mhJudge(now) end
-        M.s0, M.h0, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), now
+        M.s0, M.h0, M.s2, M.winT = mhCopy(f.sent), mhCopy(f.hurtN), mhCopy(f.sent2), now
     end
+end
+-- the distance your own height goes by (X.standoff): the safe edge of the band. nil: nothing learned
+function X.mhEdge()
+    local M = X.mh
+    return M.cut and (M.cutB and M.cutB * 10 or M.cut) or nil
 end
 -- the reach a sender may name enemies in: the whole range until a band is shown to be out of reach, and during a check
 function X.mhReach(range)
@@ -4264,7 +4316,7 @@ function Farm.placesFor(mobName)
     if #out > 0 then return out, false, n > 0 and "spawn points" or "seen here before" end
     -- 9.2n: never seen and not loaded from here: the camp in the First Sea table
     local f = mobName and QuestDB.fallback(QuestDB.byMob[X.baseName(mobName)])
-    if f then return { f.camp }, false, "First Sea table" end
+    if f then return { f.camp, f.camp2 }, false, "First Sea table" end
     -- nothing known yet: look on every island of this sea
     local names = {}
     local wo = Workspace:FindFirstChild("_WorldOrigin")
@@ -4324,6 +4376,10 @@ function Farm.dry(cf)
     if typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then return cf end
     local p, top, above = cf.Position, Farm.waterTop(), Config.FarmWater.Above
     if top and p.Y >= top + above then return cf end -- well over any water: nothing to check
+    local me = getHRP()
+    -- 9.2n: the Submerged Island, about 2,000 studs under the sea (two public scripts): down there with you. Up to 9.2m every
+    -- farm point there was lifted over the sea, and the farm hit nothing
+    if me and X.mv.deep(p) and X.mv.deep(me.Position) then return cf end
     local y, water = Farm.surfaceAt(p)
     if y and not water then return cf end
     local level = (water and y) or top or 0
@@ -4893,6 +4949,10 @@ function QuestDB.take(q, run)
         for i = 1, math.min(#npcs, 3) do if try(npcs[i].pos, npcs[i].name) then return true end end
         note.noNpc = #npcs == 0
         if try(f.giver, note.noNpc and "First Sea table (no NPC there)" or "First Sea table") then return true end
+        if note.noNpc and f.camp2 and alive() and flyTo(f.camp2 + Vector3.new(0, 20, 0), 30) then
+            waitFor(LF.LoadWait, function() return #QuestDB.npcsNear(f.camp2, 900) > 0 end)
+            for i, n in ipairs(QuestDB.npcsNear(f.camp2, 900)) do if i <= 3 and try(n.pos, n.name) then return true end end
+        end
     end
     -- asked at a known giver, but no window can confirm it: assume it worked and ask again after the kills
     local function assumed()
@@ -10521,7 +10581,7 @@ end
 -- ============================================================================
 X.fast = { hit = nil, pre = nil, recentPre = nil, ctrl = nil, ctrlT = 0, lastReal = 0, last = 0, method = "none",
     stand = 1, speed = 5, phase = "find", plan = {}, round = {}, best = nil, goodT = 0, trialT = 0, trialTime = 0, trialDmg = 0, stepT = 0, idle = 0,
-    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hurtN = {}, hits = 0,
+    hurtT = -1e9, seenHP = setmetatable({}, { __mode = "k" }), sentT = setmetatable({}, { __mode = "k" }), byDist = {}, sent = {}, hurtN = {}, sent2 = {}, hurt2 = {}, hits = 0,
     hurtBy = setmetatable({}, { __mode = "k" }), nHit = 0, sendT = -1e9 }
 -- where to stand: height above the mob (never more than your own setting), and how far extra targets may be
 X.stands = {
@@ -10561,17 +10621,18 @@ end
 -- X.standoff holds you lower anyway, so the try "worked" without going up, and the storm ended on the highest stand. When the
 -- distance was then forgotten, that was 25 studs, where nothing landed (sim, after a flight back from the quest giver)
 function X.standOpen(i)
-    local cut = X.mh and X.mh.cut
+    local cut = X.mhEdge()
     return not cut or math.min(State.height, X.stands[i].stand or State.height) < cut
 end
 function X.standoff()
     local c = X.stands[X.fast.stand]
     local height = math.min(State.height, c.stand or State.height)
     -- 9.2l: never above the distance the server was shown to ignore (X.mh)
-    local cap = X.mh and X.mh.cut and math.max(X.mh.cut - 3, 4) or math.huge
+    local cut = X.mhEdge()
+    local cap = cut and math.max(cut - 3, 4) or math.huge
     -- 9.2n: a stand nearer than that distance stays as it is: 7 studs instead of 8 landed no more hits and put you into the
     -- enemies' reach (sim)
-    if c.stand then return (cap < math.huge and c.stand < X.mh.cut) and height or math.min(height, cap), c.side end
+    if c.stand then return (cut and c.stand < cut) and height or math.min(height, cap), c.side end
     -- highest stand: still in hit range, so losing HP only means going up a little and hitting on
     return math.min(height + X.guard.lift + (X.guard.dodge and 10 or 0), math.max(height, 45), cap), false
 end
@@ -11477,9 +11538,10 @@ function X.watchDamage(now)
                 f.hurtAll = (f.hurtAll or 0) + 1 -- 9.2n: HP drops of any enemy (X.stuckTarget)
                 local root = rec and rec.root.Parent == m and rec.root or m:FindFirstChild("HumanoidRootPart")
                 if hrp and root then
-                    local b = math.min(math.floor((root.Position - hrp.Position).Magnitude / 10), 9)
+                    local d = (root.Position - hrp.Position).Magnitude
+                    local b, b2 = math.min(math.floor(d / 10), 9), math.min(math.floor(d / 2), 49)
                     f.byDist[b] = (f.byDist[b] or 0) + hp - math.max(hum.Health, 0)
-                    f.hurtN[b] = (f.hurtN[b] or 0) + 1
+                    f.hurtN[b], f.hurt2[b2] = (f.hurtN[b] or 0) + 1, (f.hurt2[b2] or 0) + 1
                 end
                 local pull = Farm.pulled[m] or (m == Farm.target and Farm.targetPulled) or nil
                 if pull then
@@ -11880,8 +11942,9 @@ function X.sendHit(target, reach)
         end
         f.sentT[m] = now
         if hrp then
-            local b = math.min(math.floor((list[i].part.Position - hrp.Position).Magnitude / 10), 9)
-            f.sent[b] = (f.sent[b] or 0) + 1
+            local d = (list[i].part.Position - hrp.Position).Magnitude
+            local b, b2 = math.min(math.floor(d / 10), 9), math.min(math.floor(d / 2), 49)
+            f.sent[b], f.sent2[b2] = (f.sent[b] or 0) + 1, (f.sent2[b2] or 0) + 1
         end
     end
     local method = f.method
@@ -12606,8 +12669,8 @@ function X.stormTargets(hrp, range)
         local d = r and (p - me).Magnitude
         if not d or d > range then return end
         mobs = mobs + 1
-        local band = math.min(math.floor(d / 10), 9) -- 9.2l: names per distance band (X.mhJudge)
-        f.sent[band] = (f.sent[band] or 0) + 1
+        local band, b2 = math.min(math.floor(d / 10), 9), math.min(math.floor(d / 2), 49) -- 9.2l: names per distance band (X.mhJudge)
+        f.sent[band], f.sent2[b2] = (f.sent[band] or 0) + 1, (f.sent2[b2] or 0) + 1
         recs[mobs], pairsOut[mobs], extra[mobs] = r.hit, r.pair, X.foeParts(m, r, now)
         if f.seenHP[m] == nil then f.seenHP[m] = r.hum.Health end
         f.sentT[m] = now
@@ -13039,6 +13102,7 @@ X.selfTest["hitting"] = function(report, opts)
     if X.tally.text then report("info", X.tally.text) end
     if X.tally.on >= 5 then report("info", (X.tally.text and "since then, " or "") .. X.tallyText()) end
     if not X.tally.text and X.tally.on < 5 then report("info", "hitting: no numbers yet, farm for a minute and run this test again") end
+    report("info", X.pullText())
     if not opts.live then
         report("info", "live hit test skipped: it needs permission to send hit calls")
         return
@@ -13122,8 +13186,8 @@ function X.freezeFrame()
             local mine = not canTell or isnetworkowner(r)
             if not mine then
                 notMine = notMine + 1
-            elseif not Farm.pulled[m] and m ~= Farm.target and (pos - me).Magnitude > loose then
-                X.freezeLet(m)
+            elseif not Farm.pulled[m] and m ~= Farm.target and ((pos - me).Magnitude > loose or (rec.nearer and (pos - me).Magnitude > loose - 3)) then
+                X.freezeLet(m) -- rec.nearer: still walking up. Stopped at 12 studs it stood at the very edge of the hit range
             else
                 if not L then
                     local p = Farm.pulled[m]
@@ -13132,9 +13196,10 @@ function X.freezeFrame()
                     Z.locks[m] = L
                 end
                 local pull = Farm.pulled[m]
-                if pull and pull.set and (r.Position - pull.set).Magnitude > 8 then
+                if (r.Position - (pull and pull.set or L.cf.Position)).Magnitude > 8 then
                     -- 9.2l: moved off its spot by something else (the server): held where it is, so Bring sees the pull-back
-                    -- (X.pullBack) instead of a tug of war every frame
+                    -- (X.pullBack) instead of a tug of war every frame. 9.2n: also one that is not pulled any more: its old
+                    -- spot by the target was kept, and it was dragged there from its own place 60 times a second
                     L.cf = r.CFrame
                 elseif pull and pull.set and (pull.set - L.cf.Position).Magnitude > 1 then
                     L.cf = CFrame.new(pull.set) * L.cf.Rotation
@@ -22466,7 +22531,7 @@ local christmasTab = win.Tab("Christmas")
                 local function spot(bar)
                     local ap, as = b.AbsolutePosition, b.AbsoluteSize
                     local sg = b:FindFirstAncestorWhichIsA("ScreenGui")
-                    local inset = (bar and sg and not sg.IgnoreGuiInset) and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
+                    local inset = bar and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
                     return ap.X + as.X / 2 + inset.X, ap.Y + as.Y / 2 + inset.Y
                 end
                 ways[#ways + 1] = { what = "a tap at its place", run = function() local x, y = spot(true) tapAt(x, y) end }
@@ -23678,7 +23743,7 @@ local christmasTab = win.Tab("Christmas")
             if far then W.farT = now end
             -- moved far at once, or far under the sea: rooms made since the last look are read now. Down there a house may
             -- have only its floor yet, so near its box counts too
-            if not room and (now - (W.farT or -1e9) < 3 or now - W.forceT > 1) and pos.Y < X.mv.waterLevel(pos) - 1000 then
+            if not room and (now - (W.farT or -1e9) < 3 or now - W.forceT > 1) and pos.Y < X.mv.waterLevel(pos) - 4000 then
                 if now - W.forceT > 0.5 or far then
                     W.forceT = now
                     C.rooms(true)
@@ -24522,11 +24587,11 @@ local christmasTab = win.Tab("Christmas")
             local last, lastT = W.jumpPos, W.jumpSeen or -1e9
             W.jumpPos, W.jumpSeen = pos, now
             if S.chimney or C.inHouse then return false end
-            if (now - lastT > 0.3 or (pos - last).Magnitude > 400) and pos.Y < X.mv.waterLevel(pos) - 1000 then W.jumpT = now end
+            if (now - lastT > 0.3 or (pos - last).Magnitude > 400) and pos.Y < X.mv.waterLevel(pos) - 4000 then W.jumpT = now end
             if now - (W.jumpT or -1e9) > V2.JumpWait then return false end
             if not W.room and now - (W.jumpLook or -1e9) >= 0.1 then
                 W.jumpLook = now
-                watchHouse()
+                pcall(watchHouse)
             end
             return true
         end
@@ -25588,8 +25653,7 @@ end)()
         add("damage/s: %s", #rates > 0 and table.concat(rates, " | ") or "not measured")
         add("by distance (this session): %s | %s", X.mhBands(false), X.mhText())
         for _, shape in pairs(X.fast.shapes or {}) do add("call seen: %s", string.sub(shape, 1, 300)) end
-        add("pulling: %s | isnetworkowner %s | quest window: %s", Farm.pullBad and "does nothing here" or (Farm.pullProof and "works" or "not proven"),
-            type(isnetworkowner) == "function" and "yes" or "no", QuestDB.win and QuestDB.win.title.Parent and QuestDB.win.title:GetFullName() or "not found")
+        add("%s | isnetworkowner %s | quest window: %s", X.pullText(), type(isnetworkowner) == "function" and "yes" or "no", QuestDB.win and QuestDB.win.title.Parent and QuestDB.win.title:GetFullName() or "not found")
         if not QuestDB.win then
             -- texts that could be the quest window, so its real place can be read from this report
             local pg, n = LocalPlayer:FindFirstChild("PlayerGui"), 0
