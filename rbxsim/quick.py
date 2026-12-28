@@ -26,6 +26,8 @@ parts = []
 for name in ("runtime.luau", "world.luau"):
     parts.append("do\n" + open(os.path.join(here, name), encoding="utf-8").read() + "\nend\n")
 parts.append("SIM.HUB = function(...)\n" + hub + "\nend\n")
+if "t_hit9n_lib.luau" not in files and any("SIM.hit9n" in open(os.path.join(here, n), encoding="utf-8").read() for n in files):
+    files = ["t_hit9n_lib.luau"] + files  # the fake server that t_hitting9n and t_oneclick9n share
 for name in ["christmas.luau", "travel.luau", "features.luau"] + files:
     parts.append("do\n" + open(os.path.join(here, name), encoding="utf-8").read() + "\nend\n")
 t = open(os.path.join(here, "tests.luau"), encoding="utf-8").read().split("\n")

@@ -4,13 +4,11 @@
 -- EVERY SERVER RULE HERE IS AN INVENTION (see t_hit9n_lib.luau): how far an enemy can be from you and still be simulated by
 -- your client, where the server puts a pulled one back, and so on. The [one click] lines are the comparison: the same file
 -- with --hub <an older BrandzHub10.lua> gives the "before" column.
--- run: python3 rbxsim/quick.py t_hit9n_lib.luau t_oneclick9n.luau
 local SIM = SIM
 SIM.extraTests = SIM.extraTests or {}
 local D, B = SIM.D, SIM.hit9n
 local V3 = Vector3.new
-local HIS = { range = 12, perSec = 20, ban = 1, keyedOnly = true, ping = 0.1, leash = 150 }
-local function with(t, change) local o = table.clone(t) for k, v in pairs(change) do o[k] = v end return o end
+local HIS, with = B.HIS, B.with
 local function addTest(name, fn) table.insert(SIM.extraTests, { name = name, fn = fn }) end
 local function root() return SIM.char and SIM.char:FindFirstChild("HumanoidRootPart") end
 local function posOf(part) return D(part)._props.CFrame.Position end

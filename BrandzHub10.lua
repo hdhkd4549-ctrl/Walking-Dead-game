@@ -13022,9 +13022,10 @@ function X.freezeFrame()
                     Z.locks[m] = L
                 end
                 local pull = Farm.pulled[m]
-                if pull and pull.set and (r.Position - pull.set).Magnitude > 8 then
+                if (r.Position - (pull and pull.set or L.cf.Position)).Magnitude > 8 then
                     -- 9.2l: moved off its spot by something else (the server): held where it is, so Bring sees the pull-back
-                    -- (X.pullBack) instead of a tug of war every frame
+                    -- (X.pullBack) instead of a tug of war every frame. 9.2n: also one that is not pulled any more: its old
+                    -- spot by the target was kept, and it was dragged there from its own place 60 times a second
                     L.cf = r.CFrame
                 elseif pull and pull.set and (pull.set - L.cf.Position).Magnitude > 1 then
                     L.cf = CFrame.new(pull.set) * L.cf.Rotation

@@ -1,18 +1,17 @@
 --!nocheck
--- 9.2n hitting: how much of the time hits land, and how many enemies each call hurts (area: hitting).
+-- The fake server and the measuring of the 9.2n hitting tests (t_hitting9n.luau, t_oneclick9n.luau): SIM.hit9n.
 -- EVERY SERVER RULE IN THIS FILE IS AN INVENTION, made to compare two builds of the hub under the same conditions. Nothing
--- here was measured in Roblox. Two numbers of the rule "his game" are borrowed from the user's reports: 8 hits a second
--- counted and 12 did not, after which nothing counted for a second (9.2i), and hits counted from 8 studs over the target,
--- not from 16 or 25 (9.2k). Its budget (20 hit calls a second, plain and keyed together), its range (12 studs), "only the
--- keyed call counts" and the leash (150 studs) are guesses that fit those two reports.
+-- here was measured in Roblox. Two numbers of the rule "his game" (B.HIS) are borrowed from the user's reports: 8 hits a
+-- second counted and 12 did not, after which nothing counted for a second (9.2i), and hits counted from 8 studs over the
+-- target, not from 16 or 25 (9.2k). Its budget (20 hit calls a second, plain and keyed together), its range (12 studs),
+-- "only the keyed call counts" and the leash (150 studs) are guesses that fit those two reports.
 -- The rules (fields of B.server): first = only the first named enemy counts; range; perSec = a budget of calls a second, the
 -- calls above it are ignored, or with ban every call for that many seconds; keyedOnly; ping = HP drops arrive late; equip =
 -- hits refused until the weapon is that long in the hand; leash = mobs put back when pulled too far; dead = { from, to }, a
 -- pause in which nothing counts; ghost = the server does not take over a jump of more than 3 studs ("all": nothing the client
 -- does), so a pulled mob stands next to you only on your screen. An enemy can be immune.
--- The [numbers] lines are the comparison: the same file with --hub <an older BrandzHub10.lua> gives the "before" column.
+-- quick.py loads this file by itself for the tests that use it.
 local SIM = SIM
-SIM.extraTests = SIM.extraTests or {}
 local D = SIM.D
 local B = {}
 local HIS = { range = 12, perSec = 20, ban = 1, keyedOnly = true, ping = 0.1, leash = 150 }
@@ -234,8 +233,9 @@ function B.start(H, set, arena, rule, o)
     SIM.placePlayer(o.at or Vector3.new(-300, 40, 0))
     SIM.char.Humanoid:UnequipTools()
     SIM.clearMobs()
+    rule = table.clone(rule)
     local S = B.server(rule)
-    S.attack0 = attack0
+    S.attack0, S.rule = attack0, rule
     B.camp(S, o.n or 8, o.hp or 4000, o.back or 3, o.immune)
     SIM.run(0.2)
     S.t0 = SIM.now
@@ -268,5 +268,5 @@ function B.run(H, set, arena, tag, rule, o)
     if not o.keep then B.stop(H, set, S) end
     return r
 end
-
+B.HIS, B.with, B.hisWay = HIS, with, hisWay
 SIM.hit9n = B
