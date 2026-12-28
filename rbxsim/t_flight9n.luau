@@ -308,6 +308,21 @@ table.insert(SIM.extraTests, { name = "flight 9.2n: the speed that got pulled is
         check("the ceiling fades: after a long time clean trips reach the full speed again", false, "no ceiling in this build")
     end
     pcall(X.rbForget, "test")
+    -- saved settings that load by themselves are no new choice of speed: what the pull-backs taught stays; your own pick drops it
+    local cfg, file, speed0, ws0 = H.Config, H.Config.SettingsFile, H.State.speed, H.State.ws
+    local keep, travel, walk = SIM.fs[file], reg("Farm/Travel speed (uncalibrated)").obj.Get(), reg("Player/Walk speed value").obj.Get()
+    X.rbLearn(210)
+    SIM.fs[file] = [[{"autoload":true,"values":{"Misc/Speed":"350"}}]]
+    X.loadSettings(true)
+    SIM.run(0.2)
+    check("settings that load at the start keep the learned speed", rb.learned == 210 and H.State.speed == 350, tostring(rb.learned))
+    set("Misc/Speed", "350")
+    check("your own pick of a speed drops the learned one", rb.learned == nil, tostring(rb.learned))
+    SIM.fs[file] = keep
+    reg("Farm/Travel speed (uncalibrated)").obj.Set(travel)
+    reg("Player/Walk speed value").obj.Set(walk)
+    H.State.speed, H.State.ws = speed0, ws0
+    pcall(X.rbForget, "test")
     reset(H)
 end })
 
