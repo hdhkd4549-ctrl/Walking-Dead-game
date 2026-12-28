@@ -501,6 +501,9 @@ local Config = {
     -- Every value: recalled from the public script github.com/hoang-VN1/Source- (TestStatusMaru_fixed.lua, its quest table,
     -- read Dec 2026), unverified on this build; rounded to 0.1. A second public script (github.com/MUXHUB169/BloxFruits-Auto-farm)
     -- has the same givers within 7 studs; the marines' starter quest is in the first one only. Key = quest name:index.
+    -- camp2: the Skylands mobs stand 1,650 to 2,930 studs away from there in a newer public script
+    -- (github.com/Sankeurr/OpenSource-Blox-Fruits-Script, its Farm module). Which one is right on this build is unknown (an
+    -- update of 2026 rebuilt the First Sea): both are visited. No source has the giver's place there.
     FirstSeaQuests = {
         ["BanditQuest1:1"] = { mob = "Bandit", team = "Pirates", giver = Vector3.new(1059.4, 15.4, 1550.4), camp = Vector3.new(1046, 27, 1560.8) }, -- from level 1
         ["MarineQuest:1"] = { mob = "Trainee", team = "Marines", giver = Vector3.new(-2709.7, 24.5, 2104.2), camp = Vector3.new(-2709.7, 24.5, 2104.2) }, -- 1
@@ -513,7 +516,22 @@ local Config = {
         ["SnowQuest:1"] = { mob = "Snow Bandit", giver = Vector3.new(1389.7, 88.2, -1298.9), camp = Vector3.new(1354.3, 87.3, -1393.9) }, -- 90
         ["SnowQuest:2"] = { mob = "Snowman", giver = Vector3.new(1389.7, 88.2, -1298.9), camp = Vector3.new(1201.6, 144.6, -1550.1) }, -- 100
         ["MarineQuest2:1"] = { mob = "Chief Petty Officer", giver = Vector3.new(-5039.6, 27.4, 4324.7), camp = Vector3.new(-4881.2, 22.7, 4273.8) }, -- 120
-        ["SkyQuest:1"] = { mob = "Sky Bandit", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-4953.2, 295.7, -2899.2) }, -- 150
+        ["SkyQuest:1"] = { mob = "Sky Bandit", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-4953.2, 295.7, -2899.2), camp2 = Vector3.new(-4973.7, 280.7, -1119.4) }, -- 150
+        ["SkyQuest:2"] = { mob = "Dark Master", giver = Vector3.new(-4839.5, 716.4, -2619.4), camp = Vector3.new(-5259.8, 391.4, -2229), camp2 = Vector3.new(-5283.2, 505.1, -221) }, -- 175
+        ["PrisonerQuest:1"] = { mob = "Prisoner", giver = Vector3.new(5308.9, 1.7, 475.1), camp = Vector3.new(5099, -0.3, 474.2) }, -- 190
+        ["PrisonerQuest:2"] = { mob = "Dangerous Prisoner", giver = Vector3.new(5308.9, 1.7, 475.1), camp = Vector3.new(5654.6, 15.6, 866.3) }, -- 210
+        ["ColosseumQuest:1"] = { mob = "Toga Warrior", giver = Vector3.new(-1580, 6.4, -2986.5), camp = Vector3.new(-1820.2, 51.7, -2740.7) }, -- 250
+        ["ColosseumQuest:2"] = { mob = "Gladiator", giver = Vector3.new(-1580, 6.4, -2986.5), camp = Vector3.new(-1292.8, 56.4, -3339) }, -- 275
+        ["MagmaQuest:1"] = { mob = "Military Soldier", giver = Vector3.new(-5313.4, 11, 8515.3), camp = Vector3.new(-5411.2, 11.1, 8454.3) }, -- 300
+        ["MagmaQuest:2"] = { mob = "Military Spy", giver = Vector3.new(-5313.4, 11, 8515.3), camp = Vector3.new(-5802.9, 86.3, 8828.9) }, -- 325
+        ["FishmanQuest:1"] = { mob = "Fishman Warrior", giver = Vector3.new(61122.7, 18.5, 1569.4), camp = Vector3.new(60878.3, 18.5, 1543.8) }, -- 375
+        ["FishmanQuest:2"] = { mob = "Fishman Commando", giver = Vector3.new(61122.7, 18.5, 1569.4), camp = Vector3.new(61922.6, 18.5, 1493.9) }, -- 400
+        ["SkyExp1Quest:1"] = { mob = "God's Guard", giver = Vector3.new(-4721.9, 843.9, -1950), camp = Vector3.new(-4710, 845.3, -1927.3), camp2 = Vector3.new(-4082.9, 1087.3, -414.1) }, -- 450
+        ["SkyExp1Quest:2"] = { mob = "Shanda", giver = Vector3.new(-7859.1, 5544.2, -381.5), camp = Vector3.new(-7678.5, 5566.4, -497.2), camp2 = Vector3.new(-6040.2, 5468, 1734.2) }, -- 475
+        ["SkyExp2Quest:1"] = { mob = "Royal Squad", giver = Vector3.new(-7906.8, 5634.7, -1412), camp = Vector3.new(-7624.3, 5658.1, -1467.4), camp2 = Vector3.new(-6706.9, 5551.4, 1155.4) }, -- 525
+        ["SkyExp2Quest:2"] = { mob = "Royal Soldier", giver = Vector3.new(-7906.8, 5634.7, -1412), camp = Vector3.new(-7836.8, 5645.7, -1790.6), camp2 = Vector3.new(-7138.5, 5541.1, 1050.8) }, -- 550
+        ["FountainQuest:1"] = { mob = "Galley Pirate", giver = Vector3.new(5259.8, 37.4, 4050), camp = Vector3.new(5551, 78.9, 3930.4) }, -- 625
+        ["FountainQuest:2"] = { mob = "Galley Captain", giver = Vector3.new(5259.8, 37.4, 4050), camp = Vector3.new(5442, 42.5, 4950.1) }, -- 650
     },
     -- 9.2n the level farm, all my choice, nothing measured
     LevelFarm = {
@@ -4283,7 +4301,7 @@ function Farm.placesFor(mobName)
     if #out > 0 then return out, false, n > 0 and "spawn points" or "seen here before" end
     -- 9.2n: never seen and not loaded from here: the camp in the First Sea table
     local f = mobName and QuestDB.fallback(QuestDB.byMob[X.baseName(mobName)])
-    if f then return { f.camp }, false, "First Sea table" end
+    if f then return { f.camp, f.camp2 }, false, "First Sea table" end
     -- nothing known yet: look on every island of this sea
     local names = {}
     local wo = Workspace:FindFirstChild("_WorldOrigin")
@@ -4343,6 +4361,10 @@ function Farm.dry(cf)
     if typeof(cf) ~= "CFrame" or not isFiniteVec(cf.Position) then return cf end
     local p, top, above = cf.Position, Farm.waterTop(), Config.FarmWater.Above
     if top and p.Y >= top + above then return cf end -- well over any water: nothing to check
+    local me = getHRP()
+    -- 9.2n: the Submerged Island, about 2,000 studs under the sea (two public scripts): down there with you. Up to 9.2m every
+    -- farm point there was lifted over the sea, and the farm hit nothing
+    if me and X.mv.deep(p) and X.mv.deep(me.Position) then return cf end
     local y, water = Farm.surfaceAt(p)
     if y and not water then return cf end
     local level = (water and y) or top or 0
@@ -4855,6 +4877,10 @@ function QuestDB.take(q, run)
         for i = 1, math.min(#npcs, 3) do if try(npcs[i].pos, npcs[i].name) then return true end end
         note.noNpc = #npcs == 0
         if try(f.giver, note.noNpc and "First Sea table (no NPC there)" or "First Sea table") then return true end
+        if note.noNpc and f.camp2 and alive() and flyTo(f.camp2 + Vector3.new(0, 20, 0), 30) then
+            waitFor(LF.LoadWait, function() return #QuestDB.npcsNear(f.camp2, 900) > 0 end)
+            for i, n in ipairs(QuestDB.npcsNear(f.camp2, 900)) do if i <= 3 and try(n.pos, n.name) then return true end end
+        end
     end
     -- asked at a known giver, but no window can confirm it: assume it worked and ask again after the kills
     local function assumed()
@@ -22385,7 +22411,7 @@ local christmasTab = win.Tab("Christmas")
                 local function spot(bar)
                     local ap, as = b.AbsolutePosition, b.AbsoluteSize
                     local sg = b:FindFirstAncestorWhichIsA("ScreenGui")
-                    local inset = (bar and sg and not sg.IgnoreGuiInset) and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
+                    local inset = bar and game:GetService("GuiService"):GetGuiInset() or Vector2.zero
                     return ap.X + as.X / 2 + inset.X, ap.Y + as.Y / 2 + inset.Y
                 end
                 ways[#ways + 1] = { what = "a tap at its place", run = function() local x, y = spot(true) tapAt(x, y) end }
@@ -23597,7 +23623,7 @@ local christmasTab = win.Tab("Christmas")
             if far then W.farT = now end
             -- moved far at once, or far under the sea: rooms made since the last look are read now. Down there a house may
             -- have only its floor yet, so near its box counts too
-            if not room and (now - (W.farT or -1e9) < 3 or now - W.forceT > 1) and pos.Y < X.mv.waterLevel(pos) - 1000 then
+            if not room and (now - (W.farT or -1e9) < 3 or now - W.forceT > 1) and pos.Y < X.mv.waterLevel(pos) - 4000 then
                 if now - W.forceT > 0.5 or far then
                     W.forceT = now
                     C.rooms(true)
@@ -24441,11 +24467,11 @@ local christmasTab = win.Tab("Christmas")
             local last, lastT = W.jumpPos, W.jumpSeen or -1e9
             W.jumpPos, W.jumpSeen = pos, now
             if S.chimney or C.inHouse then return false end
-            if (now - lastT > 0.3 or (pos - last).Magnitude > 400) and pos.Y < X.mv.waterLevel(pos) - 1000 then W.jumpT = now end
+            if (now - lastT > 0.3 or (pos - last).Magnitude > 400) and pos.Y < X.mv.waterLevel(pos) - 4000 then W.jumpT = now end
             if now - (W.jumpT or -1e9) > V2.JumpWait then return false end
             if not W.room and now - (W.jumpLook or -1e9) >= 0.1 then
                 W.jumpLook = now
-                watchHouse()
+                pcall(watchHouse)
             end
             return true
         end
