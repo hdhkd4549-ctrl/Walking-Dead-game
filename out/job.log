@@ -1,0 +1,10 @@
+Server version info:id = 1.21.11name = 1.21.11data = 4671series = mainprotocol = 774 (0x306)build_time = Tue Dec 09 12:20:42 UTC 2025pack_resource = 75.0pack_data = 94.1stable = yes
+The game is running normallyTarget tick rate: 20.0 per second.
+Average time per tick: 7.1ms (Target: 50.0ms)Percentiles: P50: 0.0ms P95: 0.4ms P99: 51.2ms. Sample: 100
+The game is running normallyTarget tick rate: 20.0 per second.
+Average time per tick: 0.0ms (Target: 50.0ms)Percentiles: P50: 0.0ms P95: 0.1ms P99: 0.2ms. Sample: 100
+[12:07:56] [ServerMain/ERROR]: No key layers in MapLike[{}]
+[12:07:56] [Server thread/WARN]: **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
+[12:07:56] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
+[12:07:56] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[12:07:56] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
