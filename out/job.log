@@ -1,18 +1,15 @@
 > reload -> Reloading!
 > function t:place -> Running function t:place
-RESULT sum17: 6026 items/h per bed, roots 86%, total 1406
-RESULT sum18: 6099 items/h per bed, roots 88%, total 1423
-RESULT sum20: 6154 items/h per bed, roots 89%, total 1436
-RESULT dbl_14_17: 0 items/h per bed, roots 0%, total 0
-RESULT dbl_10_13: 0 items/h per bed, roots 0%, total 0
-RESULT stack1: 5987 items/h per bed, roots 88%, total 1397
-RESULT stack4: 1519 items/h per bed, roots 87%, total 1418
+RESULT stack1: 5841 items/h per bed, roots 88%, total 1363
+RESULT stack2: 3133 items/h per bed, roots 88%, total 1462
+RESULT stack4: 1846 items/h per bed, roots 89%, total 1723
+RESULT stack7: 158 items/h per bed, roots 84%, total 258
 > tick query -> The game is frozenTarget tick rate: 20.0 per second.
-Average time per tick: 0.5ms (Target: 50.0ms)Percentiles: P50: 0.3ms P95: 2.0ms P99: 2.7ms. Sample: 100
-stray item entities: 55
-Warped Fungus has the following entity data: [77.875d, -41.0d, 5.875d]Warped Fungus has the following entity data: [77.875d, -35.0d, 5.875d]Warped Fungus has the following entity data: [77.875d, -47.0d, 5.875d]Crimson Fungus has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Fungus has the following entity data: [77.875d, -47.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Fungus has the following entity data: [77.875d, -41.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -41.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -47.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -41.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -47.0d, 5.875d]Crimson Fungus has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -41.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -47.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -35.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -41.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -47.0d, 5.28125d]Crimson Roots has the following entity data: [77.875d, -41.0d, 5.875d]Crimson Roots has the fo
-[17:03:06] [ServerMain/ERROR]: No key layers in MapLike[{}]
-[17:03:07] [Server thread/WARN]: **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
-[17:03:07] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
-[17:03:07] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
-[17:03:07] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+Average time per tick: 1.7ms (Target: 50.0ms)Percentiles: P50: 1.3ms P95: 4.6ms P99: 5.9ms. Sample: 100
+stray item entities: 161
+Warped Fungus has the following entity data: [38.96597094338533d, -44.800617681345415d, 5.875d]Warped Fungus has the following entity data: [38.88829984666238d, -20.79891665805423d, 5.875d]Warped Fungus has the following entity data: [26.880980013052024d, -38.80848775676908d, 5.875d]Warped Fungus has the following entity data: [39.00711825260111d, -50.80563965913074d, 5.875d]Warped Fungus has the following entity data: [38.914360815118435d, -32.83184016736295d, 5.875d]Warped Fungus has the following entity data: [39.0901913270496d, -38.82645018657794d, 5.875d]Warped Fungus has the following entity data: [15.090682090096017d, -50.609380462987396d, 5.875d]Warped Fungus has the following entity data: [26.969991309060962d, -44.6113861737231d, 5.875d]Warped Fungus has the following entity data: [39.038264036265474d, -26.549235300487666d, 5.875d]Crimson Fungus has the following entity data: [39.004035503974315d, -32.67044260797475d, 5.875d]Crimson Fungus has the following entity data: [27.11651815395514d, -38.67034224840305d, 5.875d]Crimson Fungus has the following entity data: [27.058598391093d, -44.657643797393575d, 5.875d]Crimson Fungus has the following entity data: [38.97504723958915d, -20.689385123350796d, 5.28125d]Crimson Fungus has the following entity data: [14.886899501567733d, -50.82448757790236d, 5.875d]Crimson Fungus has the following entity data: [38.98129266852389d, -26.812646226210166d, 5.28125d]Crimson Fungus has the following entity data: [26.95007009096516d, -50.
+[17:03:59] [ServerMain/ERROR]: No key layers in MapLike[{}]
+[17:04:00] [Server thread/WARN]: **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
+[17:04:00] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
+[17:04:00] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[17:04:00] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
