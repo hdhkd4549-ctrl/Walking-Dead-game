@@ -1,0 +1,32 @@
+name: farm-test
+on:
+  push:
+    branches: [crimson-farm]
+permissions:
+  contents: write
+concurrency:
+  group: farm-test
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Run job
+        run: |
+          mkdir -p out
+          set -o pipefail
+          python3 ci/job.py 2>&1 | tee out/job.log
+      - name: Publish results
+        if: always()
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          mv out /tmp/out
+          git fetch origin crimson-results && git checkout -f crimson-results || { git checkout --orphan crimson-results && git rm -rfq . ; }
+          rm -rf out && cp -r /tmp/out out
+          git add -f out
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "results for $sha" || true
+          git push -q origin crimson-results
