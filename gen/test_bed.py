@@ -6,9 +6,10 @@ from pack import Pack
 from bed import bed
 
 PITCH = 6
-variants = [("sum08", 1, (2, 2, 2, 2)), ("sum10", 1, (3, 3, 2, 2)), ("sum12", 1, (3, 3, 3, 3)),
-            ("sum14", 1, (4, 4, 3, 3)), ("sum16", 1, (4, 4, 4, 4)),
-            ("stack4_sum14", 4, (4, 4, 3, 3)), ("stack4_sum16", 4, (4, 4, 4, 4))]
+variants = [("sum17", 1, ("single", (4, 4, 4, 4, 1))), ("sum18", 1, ("single", (4, 4, 4, 4, 2))),
+            ("sum20", 1, ("single", (4, 4, 4, 4, 4))), ("dbl_14_17", 1, ("double", (4, 4, 4, 4))),
+            ("dbl_10_13", 1, ("double", (3, 3, 1, 4))),
+            ("stack1", 1, ("single", (4, 4, 4, 4, 2))), ("stack4", 4, ("single", (4, 4, 4, 4, 2)))]
 MUD0 = -50
 
 def build(w, x, floors, delays):
