@@ -2,7 +2,7 @@
 z increases toward the chain edge; water source and redstone input are at negative z."""
 from lib import *
 
-def bed(f, delays=("single", (4, 4, 4, 4, 1)), bonemeal=None, trough=True, wall="red_stained_glass"):
+def bed(f, delays=("single", (4, 4, 4, 4, 4)), bonemeal=None, trough=True, wall="red_stained_glass"):
     for x in range(5):
         for z in range(5):
             f.set(x, 0, z, "mud")
@@ -11,6 +11,7 @@ def bed(f, delays=("single", (4, 4, 4, 4, 1)), bonemeal=None, trough=True, wall=
     for x in range(-1, 6):
         for y in (0, 1, 2):
             f.set(x, y, -1, wall)
+    for x in range(-1, 5):       # x=5 is the drop tube: keep it clear
         f.set(x, 2, 5, wall)
     f.set(2, 1, -2, wall)
     f.set(2, 1, -1, "water")
