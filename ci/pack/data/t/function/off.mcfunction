@@ -1,0 +1,13 @@
+setblock 2 -51 -3 air
+setblock 14 -51 -3 air
+setblock 26 -51 -3 air
+setblock 38 -51 -3 air
+setblock 50 -51 -3 air
+setblock 62 -51 -3 air
+setblock 62 -45 -3 air
+setblock 62 -39 -3 air
+setblock 62 -33 -3 air
+setblock 74 -51 -3 air
+setblock 74 -45 -3 air
+setblock 74 -39 -3 air
+setblock 74 -33 -3 air

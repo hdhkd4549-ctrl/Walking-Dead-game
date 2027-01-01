@@ -1,0 +1,13 @@
+setblock 2 -51 -3 redstone_block
+setblock 14 -51 -3 redstone_block
+setblock 26 -51 -3 redstone_block
+setblock 38 -51 -3 redstone_block
+setblock 50 -51 -3 redstone_block
+setblock 62 -51 -3 redstone_block
+setblock 62 -45 -3 redstone_block
+setblock 62 -39 -3 redstone_block
+setblock 62 -33 -3 redstone_block
+setblock 74 -51 -3 redstone_block
+setblock 74 -45 -3 redstone_block
+setblock 74 -39 -3 redstone_block
+setblock 74 -33 -3 redstone_block
