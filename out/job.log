@@ -1,10 +1,18 @@
-Server version info:id = 1.21.11name = 1.21.11data = 4671series = mainprotocol = 774 (0x306)build_time = Tue Dec 09 12:20:42 UTC 2025pack_resource = 75.0pack_data = 94.1stable = yes
-The game is running normallyTarget tick rate: 20.0 per second.
-Average time per tick: 7.1ms (Target: 50.0ms)Percentiles: P50: 0.0ms P95: 0.4ms P99: 51.2ms. Sample: 100
-The game is running normallyTarget tick rate: 20.0 per second.
-Average time per tick: 0.0ms (Target: 50.0ms)Percentiles: P50: 0.0ms P95: 0.1ms P99: 0.2ms. Sample: 100
-[12:07:56] [ServerMain/ERROR]: No key layers in MapLike[{}]
-[12:07:56] [Server thread/WARN]: **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
-[12:07:56] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
-[12:07:56] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
-[12:07:56] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+> reload -> Reloading!
+> function t:place -> Running function t:place
+RESULT sum08: 0 items/h per bed, roots 0%, total 0
+RESULT sum10: 0 items/h per bed, roots 0%, total 0
+RESULT sum12: 0 items/h per bed, roots 0%, total 0
+RESULT sum14: 0 items/h per bed, roots 0%, total 0
+RESULT sum16: 5970 items/h per bed, roots 89%, total 1393
+RESULT stack4_sum14: 0 items/h per bed, roots 0%, total 0
+RESULT stack4_sum16: 1436 items/h per bed, roots 88%, total 1340
+> tick query -> The game is frozenTarget tick rate: 20.0 per second.
+Average time per tick: 0.4ms (Target: 50.0ms)Percentiles: P50: 0.2ms P95: 1.8ms P99: 2.4ms. Sample: 100
+stray item entities: 57
+Warped Fungus has the following entity data: [77.875d, -48.0d, 5.28125d]Warped Fungus has the following entity data: [77.875d, -36.0d, 5.875d]Crimson Roots has the following entity data: [73.3057448908754d, -48.0d, -0.2367613434308722d]Crimson Roots has the following entity data: [52.274719140578185d, -48.0d, -0.23959146217622448d]Crimson Roots has the following entity data: [48.843021259698546d, -48.0d, -0.11393313470824569d]Crimson Fungus has the following entity data: [77.875d, -42.0d, 5.28125d]Crimson Fungus has the following entity data: [77.875d, -48.0d, 5.875d]Warped Fungus has the following entity data: [77.875d, -42.0d, 5.875d]Crimson Roots has the following entity data: [72.78465355731771d, -36.0d, -0.23181463099852143d]Crimson Roots has the following entity data: [77.875d, -36.0d, 5.875d]Crimson Roots has the following entity data: [76.47063366534456d, -48.0d, 0.012099519325014506d]Crimson Roots has the following entity data: [77.875d, -48.0d, 5.28125d]Crimson Roots has the following entity data: [77.875d, -42.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -36.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -48.0d, 5.28125d]Crimson Roots has the following entity data: [72.01919120582349d, -42.0d, 4.3752891747382705d]Crimson Fungus has the following entity data: [77.875d, -36.0d, 5.875d]Crimson Roots has the following entity data: [77.875d, -42.0d, 5.28125d]Crimson Roots has the following entity data: [77.875d, -48.0d, 5.875d]Cri
+[12:13:40] [ServerMain/ERROR]: No key layers in MapLike[{}]
+[12:13:41] [Server thread/WARN]: **** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!
+[12:13:41] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
+[12:13:41] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[12:13:41] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
