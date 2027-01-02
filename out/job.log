@@ -1,32 +1,12 @@
 > function t:place -> Running function t:place
-RESULT items/h: 42129 (total 4915)
-D -3 -15 3 -> [{count: 64, Slot: 0b, id: "minecraft:bone_block"}]
-D -3 -58 3 -> [{count: 64, Slot: 0b, id: "minecraft:bone_meal"}, {count: 8, Slot: 1b, id: "minecraft:bone_meal"}]
-D 2 -16 3 -> [{count: 64, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 64, Slot: 2b, id: "minecraft:bone_meal"}, {count: 64, Slot: 3b, id: "minecraft:bone_meal"},
-D 2 -16 2 -> [{count: 64, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 64, Slot: 2b, id: "minecraft:bone_meal"}, {count: 64, Slot: 3b, id: "minecraft:bone_meal"},
-D 2 -15 2 -> []
-D 2 -22 3 -> [{count: 41, Slot: 1b, id: "minecraft:bone_meal"}]
-D 2 -22 2 -> [{count: 63, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 64, Slot: 2b, id: "minecraft:bone_meal"}, {count: 64, Slot: 3b, id: "minecraft:bone_meal"},
-D 2 -21 2 -> []
-D 2 -28 3 -> [{count: 47, Slot: 0b, id: "minecraft:bone_meal"}]
-D 2 -28 2 -> [{count: 64, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 60, Slot: 2b, id: "minecraft:bone_meal"}]
-D 2 -27 2 -> []
-D 2 -34 3 -> []
-D 2 -34 2 -> [{count: 63, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 36, Slot: 2b, id: "minecraft:bone_meal"}]
-D 2 -33 2 -> []
-D 2 -40 3 -> [{count: 4, Slot: 0b, id: "minecraft:bone_meal"}]
-D 2 -40 2 -> [{count: 64, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 64, Slot: 2b, id: "minecraft:bone_meal"}, {count: 26, Slot: 3b, id: "minecraft:bone_meal"}]
-D 2 -39 2 -> []
-D 2 -46 3 -> []
-D 2 -46 2 -> [{count: 63, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 63, Slot: 2b, id: "minecraft:bone_meal"}, {count: 64, Slot: 3b, id: "minecraft:bone_meal"},
-D 2 -45 2 -> []
-D 2 -52 3 -> [{count: 15, Slot: 0b, id: "minecraft:bone_meal"}]
-D 2 -52 2 -> [{count: 64, Slot: 0b, id: "minecraft:bone_meal"}, {count: 64, Slot: 1b, id: "minecraft:bone_meal"}, {count: 64, Slot: 2b, id: "minecraft:bone_meal"}, {count: 64, Slot: 3b, id: "minecraft:bone_meal"},
-D 2 -51 2 -> []
-stray item entities: 32
+> setblock 11 -59 9 minecraft:lever[face=wall,facing=west,powered=true] -> Changed the block at 11, -59, 9
+RESULT stored items/h: 47880 (from 6449 to 30389)
+RESULT overflow burned during measurement: 6 | during warm-up: #o has 0 [c]
+RESULT bone blocks held by crafters now: 64
 > tick query -> The game is frozenTarget tick rate: 20.0 per second.
-Average time per tick: 0.6ms (Target: 50.0ms)Percentiles: P50: 0.5ms P95: 0.9ms P99: 11.1ms. Sample: 100
-[08:13:00] [ServerMain/ERROR]: No key layers in MapLike[{}]
-[08:13:01] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
-[08:13:01] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
-[08:13:01] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+Average time per tick: 1.0ms (Target: 50.0ms)Percentiles: P50: 0.9ms P95: 1.8ms P99: 5.9ms. Sample: 100
+RESULT item entities right now (in transit): 46
+[08:17:58] [ServerMain/ERROR]: No key layers in MapLike[{}]
+[08:17:59] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
+[08:17:59] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[08:17:59] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
