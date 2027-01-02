@@ -1,17 +1,7 @@
-> function t:place -> Running function t:place
-> setblock 11 -59 9 minecraft:lever[face=wall,facing=west,powered=true] -> Changed the block at 11, -59, 9
-RESULT stored items/h: 52718 (from 6959 to 33318)
-RESULT overflow burned during measurement: 2 | during warm-up: #o has 0 [c]
-RESULT bone blocks held by crafters now: 64
-RESULT col A: chests 24375 crafter 64 tap 82 droppers [576, 576, 575, 576, 575, 576, 575]
-RESULT col B: chests 8943 crafter 0 tap 0 droppers [137, 0, 0, 0, 0, 0, 0]
-RESULT col D: chests 0 crafter 0 tap 0 droppers [0, 0, 0, 0, 0, 0, 0]
-RESULT col C: chests 0 crafter 0 tap 0 droppers [0, 0, 0, 0, 0, 0, 0]
-RESULT input/end chests: [([-5, 17, 3], 0)]
-> tick query -> The game is frozenTarget tick rate: 20.0 per second.
-Average time per tick: 1.4ms (Target: 50.0ms)Percentiles: P50: 1.2ms P95: 2.3ms P99: 7.3ms. Sample: 100
-RESULT item entities right now (in transit): 47
-[17:38:52] [ServerMain/ERROR]: No key layers in MapLike[{}]
-[17:38:54] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
-[17:38:54] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
-[17:38:54] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+RESULT modrinth hash OK META-INF/jars/malilib-fabric-1.21.11-0.27.22.jar 0.27.22
+RESULT modrinth hash OK META-INF/jars/fabric-api-0.141.7+1.21.11.jar 0.141.7+1.21.11
+RESULT modrinth hash OK META-INF/jars/litematica-fabric-1.21.11-0.26.18.jar 0.26.18
+RESULT loader 0.20.1 place: Running function citadel:place_at_here
+RESULT lever present: Test passed
+RESULT crimson roots in containers (low levels) after 12000 ticks: 7004
+RESULT log: [17:41:32] [main/ERROR]: No key layers in MapLike[{}]
