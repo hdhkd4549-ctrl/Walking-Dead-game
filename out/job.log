@@ -1,12 +1,17 @@
 > function t:place -> Running function t:place
 > setblock 11 -59 9 minecraft:lever[face=wall,facing=west,powered=true] -> Changed the block at 11, -59, 9
-RESULT stored items/h: 47880 (from 6449 to 30389)
-RESULT overflow burned during measurement: 6 | during warm-up: #o has 0 [c]
+RESULT stored items/h: 52718 (from 6959 to 33318)
+RESULT overflow burned during measurement: 2 | during warm-up: #o has 0 [c]
 RESULT bone blocks held by crafters now: 64
+RESULT col A: chests 24375 crafter 64 tap 82 droppers [576, 576, 575, 576, 575, 576, 575]
+RESULT col B: chests 8943 crafter 0 tap 0 droppers [137, 0, 0, 0, 0, 0, 0]
+RESULT col D: chests 0 crafter 0 tap 0 droppers [0, 0, 0, 0, 0, 0, 0]
+RESULT col C: chests 0 crafter 0 tap 0 droppers [0, 0, 0, 0, 0, 0, 0]
+RESULT input/end chests: [([-5, 17, 3], 0)]
 > tick query -> The game is frozenTarget tick rate: 20.0 per second.
-Average time per tick: 1.0ms (Target: 50.0ms)Percentiles: P50: 0.9ms P95: 1.8ms P99: 5.9ms. Sample: 100
-RESULT item entities right now (in transit): 46
-[08:17:58] [ServerMain/ERROR]: No key layers in MapLike[{}]
-[08:17:59] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
-[08:17:59] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
-[08:17:59] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+Average time per tick: 1.4ms (Target: 50.0ms)Percentiles: P50: 1.2ms P95: 2.3ms P99: 7.3ms. Sample: 100
+RESULT item entities right now (in transit): 47
+[17:38:52] [ServerMain/ERROR]: No key layers in MapLike[{}]
+[17:38:54] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
+[17:38:54] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[17:38:54] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
