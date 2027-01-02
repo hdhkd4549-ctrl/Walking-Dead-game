@@ -1,1 +1,1 @@
-place template t:col -5 -60 -6
+place template t:col -7 -60 -6

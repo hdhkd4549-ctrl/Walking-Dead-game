@@ -76,22 +76,22 @@ def bone_stream(f, floors):
     nbt = items((0, "bone_block", 64))
     nbt["disabled_slots"] = slots
     f.set(-3, -1, 3, "crafter[orientation=east_up]", nbt)
-    # clock pulse for the crafter, from the torch tower
-    for x, z in [(1, -3), (0, -3), (-1, -3), (-2, -3), (-3, -3), (-3, -2), (-3, -1), (-3, 0), (-3, 1)]:
-        f.set(x, -1, z, "redstone_wire")
-        f.setdefault(x, -2, z, "polished_deepslate")
-    f.set(-3, -1, 2, rep("south"))
-    f.setdefault(-3, -2, 2, "polished_deepslate")
-    # lock: last tap hopper non-empty -> comparator -> inverter -> torch ladder up -> locks that repeater
+    # Crafter clock: subtract-mode comparator loop (~16 gt), fed by ENABLE from the bottom of the column.
+    # ENABLE = the bottom bed's tap hopper is empty, carried up by a torch ladder (valid for 7 floors).
+    assert floors % 2 == 1
     for p, st in [((1, m - 2, 3), comp("west")), ((0, m - 2, 3), "redstone_wire"), ((-1, m - 2, 3), rep("west")),
-                  ((-2, m - 2, 3), "polished_blackstone"), ((-2, m - 2, 4), "redstone_wall_torch[facing=south]"),
-                  ((-3, m - 2, 4), rep("west"))]:
+                  ((-2, m - 2, 3), "polished_blackstone"), ((-3, m - 2, 3), "redstone_wall_torch[facing=west]"),
+                  ((-4, m - 2, 3), "redstone_wire"), ((-5, m - 2, 3), "redstone_wire"),
+                  ((-6, m - 2, 3), "redstone_wire")]:
         f.set(*p, st)
-        f.setdefault(p[0], p[1] - 1, p[2], "polished_deepslate")
-    for y in range(m - 2, 0):
-        f.set(-4, y, 4, "polished_blackstone" if (y - (m - 2)) % 2 == 0 else "redstone_torch")
-    f.set(-4, -1, 2, rep("east"))
-    for p in [(-5, -1, 4), (-5, -1, 3), (-5, -1, 2)]:
-        f.set(*p, "redstone_wire")
-    for p in [(-4, -2, 2), (-5, -2, 4), (-5, -2, 3), (-5, -2, 2)]:
-        f.setdefault(*p, "polished_deepslate")
+        if "wall_torch" not in st:
+            f.setdefault(p[0], p[1] - 1, p[2], "polished_deepslate")
+    for y in range(m - 2, -1):
+        f.set(-7, y, 3, "polished_blackstone" if (y - (m - 2)) % 2 == 0 else "redstone_torch")
+    top = {(-7, -1, 3): "redstone_wire", (-6, -1, 3): comp("east", "subtract"), (-5, -1, 3): "redstone_wire",
+           (-4, -1, 3): rep("east"), (-5, -1, 2): "redstone_wire", (-5, -1, 1): "redstone_wire",
+           (-6, -1, 1): "redstone_wire", (-6, -1, 2): rep("south", 4)}
+    for (x, y, z), st in top.items():
+        f.set(x, y, z, st)
+        if x > -7:
+            f.setdefault(x, y - 1, z, "polished_deepslate")
