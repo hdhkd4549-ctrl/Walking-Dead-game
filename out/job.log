@@ -1,7 +1,3 @@
-RESULT modrinth hash OK META-INF/jars/malilib-fabric-1.21.11-0.27.22.jar 0.27.22
-RESULT modrinth hash OK META-INF/jars/fabric-api-0.141.7+1.21.11.jar 0.141.7+1.21.11
-RESULT modrinth hash OK META-INF/jars/litematica-fabric-1.21.11-0.26.18.jar 0.26.18
-RESULT loader 0.20.1 place: Running function citadel:place_at_here
-RESULT lever present: Test passed
-RESULT crimson roots in containers (low levels) after 12000 ticks: 7004
-RESULT log: [17:41:32] [main/ERROR]: No key layers in MapLike[{}]
+RESULT end chest: 11, -6, 15 has the following block data: []
+RESULT end hopper: 12, -6, 15 has the following block data: []
+RESULT items lying: 10 [((16, 9, -3), 3), ((16, 10, 8), 1), ((12, 11, 9), 1), ((10, 12, 9), 1), ((1, 13, 9), 1), ((-2, 14, 9), 1), ((-3, 15, 8), 1), ((-3, 15, 4), 1)]
