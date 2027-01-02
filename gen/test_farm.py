@@ -27,5 +27,9 @@ chests = [pos for pos, s in w.b.items() if s.startswith("chest") and YB - 7 <= p
 lever = next(pos for pos, s in w.b.items() if s.startswith("lever"))
 crafters = [pos for pos, s in w.b.items() if s.startswith("crafter")]
 json.dump({"warm": 12000, "ticks": 36000, "chests": chests, "lever": lever, "crafters": crafters,
+           "diag": [[n, [list(p) for p in chests if abs(p[0]-w.at((x,t_,z),k).pos(2,0,5)[0])<=4 and abs(p[2]-w.at((x,t_,z),k).pos(2,0,5)[2])<=1],
+             list(w.at((x,t_,z),k).pos(-3,-1,3)), list(w.at((x,t_,z),k).pos(-3,0,3)),
+             [list(w.at((x,t_-6*i,z),k).pos(2,-2,2)) for i in range(7)]] for n,(x,t_,z,k) in COLS.items()],
+           "input": [list(p) for p,s_ in w.b.items() if s_.startswith("chest") and p[1]>0],
            "size": [x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1]}, open("ci/plan.json", "w"))
 print("blocks", len(w.b), w.bounds(), "hoppers", sum(1 for s in w.b.values() if s.startswith("hopper")))
