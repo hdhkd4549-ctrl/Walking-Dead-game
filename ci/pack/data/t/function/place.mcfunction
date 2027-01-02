@@ -1,1 +1,1 @@
-place template t:col -9 -60 -6
+place template t:farm -9 -59 -9

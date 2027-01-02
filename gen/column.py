@@ -14,7 +14,7 @@ def height(i):
     """Channel height of loop index i relative to the bed's stream level (y=-1 under the bed)."""
     return -sum(1 for d in DROPS + [33] if i >= d)
 
-def column(w, origin, k, floors, delays, bonemeal=None, tower=True, stream=True):
+def column(w, origin, k, floors, delays, bonemeal=None, tower=True, stream=True, boneblocks=64):
     """origin = mud corner of the TOP bed; floor i sits i*PITCH lower."""
     ox, oy, oz = origin
     for fl in range(floors):
@@ -29,7 +29,7 @@ def column(w, origin, k, floors, delays, bonemeal=None, tower=True, stream=True)
         if level not in (PITCH - 1, 0, 1):
             walls.append((4, 5))
         for a, b in walls:
-            f.setdefault(a, y, b, "glass")
+            f.setdefault(a, y, b, "red_stained_glass")
     if tower:
         # torch tower: solid block at every bed input level (y=-1 mod 2), torch above it
         for y in range(bottom - 1, 0):
@@ -38,9 +38,9 @@ def column(w, origin, k, floors, delays, bonemeal=None, tower=True, stream=True)
             else:
                 f.set(2, y, -3, "redstone_torch")
     if stream:
-        bone_stream(f, floors)
+        bone_stream(f, floors, boneblocks)
 
-def bone_stream(f, floors):
+def bone_stream(f, floors, boneblocks=64):
     """Spiral channel under all beds of one column, its crafter on top, full-lock ladder and end catch."""
     water, floor_under = [], []
     for fl in range(floors):
@@ -77,7 +77,7 @@ def bone_stream(f, floors):
     f.set(-3, m - 8, 3, "chest[facing=west]")
     # crafter on top: bone blocks -> bone meal, thrown into the channel
     slots = IntArray([1, 2, 3, 4, 5, 6, 7, 8])
-    nbt = items((0, "bone_block", 64))
+    nbt = items((0, "bone_block", boneblocks)) if boneblocks else items()
     nbt["disabled_slots"] = slots
     f.set(-3, -1, 3, "crafter[orientation=east_up]", nbt)
     # Crafter clock: subtract-mode comparator loop (~16 gt), fed by ENABLE from the bottom of the column.
