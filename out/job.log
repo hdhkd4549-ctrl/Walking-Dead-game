@@ -1,33 +1,46 @@
 > function t:place -> Running function t:place
-RESULT items/h: 9609 (total 1121)
-> data get block -3 -15 3 -> -3, -15, 3 has the following block data: {components: {}, crafting_ticks_remaining: 0, triggered: 1, x: -3, disabled_slots: [I; 1, 2, 3, 4, 5, 6, 7, 8], y: -15, Items: [{count: 63, Slot: 0b, id: "minecraft:bone_block"}], z: 3, id: "minecraft:crafter"}
-> data get block 2 -16 3 Items -> 2, -16, 3 has the following block data: []
+RESULT items/h: 24360 (total 2842)
+> data get block -3 -15 3 -> -3, -15, 3 has the following block data: {components: {}, crafting_ticks_remaining: 5, triggered: 1, x: -3, disabled_slots: [I; 1, 2, 3, 4, 5, 6, 7, 8], y: -15, Items: [{count: 63, Slot: 0b, id: "minecraft:bone_block"}], z: 3, id: "minecraft:crafter"}
+> data get block 2 -16 3 Items -> 2, -16, 3 has the following block data: [{count: 6, Slot: 0b, id: "minecraft:bone_meal"}]
 > data get block 2 -52 3 Items -> 2, -52, 3 has the following block data: []
 > data get block 2 -52 2 Items -> 2, -52, 2 has the following block data: []
 > data get block 2 -51 2 Items -> 2, -51, 2 has the following block data: []
 > data get block 2 -15 2 Items -> 2, -15, 2 has the following block data: []
 > data get block -3 -58 3 Items -> -3, -58, 3 has the following block data: []
-stray item entities: 16
-Bone Meal has the following entity data: [-0.125d, -14.0d, 4.084730517545216d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 2.833378508038004d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 4.181447071413539d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 4.162503121219354d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 2.500511849900999d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 4.0472597853419865d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 2.787587246780817d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 4.507308672309698d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 2.7024849668557653d]
-Bone Meal has the following entity data: [5.589790256543522d, -21.99949999997625d, 3.875d]
-Bone Meal has the following entity data: [-0.125d, -14.0d, 2.7245123146334413d]
-Crimson Roots has the following entity data: [0.4629360043539034d, -14.99850999992923d, 5.875d]
-Crimson Roots has the following entity data: [4.094997699163498d, -14.982815296521084d, 5.875d]
-Crimson Roots has the following entity data: [5.202963491043364d, -15.039009999952977d, 5.875d]
-Crimson Roots has the following entity data: [0.125d, -13.056080833155223d, 4.911973673603293d]
-Crimson Roots has the following entity data: [4.951083087609686d, -13.288235416205243d, 5.875d]
-
+> data get block 2 -57 2 Items -> The target block is not a block entity
+> data get block 2 -34 3 Items -> 2, -34, 3 has the following block data: []
+> data get block 2 -33 2 Items -> 2, -33, 2 has the following block data: []
+stray item entities: 28
+Bone Meal has the following entity data: [7.875d, -28.94525284665903d, -3.7906964858786503d]
+Bone Meal has the following entity data: [-1.875d, -25.99269702357313d, 0.3120032264432175d]
+Bone Meal has the following entity data: [7.875d, -22.95284279461104d, -4.875d]
+Bone Meal has the following entity data: [1.125d, -18.012704978728372d, -4.875d]
+Bone Meal has the following entity data: [7.667532799480574d, -18.0d, -4.875d]
+Crimson Fungus has the following entity data: [5.875d, -53.63921659823464d, 5.875d]
+Crimson Roots has the following entity data: [5.875d, -51.039216507770405d, 5.875d]
+Crimson Roots has the following entity data: [5.875d, -45.570040395095106d, 5.875d]
+Crimson Roots has the following entity data: [5.875d, -35.380925261271365d, 5.28125d]
+Crimson Roots has the following entity data: [5.875d, -26.919705834209715d, 5.875d]
+Crimson Fungus has the following entity data: [5.875d, -25.752485541482944d, 5.875d]
+Crimson Fungus has the following entity data: [5.875d, -31.168678376729837d, 5.875d]
+Crimson Roots has the following entity data: [1.5584801775406918d, -26.982815296521082d, 5.28125d]
+Crimson Roots has the following entity data: [5.05427781222395d, -26.648767763229113d, 5.875d]
+Crimson Fungus has the following entity data: [5.400861989690654d, -27.58138414578605d, 5.875d]
+Crimson Roots has the following entity data: [0.125d, -13.01456589206451d, 5.416571071966524d]
+Crimson Roots has the following entity data: [3.4017325083942995d, -26.989843082959172d, 5.28125d]
+Crimson Roots has the following entity data: [4.875d, -13.453061509388007d, 5.875d]
+Crimson Roots has the following entity data: [4.894601000163309d, -13.08294757115899d, 5.133838583435509d]
+Crimson Roots has the following entity data: [4.04808247999713d, -12.974085810331898d, 4.211485311353235d]
+Crimson Roots has the following entity data: [0.125d, -31.125d, 0.7505875327770388d]
+Crimson Fungus has the following entity data: [3.7143564112144873d, -13.125d, 4.955348882457148d]
+Crimson Fungus has the following entity data: [2.8904554253409223d, -30.39831103468287d, 2.628413066210239d]
+Crimson Fungus has the following entity data: [1.8511107199415815d, -30.332976557213243d, 1.4100503724365427d]
+Crimson Roots has the following entity data: [3.660811819649549d, -30.354647053223665d, 2.747518807474259d]
+Crimson Roots has the following entity data: [0.5457031294020194d, -30.096188600554143d, 1.50967943402965d]
+Bone Meal has the following entity data: [-1.6041199771175831d, -14.4438113473249
 > tick query -> The game is frozenTarget tick rate: 20.0 per second.
-Average time per tick: 0.3ms (Target: 50.0ms)Percentiles: P50: 0.3ms P95: 0.6ms P99: 1.0ms. Sample: 100
-[08:08:27] [ServerMain/ERROR]: No key layers in MapLike[{}]
-[08:08:28] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
-[08:08:28] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
-[08:08:28] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
+Average time per tick: 0.5ms (Target: 50.0ms)Percentiles: P50: 0.5ms P95: 0.7ms P99: 1.3ms. Sample: 100
+[08:09:19] [ServerMain/ERROR]: No key layers in MapLike[{}]
+[08:09:20] [Server thread/WARN]: The server will make no attempt to authenticate usernames. Beware.
+[08:09:20] [Server thread/WARN]: While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose.
+[08:09:20] [Server thread/WARN]: To change this, set "online-mode" to "true" in the server.properties file.
