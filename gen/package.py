@@ -7,7 +7,7 @@ from lib import *
 from farm import farm
 
 w = World()
-farm(w, input_blocks=27)
+farm(w)
 w.connect_dust(); w.check_water()
 (x0, y0, z0), (x1, y1, z1) = w.bounds()
 sx, sy, sz = x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1
@@ -90,7 +90,13 @@ with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as z:
     for d, _, files in os.walk("build"):
         for f in files:
             z.write(os.path.join(d, f), os.path.relpath(os.path.join(d, f), "build"))
-json.dump({"lever": [lever[0]-x0, lever[1]-y0, lever[2]-z0], "size": [sx, sy, sz],
+from farm import COLS, YB
+chests = [p for p, s in w.b.items() if s.startswith("chest") and YB - 7 <= p[1] < YB]
+cols = {}
+for n, (x, t, z, k) in COLS.items():
+    a = w.at((x, t, z), k).pos(2, 0, 5)
+    cols[n] = [[p[0]-x0, p[1]-y0, p[2]-z0] for p in chests if abs(p[0]-a[0]) <= 4 and abs(p[2]-a[2]) <= 1]
+json.dump({"cols": cols, "lever": [lever[0]-x0, lever[1]-y0, lever[2]-z0], "size": [sx, sy, sz],
            "stand": rel}, open("ci/jar.json", "w"))
 count = collections.Counter(s.split("[")[0] for s in w.b.values() if s != "air")
 print("size", sx, sy, sz, "blocks", blocks, "stand", rel, os.path.getsize(jar))

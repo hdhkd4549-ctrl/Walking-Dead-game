@@ -6,7 +6,7 @@ from pack import Pack
 from farm import farm, COLS, YB, F
 
 w = World()
-farm(w)
+farm(w, input_blocks=27, fill=False)
 w.connect_dust(); w.check_water()
 p = Pack("ci/pack")
 lo = p.structure("t", "farm", w)

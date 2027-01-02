@@ -45,12 +45,12 @@ def bone_input(w, paths, heights):
     """paths: list of legs (list of (x,z)); the level falls from heights[i] to heights[i+1] along leg i."""
     water = []
     h = heights[0]
+    run = 0                 # water reach carries across legs
     for i, leg in enumerate(paths):
         total = h - heights[i + 1]
         n = len(leg)
-        at = {round((j + 1) * n / (total + 1)) for j in range(total)}
+        at = {int((j + .5) * n / total) for j in range(total)}
         assert len(at) == total
-        run = 0
         for idx, (x, z) in enumerate(leg):
             if idx in at:
                 water.append((x, h, z))          # the open cell the water falls through
@@ -145,7 +145,25 @@ def clock_and_lever(w):
         for y in range(YC - top, m - 9):
             f.set(2, y, -3, "polished_blackstone" if (y + 1) % 2 == 0 else "redstone_torch")
 
-def farm(w, boneblocks=0, input_blocks=64):
+def prefill(w):
+    """Bone meal already in every bed, bone blocks in each crafter and the hopper feeding it."""
+    def full(pos, item, slots, disabled=False):
+        nbt = items(*[(i, item, 64) for i in range(slots)])
+        w.nbt[pos] = nbt
+    for name, (x, top, z, k) in COLS.items():
+        f = w.at((x, top, z), k)
+        for i in range(F):
+            y = -PITCH * i
+            for p, kind, n in [((2, y - 1, 2), "dispenser", 9), ((2, y - 2, 2), "dropper", 9), ((2, y - 2, 3), "hopper", 5)]:
+                q = f.pos(*p)
+                assert w.b[q].startswith(kind), (name, i, kind, w.b.get(q))
+                full(q, "bone_meal", n)
+        tap, h = crafter_tap(name)
+        q = (tap[0], h - 1, tap[1])
+        assert w.b[q].startswith("hopper"), (name, q)
+        full(q, "bone_block", 5)
+
+def farm(w, boneblocks=64, input_blocks=0, fill=True):
     for name, (x, top, z, k) in COLS.items():
         column(w, (x, top, z), k, F, TIMING, boneblocks=boneblocks)
         collection(w, x, top, z, k)
@@ -164,6 +182,8 @@ def farm(w, boneblocks=0, input_blocks=64):
     w.set((end[0] - 1, hc - 1, end[1]), "chest[facing=north]")
     water.append((end[0], hc, end[1]))
     seal(w, water)
+    if fill:
+        prefill(w)
     w.set((start[0], ha, start[1]), "water")
     for p in [start, a, (a[0], a[1] + 1)]:
         w.setdefault((p[0], ha + 1, p[1]), BRICK)
