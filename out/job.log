@@ -1,4 +1,6 @@
-RESULT counts: ['63', '64', '62', '19']
-RESULT end chest: 11, -6, 15 has the following block data: []
-RESULT end hopper: 12, -6, 15 has the following block data: []
-RESULT items lying: [('16.875', '9.0', '-2.2082131346706095'), ('16.875', '9.0', '-2.2082131346706095'), ('16.875', '9.0', '-2.2082131346706095'), ('16.875', '9.0', '-2.2082131346706095')]
+RESULT stream: end chest+hopper items 206 of ~250 emitted
+RESULT column A: 39266 items/h
+RESULT column B: 38910 items/h
+RESULT column D: 39306 items/h
+RESULT column C: 39072 items/h
+RESULT total stored items/h: 156554
