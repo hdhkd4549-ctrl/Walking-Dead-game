@@ -67,6 +67,10 @@ def bone_stream(f, floors):
                 q = (x + dx, y + 1, z + dz)
                 if q not in occ and (q[0] in (-3, -2, 7, 8) or q[2] in (-6, -5) or (q[0] == -1 and q[2] in (2, 3, 4))):
                     f.setdefault(*q, "polished_blackstone_bricks")
+    for x, y, z in water:
+        if (x, y - 1, z) not in occ:
+            under = f.w.name(f.pos(x, y - 1, z))
+            assert not any(t in under for t in ("wire", "repeater", "comparator", "torch")), (x, y, z, under)
     f.set(-2, -1, 3, "water")
     # end catch
     f.set(-2, m - 8, 3, "hopper[facing=west]")
@@ -79,13 +83,16 @@ def bone_stream(f, floors):
     # Crafter clock: subtract-mode comparator loop (~16 gt), fed by ENABLE from the bottom of the column.
     # ENABLE = the bottom bed's tap hopper is empty, carried up by a torch ladder (valid for 7 floors).
     assert floors % 2 == 1
-    for p, st in [((1, m - 2, 3), comp("west")), ((0, m - 2, 3), "redstone_wire"), ((-1, m - 2, 3), rep("west")),
-                  ((-2, m - 2, 3), "polished_blackstone"), ((-3, m - 2, 3), "redstone_wall_torch[facing=west]"),
-                  ((-4, m - 2, 3), "redstone_wire"), ((-5, m - 2, 3), "redstone_wire"),
-                  ((-6, m - 2, 3), "redstone_wire")]:
-        f.set(*p, st)
+    bottom = {(2, m - 2, 4): comp("south"), (2, m - 2, 6): "redstone_wall_torch[facing=south]"}
+    for x in range(1, -10, -1):
+        bottom[(x, m - 2, 6)] = "redstone_wire"
+    for z in (5, 4, 3):
+        bottom[(-9, m - 2, z)] = "redstone_wire"
+    bottom[(-8, m - 2, 3)] = rep("east")
+    for (x, y, z), st in bottom.items():
+        f.set(x, y, z, st)
         if "wall_torch" not in st:
-            f.setdefault(p[0], p[1] - 1, p[2], "polished_deepslate")
+            f.setdefault(x, y - 1, z, "polished_deepslate")
     for y in range(m - 2, -1):
         f.set(-7, y, 3, "polished_blackstone" if (y - (m - 2)) % 2 == 0 else "redstone_torch")
     top = {(-7, -1, 3): "redstone_wire", (-6, -1, 3): comp("east", "subtract"), (-5, -1, 3): "redstone_wire",
@@ -95,3 +102,7 @@ def bone_stream(f, floors):
         f.set(x, y, z, st)
         if x > -7:
             f.setdefault(x, y - 1, z, "polished_deepslate")
+    for x, y, z in water:
+        if (x, y - 1, z) not in occ:
+            under = f.w.name(f.pos(x, y - 1, z))
+            assert not any(t in under for t in ("wire", "repeater", "comparator", "torch")), ("washed", x, y, z, under)

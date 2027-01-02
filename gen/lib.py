@@ -120,6 +120,13 @@ class World:
                 c[OPP[only]] = "side"
             self.b[(x, y, z)] = fmt("redstone_wire", {d: c.get(d, "none") for d in ORDER})
 
+    def check_water(self):
+        """Every water block must stand on something water cannot wash away."""
+        weak = ("wire", "repeater", "comparator", "torch", "lever")
+        bad = [(p, self.name((p[0], p[1] - 1, p[2]))) for p, s in self.b.items()
+               if parse(s)[0] == "water" and any(t in self.name((p[0], p[1] - 1, p[2])) for t in weak)]
+        assert not bad, bad
+
     # ---- export ----
     def bounds(self):
         xs, ys, zs = zip(*self.b)
