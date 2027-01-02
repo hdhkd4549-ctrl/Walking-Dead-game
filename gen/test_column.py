@@ -34,5 +34,5 @@ for fl in range(F):
     y = TOP - 6 * fl
     for pos in (f"2 {y-2} 3", f"2 {y-2} 2", f"2 {y-1} 2"):
         dump.append(f"data get block {pos} Items")
-json.dump({"warm": 2520, "ticks": 84 * 80, "dump": dump}, open("ci/plan.json", "w"))
+json.dump({"warm": 12000, "ticks": 84 * 100, "dump": dump}, open("ci/plan.json", "w"))
 print("blocks", len(w.b), w.bounds())
