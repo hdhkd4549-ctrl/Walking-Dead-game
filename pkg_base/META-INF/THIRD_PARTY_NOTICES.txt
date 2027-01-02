@@ -1,0 +1,10 @@
+This jar bundles unmodified copies of the following mods (downloaded from Modrinth, SHA-512 verified),
+loaded by Fabric Loader's Jar-in-Jar mechanism. You may replace them with any compatible version.
+
+- Fabric API 0.141.7+1.21.11 (fabric-api-0.141.7+1.21.11.jar) - Apache License 2.0 - source: https://github.com/FabricMC/fabric
+- MaLiLib 0.27.22 for 1.21.11 (malilib-fabric-1.21.11-0.27.22.jar) - GNU LGPL v3.0 - source: https://github.com/sakura-ryoko/malilib
+- Litematica 0.26.18 for 1.21.11 (litematica-fabric-1.21.11-0.26.18.jar) - GNU LGPL v3.0 - source: https://github.com/sakura-ryoko/litematica
+
+Fabric API is licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+MaLiLib and Litematica are licensed under the GNU Lesser General Public License v3.0
+(https://www.gnu.org/licenses/lgpl-3.0.html); their complete source code is available at the URLs above.

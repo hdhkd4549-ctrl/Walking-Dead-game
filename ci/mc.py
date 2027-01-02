@@ -69,12 +69,15 @@ class Rcon:
         return self._req(2, cmd)[1]
 
 class Server:
-    def __init__(self, root="server", datapacks=(), jar=None, extra_cmd=None, props=None):
+    def __init__(self, root="server", datapacks=(), jar=None, extra_cmd=None, props=None, mods=()):
         self.root = os.path.abspath(root)
         shutil.rmtree(self.root, ignore_errors=True)
         os.makedirs(f"{self.root}/world/datapacks")
         for dp in datapacks:
             shutil.copytree(dp, f"{self.root}/world/datapacks/{os.path.basename(dp)}")
+        os.makedirs(f"{self.root}/mods")
+        for m in mods:
+            shutil.copy(m, f"{self.root}/mods/")
         p = {"online-mode": "false", "level-type": "minecraft\\:flat", "enable-rcon": "true",
              "rcon.password": "t", "rcon.port": "25575", "pause-when-empty-seconds": "-1",
              "difficulty": "normal", "spawn-monsters": "true", "max-tick-time": "-1",

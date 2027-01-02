@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "crimsoncitadel",
+  "version": "1.0.0+1.21.11",
+  "name": "Crimson Citadel (All-in-One)",
+  "description": "Crimson Citadel base for 1.21.11: auto-builds once on first join in a Superflat world, /function citadel:place, /function citadel:tp; copies Crimson Citadel.litematic to the schematics folder. Bundles Fabric API 0.141.7, MaLiLib 0.27.22 and Litematica 0.26.18.",
+  "authors": [
+    "Buda"
+  ],
+  "contact": {
+    "sources": "Bundled: https://github.com/FabricMC/fabric , https://github.com/sakura-ryoko/malilib , https://github.com/sakura-ryoko/litematica"
+  },
+  "license": "All-Rights-Reserved (bundled: Fabric API Apache-2.0, MaLiLib LGPL-3.0, Litematica LGPL-3.0)",
+  "environment": "*",
+  "entrypoints": {
+    "client": [
+      "dev.buda.crimsoncitadel.CrimsonCitadelClient"
+    ]
+  },
+  "jars": [
+    {
+      "file": "META-INF/jars/fabric-api-0.141.7+1.21.11.jar"
+    },
+    {
+      "file": "META-INF/jars/malilib-fabric-1.21.11-0.27.22.jar"
+    },
+    {
+      "file": "META-INF/jars/litematica-fabric-1.21.11-0.26.18.jar"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.17.3",
+    "minecraft": "~1.21.11",
+    "java": ">=21"
+  }
+}
