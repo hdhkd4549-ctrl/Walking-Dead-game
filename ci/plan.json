@@ -1,1 +1,1 @@
-{"names": ["stack1", "stack7"], "beds": [1, 7]}
+{"warm": 4200, "ticks": 8400, "dump": ["data get block -3 -15 3", "data get block 2 -16 3 Items", "data get block 2 -52 3 Items", "data get block 2 -52 2 Items", "data get block 2 -51 2 Items", "data get block 2 -15 2 Items", "data get block -3 -58 3 Items"]}

@@ -1,1 +1,1 @@
-place template t:beds -1 -58 -3
+place template t:col -5 -60 -6

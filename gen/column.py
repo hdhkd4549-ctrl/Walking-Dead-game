@@ -1,0 +1,90 @@
+"""A column of stacked beds: drop tube, clock torch tower and the bone-meal spiral stream."""
+from lib import *
+from bed import bed
+from nbtlib import IntArray
+
+PITCH = 6
+# one loop of the bone stream in bed-local x,z; it starts where it enters under the bed
+LOOP = ([(x, 3) for x in range(-2, 8)] + [(7, z) for z in range(2, -6, -1)] +
+        [(x, -5) for x in range(6, -3, -1)] + [(-2, z) for z in range(-4, 3)])
+DROPS = [6, 12, 17, 23, 29]          # loop index where the channel steps down one block
+assert len(LOOP) == 34
+
+def height(i):
+    """Channel height of loop index i relative to the bed's stream level (y=-1 under the bed)."""
+    return -sum(1 for d in DROPS + [33] if i >= d)
+
+def column(w, origin, k, floors, delays, bonemeal=None, tower=True, stream=True):
+    """origin = mud corner of the TOP bed; floor i sits i*PITCH lower."""
+    ox, oy, oz = origin
+    for fl in range(floors):
+        f = w.at((ox, oy - fl * PITCH, oz), k)
+        bed(f, delays, bonemeal=bonemeal)
+    bottom = -(floors - 1) * PITCH - 8
+    f = w.at(origin, k)
+    # drop tube
+    for y in range(bottom, 3):
+        level = y % PITCH
+        walls = [(5, 4), (5, 6), (6, 5)]
+        if level not in (PITCH - 1, 0, 1):
+            walls.append((4, 5))
+        for a, b in walls:
+            f.setdefault(a, y, b, "glass")
+    if tower:
+        # torch tower: solid block at every bed input level (y=-1 mod 2), torch above it
+        for y in range(bottom - 1, 0):
+            if (y + 1) % 2 == 0:
+                f.set(2, y, -3, "polished_blackstone")
+            else:
+                f.set(2, y, -3, "redstone_torch")
+    if stream:
+        bone_stream(f, floors)
+
+def bone_stream(f, floors):
+    """Spiral channel under all beds of one column, its crafter on top, full-lock ladder and end catch."""
+    water, floor_under = [], []
+    for fl in range(floors):
+        base = -1 - fl * PITCH
+        for i, (x, z) in enumerate(LOOP):
+            y = base + height(i)
+            water.append((x, y, z))
+            if i in DROPS or i == 33:          # the step: the upper cell stays open, water falls
+                water.append((x, y + 1, z))
+    m = -(floors - 1) * PITCH                    # mud level of the bottom bed
+    water.append((-2, m - 7, 3))                 # last step into the end catch
+    water.append((-2, m - 6 + 1 - 1, 3))
+    occ = set(water)
+    for x, y, z in water:
+        if (x, y - 1, z) not in occ:
+            f.setdefault(x, y - 1, z, "polished_blackstone_bricks")
+        for dx, dz in DIRS.values():
+            if (x + dx, y, z + dz) not in occ:
+                f.setdefault(x + dx, y, z + dz, "polished_blackstone_bricks")
+    f.set(-2, -1, 3, "water")
+    # end catch
+    f.set(-2, m - 8, 3, "hopper[facing=west]")
+    f.set(-3, m - 8, 3, "chest[facing=west]")
+    # crafter on top: bone blocks -> bone meal, thrown into the channel
+    slots = IntArray([1, 2, 3, 4, 5, 6, 7, 8])
+    nbt = items((0, "bone_block", 64))
+    nbt["disabled_slots"] = slots
+    f.set(-3, -1, 3, "crafter[orientation=east_up]", nbt)
+    # clock pulse for the crafter, from the torch tower
+    for x, z in [(1, -3), (0, -3), (-1, -3), (-2, -3), (-3, -3), (-3, -2), (-3, -1), (-3, 0), (-3, 1)]:
+        f.set(x, -1, z, "redstone_wire")
+        f.setdefault(x, -2, z, "polished_deepslate")
+    f.set(-3, -1, 2, rep("south"))
+    f.setdefault(-3, -2, 2, "polished_deepslate")
+    # lock: last tap hopper non-empty -> comparator -> inverter -> torch ladder up -> locks that repeater
+    for p, st in [((1, m - 2, 3), comp("west")), ((0, m - 2, 3), "redstone_wire"), ((-1, m - 2, 3), rep("west")),
+                  ((-2, m - 2, 3), "polished_blackstone"), ((-2, m - 2, 4), "redstone_wall_torch[facing=south]"),
+                  ((-3, m - 2, 4), rep("west"))]:
+        f.set(*p, st)
+        f.setdefault(p[0], p[1] - 1, p[2], "polished_deepslate")
+    for y in range(m - 2, 0):
+        f.set(-4, y, 4, "polished_blackstone" if (y - (m - 2)) % 2 == 0 else "redstone_torch")
+    f.set(-4, -1, 2, rep("east"))
+    for p in [(-5, -1, 4), (-5, -1, 3), (-5, -1, 2)]:
+        f.set(*p, "redstone_wire")
+    for p in [(-4, -2, 2), (-5, -2, 4), (-5, -2, 3), (-5, -2, 2)]:
+        f.setdefault(*p, "polished_deepslate")
