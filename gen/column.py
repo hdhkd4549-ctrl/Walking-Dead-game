@@ -60,6 +60,13 @@ def bone_stream(f, floors):
         for dx, dz in DIRS.values():
             if (x + dx, y, z + dz) not in occ:
                 f.setdefault(x + dx, y, z + dz, "polished_blackstone_bricks")
+    # lid over the channel outside the bed footprint, so thrown items cannot land on a ledge
+    for x, y, z in water:
+        if x in (-2, 7) or z == -5 or (x == -1 and z == 3):
+            for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+                q = (x + dx, y + 1, z + dz)
+                if q not in occ and (q[0] in (-3, -2, 7, 8) or q[2] in (-6, -5) or (q[0] == -1 and q[2] in (2, 3, 4))):
+                    f.setdefault(*q, "polished_blackstone_bricks")
     f.set(-2, -1, 3, "water")
     # end catch
     f.set(-2, m - 8, 3, "hopper[facing=west]")

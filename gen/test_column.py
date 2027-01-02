@@ -31,6 +31,6 @@ p.fn("t", "count", ["execute store result score @s c run data get entity @s Item
 w.validate(sys.argv[1])
 dump = [f"data get block -3 {TOP-1} 3", f"data get block 2 {TOP-2} 3 Items", f"data get block 2 {m-2} 3 Items",
         f"data get block 2 {m-2} 2 Items", f"data get block 2 {m-1} 2 Items", f"data get block 2 {TOP-1} 2 Items",
-        f"data get block -3 {m-8} 3 Items"]
+        f"data get block -3 {m-8} 3 Items", f"data get block 2 {TOP-42-1} 2 Items", f"data get block 2 {TOP-18-2} 3 Items", f"data get block 2 {TOP-18-1} 2 Items"]
 json.dump({"warm": 4200, "ticks": 84 * 100, "dump": dump}, open("ci/plan.json", "w"))
 print("blocks", len(w.b), w.bounds())
