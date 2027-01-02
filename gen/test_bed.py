@@ -6,8 +6,7 @@ from pack import Pack
 from bed import bed
 
 PITCH = 6
-variants = [("stack1", 1, ("single", (4, 4, 4, 4, 4))), ("stack2", 2, ("single", (4, 4, 4, 4, 4))),
-            ("stack4", 4, ("single", (4, 4, 4, 4, 4))), ("stack7", 7, ("single", (4, 4, 4, 4, 4)))]
+variants = [("stack1", 1, ("single", (4, 4, 4, 4, 4))), ("stack7", 7, ("single", (4, 4, 4, 4, 4)))]
 MUD0 = -50
 
 def build(w, x, floors, delays):

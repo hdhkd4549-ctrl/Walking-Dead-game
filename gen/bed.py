@@ -26,11 +26,15 @@ def bed(f, delays=("single", (4, 4, 4, 4, 4)), bonemeal=None, trough=True, wall=
     for x in range(-1, 7):
         for y in (-1, 0, 1, 2):
             f.set(x, y, 6, wall)
-        f.setdefault(x, -1, 4, "polished_blackstone_bricks")
+        if x != 5:
+            f.setdefault(x, -1, 4, "polished_blackstone_bricks")
     for y in (0, 1, 2):
         f.set(-1, y, 5, wall)
         f.set(6, y, 5, wall)
     f.set(-1, -1, 5, wall)
+    # a wall sign keeps the trough water out of the drop tube; items pass through it
+    f.set(5, -1, 4, wall)
+    f.set(5, -1, 5, "crimson_wall_sign[facing=south]")
     if trough:
         f.set(0, -1, 5, "water")
         for x in range(0, 5):

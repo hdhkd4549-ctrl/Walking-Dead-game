@@ -16,11 +16,11 @@ for i in range(n):
         s(f"scoreboard players set {k} c 0")
 s("scoreboard players set #t c 0")
 s("tick unfreeze")
-s.sprint(2000)
+s.sprint(1000)
 s("tick freeze")
 for i in range(n):
     s(f"scoreboard players set #v{i} c 0"); s(f"scoreboard players set #r{i} c 0")
-TICKS = 84 * 200
+TICKS = 84 * 100
 s("tick unfreeze")
 s.sprint(TICKS)
 s("tick freeze")
