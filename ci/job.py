@@ -13,10 +13,11 @@ s("tick unfreeze"); s.sprint(plan["ticks"]); s("tick freeze")
 v = int(s("scoreboard players get #v c").split(" has ")[1].split()[0])
 print(f"RESULT items/h: {v * 72000 / plan['ticks']:.0f} (total {v})")
 for c in plan["dump"]:
-    run(c)
+    r = s(c)
+    print("D", c.replace("data get block ", "").replace(" Items", ""), "->", r.split("data: ")[-1][:200])
 out = s("execute as @e[type=item] run data get entity @s Pos")
 print("stray item entities:", out.count("has the following"))
-print(out.replace("]", "]\n")[:2500])
+
 run("tick query")
 s.stop()
 print("\n".join(l for l in s.errors()[-10:] if "offline" not in l.lower()))
